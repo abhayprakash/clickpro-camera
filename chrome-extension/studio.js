@@ -126,7 +126,11 @@ const aiCropControls = document.getElementById("aiCropControls");
 const aiCropRuleLabel = document.getElementById("aiCropRuleLabel");
 const aiCropDimsLabel = document.getElementById("aiCropDimsLabel");
 const aiCropReason = document.getElementById("aiCropReason");
+const aiStrengthSlider = document.getElementById("aiStrengthSlider");
+const aiStrengthVal = document.getElementById("aiStrengthVal");
 const applyAiCropChk = document.getElementById("applyAiCropChk");
+const applyAiMasksChk = document.getElementById("applyAiMasksChk");
+const applyAiGradeChk = document.getElementById("applyAiGradeChk");
 const applyAiPerspectiveChk = document.getElementById("applyAiPerspectiveChk");
 const applyAiSpotlightChk = document.getElementById("applyAiSpotlightChk");
 const applyAiDofChk = document.getElementById("applyAiDofChk");
@@ -164,7 +168,10 @@ const state = {
   geminiModel: DEFAULT_GEMINI_MODEL,
   aiBusy: false,
   aiRecipe: null,
+  aiStrength: 1.0,
   applyAiCrop: true,
+  applyAiMasks: true,
+  applyAiGrade: true,
   applyAiPerspective: true,
   applyAiSpotlight: true,
   applyAiDof: true,
@@ -467,7 +474,7 @@ function encodePreviewJpegBase64() {
 function buildSampleDemoRecipe() {
   const s = state.lastReport?.sceneSummary || {};
   const isNight = (s.night_weight || 0) >= 0.35;
-  const isPortrait = (s.skin_coverage || 0) >= 0.02;
+  const isPortrait = !isNight && (s.skin_coverage || 0) >= 0.02;
   const tilt = s.detected_horizon_deg || 0;
   const sx = s.subject_x ?? 0.5;
   const sy = s.subject_y ?? 0.42;
@@ -477,9 +484,9 @@ function buildSampleDemoRecipe() {
     const cropX = gazeDir === "right" ? 0.10 : 0.04;
     return sanitizeAiRecipe({
       look: "GOLDEN",
-      brilliance: 0.10,
+      brilliance: 0.03,
       summary:
-        "Reframed using Looking Room & Rule of Thirds (eyes on the upper power line with open space ahead of gaze), sculpted a directional subject spotlight (Dodge & Burn), added subtle shallow depth-of-field background softening, and lifted the grey veil with skin-safe color harmony.",
+        "I framed her eyes cleanly on the upper third, brushed a delicate bounce catchlight onto her face while gently burning the bright canopy & café background, shifted the overhead greens toward lush Leica emerald, and finished with a subtle Kodak Portra film grade.",
       composition: {
         sceneType: "portrait",
         subjectX: sx,
@@ -490,76 +497,147 @@ function buildSampleDemoRecipe() {
       crop: {
         enabled: true,
         x: cropX,
-        y: 0.04,
+        y: 0.06,
         width: 0.84,
         height: 0.86,
         ruleApplied: "Looking Room & Rule of Thirds",
-        reason: "Places the subject's eyes on the upper third while opening clean breathing space in front of their gaze.",
+        reason: "Removes excess canopy above her head and places her eyes near the upper power point with breathing room ahead.",
+      },
+      darkroom: {
+        linearMasks: [
+          {
+            enabled: true,
+            label: "Canopy ND Filter",
+            startX: 0.5,
+            startY: 0.0,
+            endX: 0.5,
+            endY: 0.34,
+            exposure: -15,
+            contrast: 6,
+            highlights: -18,
+            shadows: 0,
+            warmth: 0,
+            saturation: -4,
+            dehaze: 10,
+          },
+        ],
+        radialMasks: [
+          {
+            enabled: true,
+            label: "Face Bounce Light",
+            x: sx,
+            y: sy,
+            radiusX: 0.24,
+            radiusY: 0.28,
+            feather: 0.75,
+            invert: false,
+            exposure: 5,
+            shadows: 8,
+            highlights: -12,
+            warmth: 3,
+            saturation: 2,
+            clarity: 10,
+          },
+          {
+            enabled: true,
+            label: "Quiet Café Edge",
+            x: 0.16,
+            y: 0.55,
+            radiusX: 0.24,
+            radiusY: 0.42,
+            feather: 0.78,
+            invert: false,
+            exposure: -16,
+            shadows: -4,
+            highlights: -10,
+            warmth: 0,
+            saturation: -16,
+            clarity: 0,
+          },
+        ],
+        hsl: {
+          reds: { hue: 2, sat: 4, lum: 0 },
+          oranges: { hue: 1, sat: 0, lum: 2 },
+          yellows: { hue: -4, sat: -6, lum: -4 },
+          greens: { hue: 10, sat: -4, lum: -14 },
+          cyans: { hue: 0, sat: 0, lum: 0 },
+          blues: { hue: 2, sat: 6, lum: -8 },
+          purples: { hue: 0, sat: 0, lum: 0 },
+          magentas: { hue: 0, sat: 0, lum: 0 },
+        },
+        colorGrade: {
+          enabled: true,
+          shadowsHueDeg: 222,
+          shadowsStrength: 10,
+          highlightsHueDeg: 58,
+          highlightsStrength: 10,
+          balance: 4,
+        },
       },
       spotlight: {
         enabled: true,
         x: sx,
         y: sy,
-        radiusX: 0.28,
-        radiusY: 0.36,
-        subjectLift: 18,
-        backgroundDim: 22,
-        reason: "Dodges subject face & upper torso while gently quieting cluttered edges.",
+        radiusX: 0.30,
+        radiusY: 0.38,
+        subjectLift: 4,
+        backgroundDim: 16,
+        reason: "Subtle natural figure-ground separation around her shoulders and face without blowing skin highlights.",
       },
       depthOfField: {
         enabled: true,
         focusX: sx,
         focusY: sy,
-        radiusX: 0.25,
-        radiusY: 0.35,
-        blurStrength: 28,
+        radiusX: 0.26,
+        radiusY: 0.36,
+        blurStrength: 24,
         protectSkin: true,
-        reason: "Keeps face & eyes tack-sharp while smoothly softening busy background texture.",
+        reason: "Gentle f/2.0 optical falloff quieting the background tables while keeping her face & hair razor-sharp.",
       },
       controls: {
-        brightness: 6,
-        contrast: 8,
-        blackPoint: 6,
-        whitePoint: 4,
-        highlights: -6,
-        shadows: 14,
-        vignette: 8,
-        saturation: 8,
-        warmth: 10,
+        brightness: 0,
+        contrast: 5,
+        blackPoint: 5,
+        whitePoint: 2,
+        highlights: -14,
+        shadows: 6,
+        vignette: 6,
+        saturation: 4,
+        warmth: 4,
         tint: 0,
-        skinTone: 10,
+        skinTone: 4,
         blueTone: 0,
-        hueShiftDeg: 3.0,
-        pop: 10,
-        dehaze: 8,
+        hueShiftDeg: 0,
+        pop: 6,
+        dehaze: 6,
         straightenDeg: 0,
         verticalKeystone: 0,
         horizontalKeystone: 0,
       },
       appliedRules: [
         {
+          category: "Lighting",
+          rule: "Local Darkroom Masks (ND + Bounce)",
+          action: "Face Bounce +5 / Hi -12, Canopy ND -15, Edge Burn -16",
+          reason: "Sculpts soft natural window light onto her face while preserving skin texture and taming bright canopy distractions.",
+        },
+        {
           category: "Composition",
           rule: "Looking Room & Rule of Thirds",
           action: "Crop 84% × 86%",
-          reason: "Places eyes on the upper power line and trims distracting border space behind the subject.",
+          reason: "Places eyes on the upper third with clean natural headroom.",
+        },
+        {
+          category: "Color",
+          rule: "8-Band HSL & Portra Split-Tone",
+          action: "Greens +10° / Lum -14, Skin Protected, Slate/Amber Grade",
+          reason: "Turns bright smartphone leaves into rich emerald while keeping skin luminous and 100% authentic.",
         },
         {
           category: "Depth",
           rule: "Optical Shallow Depth of Field",
-          action: "Background Soften 28 (skin-protected)",
-          reason: "Separates the portrait from background clutter with natural lens falloff.",
-        },
-        {
-          category: "Lighting",
-          rule: "Subject Spotlight (Dodge & Burn)",
-          action: "Subject Lift +18, Background Dim -22",
-          reason: "Draws the eye straight to the subject's expression with authentic darkroom light sculpting.",
-        },
-        {
-          category: "Color",
-          rule: "True Skin & Foliage Harmony",
-          action: "Golden Look, Shadows +14, Hue +3.0°, Skin +10",
-          reason: "Clears grey haze while protecting natural Fitzpatrick skin tone.",
+          action: "Background Soften 24 (skin-protected)",
+          reason: "Separates subject naturally from busy background café furniture.",
         },
       ],
     });
@@ -568,9 +646,9 @@ function buildSampleDemoRecipe() {
   if (isNight) {
     return sanitizeAiRecipe({
       look: "CRISP",
-      brilliance: 0.06,
+      brilliance: 0.05,
       summary:
-        "Straightened converging street architecture with vertical keystone perspective (+10), trimmed excess upper sky to focus on glowing leading lines, placed a subject spotlight down the lit corridor, and restored deep twilight contrast.",
+        "I straightened the converging alley walls (+10 keystone), pulled down the empty twilight sky with a Graduated ND filter, brushed warm micro-clarity along the wet glowing cobblestones, and graded deep indigo shadows against amber lantern highlights.",
       composition: {
         sceneType: "night",
         subjectX: 0.5,
@@ -585,17 +663,72 @@ function buildSampleDemoRecipe() {
         width: 0.90,
         height: 0.84,
         ruleApplied: "Leading Lines Focus",
-        reason: "Trims empty dark sky so illuminated storefronts and street lines pull the viewer inward.",
+        reason: "Trims empty dark sky so the illuminated storefronts and wet cobblestone reflections lead the eye inward.",
+      },
+      darkroom: {
+        linearMasks: [
+          {
+            enabled: true,
+            label: "Twilight Sky ND",
+            startX: 0.5,
+            startY: 0.0,
+            endX: 0.5,
+            endY: 0.36,
+            exposure: -16,
+            contrast: 8,
+            highlights: -10,
+            shadows: 0,
+            warmth: -8,
+            saturation: 10,
+            dehaze: 14,
+          },
+        ],
+        radialMasks: [
+          {
+            enabled: true,
+            label: "Alley Lantern Glow",
+            x: 0.50,
+            y: 0.56,
+            radiusX: 0.30,
+            radiusY: 0.34,
+            feather: 0.72,
+            invert: false,
+            exposure: 10,
+            shadows: 12,
+            highlights: -8,
+            warmth: 8,
+            saturation: 8,
+            clarity: 16,
+          },
+        ],
+        hsl: {
+          reds: { hue: 4, sat: 8, lum: -4 },
+          oranges: { hue: 2, sat: 6, lum: 4 },
+          yellows: { hue: -6, sat: 8, lum: 4 },
+          greens: { hue: 0, sat: 0, lum: 0 },
+          cyans: { hue: 6, sat: 12, lum: -10 },
+          blues: { hue: 4, sat: 18, lum: -14 },
+          purples: { hue: 0, sat: 8, lum: -6 },
+          magentas: { hue: -4, sat: 10, lum: -6 },
+        },
+        colorGrade: {
+          enabled: true,
+          shadowsHueDeg: 232,
+          shadowsStrength: 14,
+          highlightsHueDeg: 48,
+          highlightsStrength: 12,
+          balance: -8,
+        },
       },
       spotlight: {
         enabled: true,
         x: 0.50,
         y: 0.54,
-        radiusX: 0.30,
-        radiusY: 0.34,
-        subjectLift: 16,
-        backgroundDim: 20,
-        reason: "Accents the glowing alley vanishing point while framing dark outer edges.",
+        radiusX: 0.34,
+        radiusY: 0.36,
+        subjectLift: 10,
+        backgroundDim: 14,
+        reason: "Draws focus down the glowing neon alley while holding outer shadows rich.",
       },
       depthOfField: {
         enabled: false,
@@ -605,25 +738,25 @@ function buildSampleDemoRecipe() {
         radiusY: 0.3,
         blurStrength: 0,
         protectSkin: false,
-        reason: "Wide street architecture kept sharp front-to-back.",
+        reason: "Street architecture and pedestrians kept crisp front-to-back.",
       },
       controls: {
-        brightness: 4,
-        contrast: 10,
-        blackPoint: 10,
-        whitePoint: 6,
+        brightness: 2,
+        contrast: 8,
+        blackPoint: 8,
+        whitePoint: 4,
         highlights: -10,
-        shadows: 10,
-        vignette: 10,
-        saturation: 10,
-        warmth: 6,
+        shadows: 8,
+        vignette: 8,
+        saturation: 6,
+        warmth: 4,
         tint: -2,
-        skinTone: 6,
-        blueTone: 18,
-        hueShiftDeg: -2.0,
-        pop: 16,
-        dehaze: 14,
-        straightenDeg: 0.5,
+        skinTone: 4,
+        blueTone: 12,
+        hueShiftDeg: 0,
+        pop: 12,
+        dehaze: 10,
+        straightenDeg: 0.4,
         verticalKeystone: 10,
         horizontalKeystone: 0,
       },
@@ -631,8 +764,14 @@ function buildSampleDemoRecipe() {
         {
           category: "Geometry",
           rule: "Vertical Perspective Straightening",
-          action: "Vertical Keystone +10, Level +0.5°",
-          reason: "Corrects upward-tilted converging building walls so street facades stand vertically upright.",
+          action: "Vertical Keystone +10, Level +0.4°",
+          reason: "Corrects upward-tilted converging building facades so street walls stand upright.",
+        },
+        {
+          category: "Lighting",
+          rule: "Darkroom Sky ND & Alley Glow",
+          action: "Twilight Sky ND -16, Lantern Glow +10 / Clarity +16",
+          reason: "Keeps upper night sky deep while illuminating wet cobblestone reflections.",
         },
         {
           category: "Composition",
@@ -641,16 +780,10 @@ function buildSampleDemoRecipe() {
           reason: "Concentrates visual energy along the illuminated street corridor.",
         },
         {
-          category: "Lighting",
-          rule: "Vanishing-Point Spotlight",
-          action: "Subject Lift +16, Background Dim -20",
-          reason: "Guides the eye straight down the glowing street while preserving lantern highlight detail.",
-        },
-        {
-          category: "Depth",
-          rule: "Atmospheric Night Dehaze",
-          action: "Dehaze +14, Blue Tone +18, Pop +16",
-          reason: "Cuts urban glare and deepens twilight blues against warm amber reflections.",
+          category: "Color",
+          rule: "HSL Neon Harmony & Indigo/Amber Grade",
+          action: "Blues Lum -14 / Sat +18, Split-Tone 232°/48°",
+          reason: "Balances twilight indigo against warm paper lanterns without clipping highlights.",
         },
       ],
     });
@@ -659,34 +792,104 @@ function buildSampleDemoRecipe() {
   // Landscape / coastal / general
   return sanitizeAiRecipe({
     look: "GOLDEN",
-    brilliance: 0.08,
+    brilliance: 0.06,
     summary:
-      "Leveled the horizon and reframed it cleanly onto a Rule-of-Thirds line, cut coastal sea mist with atmospheric dehaze (+20) to reveal foreground-to-sky depth, sculpted light toward the sunlit coast, and kept every rock & wave tack-sharp front-to-back.",
+      "I leveled the tilted coastline and framed it cleanly onto the lower third, dropped a classic Graduated ND filter across the bright sky to pull rich golden cloud texture out of the haze without darkening the cliff, and sculpted ocean blues & sunlit grass in HSL.",
     composition: {
       sceneType: "landscape",
       subjectX: 0.52,
       subjectY: 0.58,
       gazeDirection: "none",
-      horizonY: s.horizon_y > 0.1 ? s.horizon_y : 0.48,
+      horizonY: s.horizon_y > 0.1 ? s.horizon_y : 0.47,
     },
     crop: {
       enabled: true,
-      x: 0.05,
-      y: 0.06,
+      x: 0.04,
+      y: 0.04,
       width: 0.90,
       height: 0.84,
       ruleApplied: "Horizon Thirds Framing",
-      reason: "Moves the coastline cleanly onto a Rule-of-Thirds proportion separating sky from foreground.",
+      reason: "Moves the coastline cleanly onto a Rule-of-Thirds proportion separating dramatic sky from foreground cliffs.",
+    },
+    darkroom: {
+      linearMasks: [
+        {
+          enabled: true,
+          label: "Graduated Sky ND",
+          startX: 0.5,
+          startY: 0.0,
+          endX: 0.5,
+          endY: 0.48,
+          exposure: -18,
+          contrast: 10,
+          highlights: -20,
+          shadows: 0,
+          warmth: 8,
+          saturation: 10,
+          dehaze: 22,
+        },
+        {
+          enabled: true,
+          label: "Foreground Anchor",
+          startX: 0.5,
+          startY: 1.0,
+          endX: 0.5,
+          endY: 0.78,
+          exposure: -10,
+          contrast: 6,
+          highlights: 0,
+          shadows: 6,
+          warmth: 4,
+          saturation: 4,
+          dehaze: 0,
+        },
+      ],
+      radialMasks: [
+        {
+          enabled: true,
+          label: "Sunlit Cliff Detail",
+          x: 0.44,
+          y: 0.64,
+          radiusX: 0.34,
+          radiusY: 0.22,
+          feather: 0.72,
+          invert: false,
+          exposure: 8,
+          shadows: 16,
+          highlights: -4,
+          warmth: 8,
+          saturation: 6,
+          clarity: 16,
+        },
+      ],
+      hsl: {
+        reds: { hue: 4, sat: 8, lum: -4 },
+        oranges: { hue: 2, sat: 8, lum: 2 },
+        yellows: { hue: -6, sat: 8, lum: -6 },
+        greens: { hue: 10, sat: -4, lum: -12 },
+        cyans: { hue: 4, sat: 10, lum: -12 },
+        blues: { hue: 4, sat: 16, lum: -18 },
+        purples: { hue: 0, sat: 6, lum: -6 },
+        magentas: { hue: 0, sat: 0, lum: 0 },
+      },
+      colorGrade: {
+        enabled: true,
+        shadowsHueDeg: 218,
+        shadowsStrength: 10,
+        highlightsHueDeg: 54,
+        highlightsStrength: 14,
+        balance: 10,
+      },
     },
     spotlight: {
       enabled: true,
       x: 0.52,
       y: 0.56,
-      radiusX: 0.38,
-      radiusY: 0.30,
-      subjectLift: 12,
-      backgroundDim: 16,
-      reason: "Subtly illuminates sunlit focal coast while gently grounding the frame edges.",
+      radiusX: 0.42,
+      radiusY: 0.32,
+      subjectLift: 8,
+      backgroundDim: 10,
+      reason: "Subtly guides attention toward the sunlit coastal horizon.",
     },
     depthOfField: {
       enabled: false,
@@ -696,55 +899,60 @@ function buildSampleDemoRecipe() {
       radiusY: 0.4,
       blurStrength: 0,
       protectSkin: false,
-      reason: "Landscapes stay crisp from foreground rocks to distant clouds.",
+      reason: "Coastal landscapes stay razor-sharp from cliff grass to distant clouds.",
     },
     controls: {
-      brightness: 6,
-      contrast: 10,
-      blackPoint: 8,
-      whitePoint: 6,
+      brightness: 4,
+      contrast: 8,
+      blackPoint: 6,
+      whitePoint: 4,
       highlights: -8,
-      shadows: 12,
-      vignette: 6,
-      saturation: 12,
-      warmth: 10,
+      shadows: 10,
+      vignette: 4,
+      saturation: 6,
+      warmth: 6,
       tint: 0,
       skinTone: 0,
-      blueTone: 16,
-      hueShiftDeg: 2.5,
-      pop: 14,
-      dehaze: 20,
+      blueTone: 10,
+      hueShiftDeg: 0,
+      pop: 10,
+      dehaze: 12,
       straightenDeg: Math.abs(tilt) >= 0.5 ? 0 : 0.8,
       verticalKeystone: 0,
       horizontalKeystone: 0,
     },
     appliedRules: [
       {
+        category: "Lighting",
+        rule: "Graduated Sky ND & Cliff Dodge",
+        action: "Sky ND -18 / Dehaze +22, Sunlit Cliff Shadows +16",
+        reason: "Recovers rich sunset clouds without darkening the rugged coastal headland.",
+      },
+      {
         category: "Composition",
         rule: "Horizon Thirds Framing",
         action: "Crop 90% × 84%",
-        reason: "Aligns coastline and dramatic sky along classic Rule-of-Thirds proportions.",
+        reason: "Places the shoreline cleanly along classic Rule-of-Thirds proportions.",
       },
       {
         category: "Geometry",
         rule: "Optical Horizon Leveling",
         action: Math.abs(tilt) >= 0.5 ? `Auto-leveled ${tilt.toFixed(1)}°` : "Level +0.8°",
-        reason: "Ensures a mathematically level water/sky horizon line.",
-      },
-      {
-        category: "Depth",
-        rule: "Atmospheric Depth & Dehaze",
-        action: "Dehaze +20, Pop +14",
-        reason: "Clears coastal veiling haze to separate foreground, ocean midground, and sky layers.",
+        reason: "Levels the ocean horizon mathematically with zero black borders.",
       },
       {
         category: "Color",
-        rule: "Golden-Hour Balance",
-        action: "Blue Tone +16, Warmth +10, Hue +2.5°",
-        reason: "Separates warm sunlit clouds from deep natural ocean blues.",
+        rule: "Coastal HSL & Golden Split-Tone",
+        action: "Blues Lum -18, Greens +10°, Champagne/Slate Grade",
+        reason: "Deepens ocean azure and tames coastal foliage while keeping sunset clouds warm and luminous.",
       },
     ],
   });
+}
+
+function hasAnyHsl(hsl) {
+  if (!hsl) return false;
+  return Object.values(hsl).some((b) => b && (Math.abs(b.hue || 0) >= 1 || Math.abs(b.sat || 0) >= 1 || Math.abs(b.lum || 0) >= 1));
 }
 
 function applyAiRecipeToState(recipe, metaLabel) {
@@ -757,30 +965,44 @@ function applyAiRecipeToState(recipe, metaLabel) {
     };
   }
   state.aiRecipe = recipe;
+  state.aiStrength = 1.0;
+  if (aiStrengthSlider) aiStrengthSlider.value = "100";
+  if (aiStrengthVal) aiStrengthVal.textContent = "100%";
+
   state.look = recipe.look;
   state.brilliance = recipe.brilliance;
   state.ruleToggles = { ...recipe.ruleToggles };
   state.delta = { ...recipe.delta };
-  state.applyAiCrop = Boolean(recipe.crop?.enabled);
-  state.applyAiPerspective =
+
+  const hasMasks =
+    (recipe.darkroom?.linearMasks?.length || 0) > 0 || (recipe.darkroom?.radialMasks?.length || 0) > 0;
+  const hasGrade = hasAnyHsl(recipe.darkroom?.hsl) || Boolean(recipe.darkroom?.colorGrade?.enabled);
+  const hasPersp =
     Math.abs(recipe.delta?.verticalKeystone || 0) >= 1 || Math.abs(recipe.delta?.horizontalKeystone || 0) >= 1;
+
+  state.applyAiCrop = Boolean(recipe.crop?.enabled);
+  state.applyAiMasks = hasMasks;
+  state.applyAiGrade = hasGrade;
+  state.applyAiPerspective = hasPersp;
   state.applyAiSpotlight = Boolean(recipe.spotlight?.enabled);
   state.applyAiDof = Boolean(recipe.depthOfField?.enabled);
 
   applyAiCropChk.checked = state.applyAiCrop;
   applyAiCropChk.disabled = !recipe.crop?.enabled;
+  applyAiMasksChk.checked = state.applyAiMasks;
+  applyAiMasksChk.disabled = !hasMasks;
+  applyAiGradeChk.checked = state.applyAiGrade;
+  applyAiGradeChk.disabled = !hasGrade;
   applyAiPerspectiveChk.checked = state.applyAiPerspective;
-  applyAiPerspectiveChk.disabled = !(
-    Math.abs(recipe.delta?.verticalKeystone || 0) >= 1 || Math.abs(recipe.delta?.horizontalKeystone || 0) >= 1
-  );
+  applyAiPerspectiveChk.disabled = !hasPersp;
   applyAiSpotlightChk.checked = state.applyAiSpotlight;
   applyAiSpotlightChk.disabled = !recipe.spotlight?.enabled;
   applyAiDofChk.checked = state.applyAiDof;
   applyAiDofChk.disabled = !recipe.depthOfField?.enabled;
   showCropBoxChk.checked = state.showGuides;
 
-  // Automatically reveal Side-by-Side when any framing/geometry rule fires so user sees the real before vs after!
-  if ((state.applyAiCrop || state.applyAiPerspective) && state.viewMode === "wipe") {
+  // Automatically reveal Side-by-Side when any framing/geometry/mask rule fires
+  if ((state.applyAiCrop || state.applyAiPerspective || state.applyAiMasks) && state.viewMode === "wipe") {
     setViewMode("split");
   }
 
@@ -799,18 +1021,22 @@ function renderAiRecipeCard(recipe, metaLabel) {
   aiSummaryBox.textContent = recipe.summary;
 
   const hasCrop = Boolean(recipe.crop?.enabled);
+  const maskCnt = (recipe.darkroom?.linearMasks?.length || 0) + (recipe.darkroom?.radialMasks?.length || 0);
   aiCropControls.classList.remove("hidden");
   aiCropRuleLabel.textContent = hasCrop
-    ? recipe.crop.ruleApplied || "Composition Crop"
-    : "Non-Color Optical Controls";
-  aiCropDimsLabel.textContent = hasCrop
-    ? `${Math.round(recipe.crop.width * 100)}% × ${Math.round(recipe.crop.height * 100)}%`
-    : recipe.composition?.sceneType || "active";
+    ? recipe.crop.ruleApplied || "Darkroom Layers"
+    : "Human Darkroom Layers";
+  aiCropDimsLabel.textContent =
+    maskCnt > 0
+      ? `${maskCnt} local mask${maskCnt > 1 ? "s" : ""}`
+      : hasCrop
+        ? `${Math.round(recipe.crop.width * 100)}% × ${Math.round(recipe.crop.height * 100)}%`
+        : recipe.composition?.sceneType || "active";
   aiCropReason.textContent =
     (hasCrop && recipe.crop.reason) ||
     recipe.spotlight?.reason ||
     recipe.depthOfField?.reason ||
-    "Toggle each non-color photography rule independently to inspect its exact effect.";
+    "Toggle each human darkroom layer independently or dial Edit Strength to taste.";
 
   aiAppliedRulesList.innerHTML = "";
   for (const r of recipe.appliedRules || []) {
@@ -828,11 +1054,12 @@ function renderAiRecipeCard(recipe, metaLabel) {
   }
 
   const displayJson = {
-    mode: "non-generative-5-pillar-recipe",
+    mode: "human-darkroom-non-generative",
     look: recipe.look,
     brilliance: recipe.brilliance,
     composition: recipe.composition,
     crop: recipe.crop,
+    darkroom: recipe.darkroom,
     spotlight: recipe.spotlight,
     depthOfField: recipe.depthOfField,
     controls: recipe.delta,
@@ -856,7 +1083,10 @@ function clearAiRecipe(restorePrevious = false) {
   }
   state.aiRecipe = null;
   state.preAiSnapshot = null;
+  state.aiStrength = 1.0;
   state.applyAiCrop = false;
+  state.applyAiMasks = false;
+  state.applyAiGrade = false;
   state.applyAiPerspective = false;
   state.applyAiSpotlight = false;
   state.applyAiDof = false;
@@ -881,14 +1111,14 @@ async function triggerLiveGeminiDirect() {
     apiKeyEditor.classList.remove("hidden");
     apiKeyCompact.classList.add("hidden");
     geminiKeyInput.focus();
-    showToast("Paste your Gemini API key first (or click 'Preview 5-Pillar AI Recipe').");
+    showToast("Paste your Gemini API key first (or click 'Preview Human Darkroom Edit').");
     return;
   }
 
   state.aiBusy = true;
   runAiBtn.disabled = true;
   topAiDirectBtn.disabled = true;
-  runAiBtn.textContent = "Analyzing 5 pillars with Gemini…";
+  runAiBtn.textContent = "Crafting human darkroom edit…";
   statusSpinner.classList.remove("hidden");
 
   try {
@@ -902,14 +1132,14 @@ async function triggerLiveGeminiDirect() {
       imageHeight: state.fullHeight,
     });
     applyAiRecipeToState(recipe, `${recipe.model} · ${(recipe.aiElapsedMs / 1000).toFixed(1)}s`);
-    showToast("5-pillar AI Director recipe applied — 100% real pixels, zero AI generation!");
+    showToast("Human Darkroom edit applied — local masks, HSL & framing with 100% original pixels!");
   } catch (err) {
     showToast(err.message || String(err));
   } finally {
     state.aiBusy = false;
     runAiBtn.disabled = false;
     topAiDirectBtn.disabled = false;
-    runAiBtn.textContent = "✦ Analyze & Process with Gemini AI";
+    runAiBtn.textContent = "✦ Edit Like a Master Human (Gemini AI)";
     statusSpinner.classList.add("hidden");
   }
 }
@@ -920,12 +1150,35 @@ topAiDirectBtn.addEventListener("click", triggerLiveGeminiDirect);
 demoAiBtn.addEventListener("click", () => {
   if (!state.sourceBitmap) return;
   const demo = buildSampleDemoRecipe();
-  applyAiRecipeToState(demo, "5-Pillar Sample");
-  showToast("Applied 5-pillar sample recipe (Composition + Geometry + Depth + Spotlight + Color)!");
+  applyAiRecipeToState(demo, "Human Darkroom");
+  showToast("Applied Human Darkroom edit (Graduated ND + Local Brushes + 8-Band HSL + Split-Tone)!");
+});
+
+aiStrengthSlider.addEventListener("input", () => {
+  const pct = Number(aiStrengthSlider.value);
+  state.aiStrength = pct / 100;
+  aiStrengthVal.textContent = `${pct}%`;
+  scheduleRender(40);
+});
+aiStrengthSlider.addEventListener("dblclick", () => {
+  aiStrengthSlider.value = "100";
+  state.aiStrength = 1.0;
+  aiStrengthVal.textContent = "100%";
+  scheduleRender(0);
 });
 
 applyAiCropChk.addEventListener("change", () => {
   state.applyAiCrop = applyAiCropChk.checked;
+  scheduleRender(0);
+});
+
+applyAiMasksChk.addEventListener("change", () => {
+  state.applyAiMasks = applyAiMasksChk.checked;
+  scheduleRender(0);
+});
+
+applyAiGradeChk.addEventListener("change", () => {
+  state.applyAiGrade = applyAiGradeChk.checked;
   scheduleRender(0);
 });
 
@@ -962,7 +1215,7 @@ guidesToggleBtn.addEventListener("click", () => setShowGuides(!state.showGuides)
 revertAiBtn.addEventListener("click", () => {
   clearAiRecipe(true);
   scheduleRender(0);
-  showToast("Reverted AI Director recipe.");
+  showToast("Reverted AI Darkroom edit.");
 });
 
 // ---------------------------------------------------------------------------
@@ -1177,10 +1430,34 @@ async function loadPendingFromExtensionStorage() {
 // ---------------------------------------------------------------------------
 
 function currentOptions() {
+  const s = state.aiRecipe ? state.aiStrength : 1.0;
   const delta = { ...state.delta };
-  if (state.aiRecipe && !state.applyAiPerspective) {
-    delta.verticalKeystone = 0;
-    delta.horizontalKeystone = 0;
+  if (state.aiRecipe) {
+    // Scale tonal/color/dehaze controls smoothly with Edit Strength slider while keeping geometry crisp
+    for (const k of [
+      "brightness",
+      "contrast",
+      "blackPoint",
+      "whitePoint",
+      "highlights",
+      "shadows",
+      "vignette",
+      "saturation",
+      "warmth",
+      "tint",
+      "skinTone",
+      "blueTone",
+      "hueShiftDeg",
+      "pop",
+      "dehaze",
+      "subjectLift",
+    ]) {
+      delta[k] = (delta[k] || 0) * s;
+    }
+    if (!state.applyAiPerspective) {
+      delta.verticalKeystone = 0;
+      delta.horizontalKeystone = 0;
+    }
   }
   const activeCrop = state.aiRecipe
     ? state.aiRecipe.crop?.enabled && state.applyAiCrop
@@ -1188,21 +1465,42 @@ function currentOptions() {
       : { enabled: false, allowAutoFallback: false }
     : null;
   const activeSpotlight =
-    state.aiRecipe?.spotlight?.enabled && state.applyAiSpotlight
-      ? { ...state.aiRecipe.spotlight, enabled: true }
+    state.aiRecipe?.spotlight?.enabled && state.applyAiSpotlight && s >= 0.02
+      ? {
+          ...state.aiRecipe.spotlight,
+          enabled: true,
+          subjectLift: Math.round((state.aiRecipe.spotlight.subjectLift || 0) * s),
+          backgroundDim: Math.round((state.aiRecipe.spotlight.backgroundDim || 0) * s),
+        }
       : null;
   const activeDof =
-    state.aiRecipe?.depthOfField?.enabled && state.applyAiDof
-      ? { ...state.aiRecipe.depthOfField, enabled: true }
+    state.aiRecipe?.depthOfField?.enabled && state.applyAiDof && s >= 0.02
+      ? {
+          ...state.aiRecipe.depthOfField,
+          enabled: true,
+          blurStrength: Math.round((state.aiRecipe.depthOfField.blurStrength || 0) * s),
+        }
       : null;
+
+  let activeDarkroom = null;
+  if (state.aiRecipe?.darkroom && s >= 0.02 && (state.applyAiMasks || state.applyAiGrade)) {
+    activeDarkroom = {
+      strength: s,
+      linearMasks: state.applyAiMasks ? state.aiRecipe.darkroom.linearMasks || [] : [],
+      radialMasks: state.applyAiMasks ? state.aiRecipe.darkroom.radialMasks || [] : [],
+      hsl: state.applyAiGrade ? state.aiRecipe.darkroom.hsl || null : null,
+      colorGrade: state.applyAiGrade ? state.aiRecipe.darkroom.colorGrade || null : null,
+    };
+  }
 
   return {
     look: state.look,
-    brilliance: state.brilliance,
+    brilliance: state.aiRecipe ? state.brilliance * s : state.brilliance,
     autoLevelHorizon: state.ruleToggles.m6HorizonLevel,
     ruleToggles: { ...state.ruleToggles },
     delta,
     crop: activeCrop,
+    darkroom: activeDarkroom,
     spotlight: activeSpotlight,
     depthOfField: activeDof,
   };
@@ -1244,14 +1542,19 @@ async function renderProcessedPreview() {
     processedCanvas.height = res.height;
     processedCanvas.getContext("2d").putImageData(new ImageData(procRgba, res.width, res.height), 0, 0);
 
-    // 2. Redraw both Side-by-Side canvases with live photography Rule Guides
+    // 2. Redraw both Side-by-Side canvases with live photography Rule Guides & Darkroom Mask Map
     redrawOriginalCanvases();
     redrawProcessedSplitCanvas();
 
-    // 3. Summarize active non-color rules in toolbar pill
+    // 3. Summarize active non-color & darkroom rules in toolbar pill
     const nonColorTags = [];
     if (res.report.cropMeta?.enabled) {
       nonColorTags.push(res.report.cropMeta.ruleApplied || "Crop");
+    }
+    const maskCnt =
+      (res.report.appliedDarkroom?.linearCount || 0) + (res.report.appliedDarkroom?.radialCount || 0);
+    if (maskCnt > 0) {
+      nonColorTags.push(`${maskCnt} Darkroom Mask${maskCnt > 1 ? "s" : ""}`);
     }
     if (Math.abs(res.report.appliedKeystone?.vertical || 0) >= 2) {
       nonColorTags.push(`Perspective V${res.report.appliedKeystone.vertical > 0 ? "+" : ""}${res.report.appliedKeystone.vertical}`);

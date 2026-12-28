@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {
   STUDIO_RULE_TOGGLES,
   applyControlDeltaRgba,
+  applyDarkroomGradeRgba,
   applyDepthOfFieldRgba,
   applyPerspectiveRgba,
   applySubjectSpotlightRgba,
@@ -191,7 +192,7 @@ import { requestAiPhotoRecipe, sanitizeAiRecipe } from "../engine/ai-director.js
   console.log(`PASS 6: hueShiftDeg foliageDelta=${gDelta}, skinDelta=${sDelta}, dehaze veil ${haze[0]}->${dehazed.data[0]}`);
 }
 
-// 7. Verify strict 5-pillar AI recipe sanitizer bounds extreme/malformed LLM outputs
+// 7. Verify strict Human Darkroom AI recipe sanitizer bounds extreme/malformed LLM outputs
 {
   const wild = sanitizeAiRecipe({
     look: "INVALID_LOOK",
@@ -201,21 +202,58 @@ import { requestAiPhotoRecipe, sanitizeAiRecipe } from "../engine/ai-director.js
     crop: { enabled: true, x: 0.9, y: -2, width: 0.05, height: 0.1, ruleApplied: "Test", reason: "Extreme" },
     spotlight: { enabled: true, x: 2, y: -1, radiusX: 0.01, radiusY: 5, subjectLift: 999, backgroundDim: 999 },
     depthOfField: { enabled: true, focusX: 2, focusY: -1, radiusX: 0.01, radiusY: 5, blurStrength: 999 },
+    darkroom: {
+      linearMasks: [
+        { enabled: true, label: "M1", startX: 0.5, startY: 0, endX: 0.5, endY: 0.5, exposure: -999, dehaze: 999 },
+        { enabled: true, label: "M2", startX: 0.5, startY: 1, endX: 0.5, endY: 0.6, exposure: 999 },
+        { enabled: true, label: "M3-overflow", startX: 0, startY: 0, endX: 1, endY: 1, exposure: 10 },
+      ],
+      radialMasks: [
+        { enabled: true, label: "R1", x: 0.5, y: 0.4, radiusX: 0.2, radiusY: 0.2, exposure: 999, clarity: 999 },
+        { enabled: true, label: "R2", x: 0.2, y: 0.2, radiusX: 0.2, radiusY: 0.2, exposure: -999 },
+        { enabled: true, label: "R3", x: 0.8, y: 0.8, radiusX: 0.2, radiusY: 0.2, exposure: -15 },
+        { enabled: true, label: "R4-overflow", x: 0.5, y: 0.5, radiusX: 0.2, radiusY: 0.2, exposure: 10 },
+      ],
+      hsl: {
+        oranges: { hue: 45, sat: 99, lum: -99 },
+        greens: { hue: -99, sat: -99, lum: 99 },
+      },
+      colorGrade: {
+        enabled: true,
+        shadowsHueDeg: 225,
+        shadowsStrength: 99,
+        highlightsHueDeg: 58,
+        highlightsStrength: 99,
+        balance: 999,
+      },
+    },
     controls: { brightness: 500, contrast: -999, hueShiftDeg: 90, straightenDeg: -45, verticalKeystone: 99, dehaze: 999 },
     appliedRules: [{ category: "Unknown", rule: "R1", action: "A1", reason: "Because" }],
   });
   assert.equal(wild.look, "TRUE_BRIGHT");
-  assert.equal(wild.brilliance, 0.45);
+  assert.equal(wild.brilliance, 0.40);
   assert.equal(wild.delta.verticalKeystone, 20);
-  assert.equal(wild.delta.dehaze, 45);
-  assert.equal(wild.spotlight.subjectLift, 35);
-  assert.equal(wild.spotlight.backgroundDim, 38);
-  assert.equal(wild.depthOfField.blurStrength, 45);
-  assert.ok(wild.crop.width >= 0.55 && wild.crop.height >= 0.55);
-  console.log("PASS 7: sanitizeAiRecipe strictly bounds all 5-pillar fields");
+  assert.equal(wild.delta.dehaze, 42);
+  assert.equal(wild.spotlight.subjectLift, 32);
+  assert.equal(wild.spotlight.backgroundDim, 35);
+  assert.equal(wild.depthOfField.blurStrength, 42);
+  assert.ok(wild.crop.width >= 0.58 && wild.crop.height >= 0.58);
+  assert.equal(wild.darkroom.linearMasks.length, 2);
+  assert.equal(wild.darkroom.linearMasks[0].exposure, -35);
+  assert.equal(wild.darkroom.linearMasks[0].dehaze, 35);
+  assert.equal(wild.darkroom.radialMasks.length, 3);
+  assert.equal(wild.darkroom.radialMasks[0].exposure, 32);
+  assert.equal(wild.darkroom.radialMasks[0].clarity, 28);
+  assert.equal(wild.darkroom.hsl.oranges.hue, 6);
+  assert.equal(wild.darkroom.hsl.oranges.sat, 16);
+  assert.equal(wild.darkroom.hsl.oranges.lum, -22);
+  assert.equal(wild.darkroom.colorGrade.shadowsStrength, 24);
+  assert.equal(wild.darkroom.colorGrade.highlightsStrength, 24);
+  assert.equal(wild.darkroom.colorGrade.balance, 50);
+  console.log("PASS 7: sanitizeAiRecipe strictly bounds all Human Darkroom & 5-pillar fields");
 }
 
-// 8. Verify requestAiPhotoRecipe end-to-end with mocked Gemini Helium 5-pillar JSON -> processRgba
+// 8. Verify requestAiPhotoRecipe end-to-end with mocked Gemini Helium Human Darkroom JSON -> processRgba
 {
   let capturedUrl = "";
   let capturedHeaders = null;
@@ -231,12 +269,12 @@ import { requestAiPhotoRecipe, sanitizeAiRecipe } from "../engine/ai-director.js
           {
             content: {
               parts: [
-                { thought: true, text: "Evaluating 5 photography pillars..." },
+                { thought: true, text: "Evaluating Human Darkroom masks, HSL, split-tone & 5 pillars..." },
                 {
                   text: JSON.stringify({
                     look: "GOLDEN",
                     brilliance: 0.1,
-                    summary: "Applied Looking Room crop, vertical keystone +8, subject spotlight, shallow DoF, and dehaze.",
+                    summary: "Applied Graduated ND sky mask, face bounce light, HSL greens, split-tone, Looking Room crop, keystone +8, spotlight, and shallow DoF.",
                     composition: { sceneType: "portrait", subjectX: 0.46, subjectY: 0.42, gazeDirection: "right", horizonY: -1 },
                     crop: {
                       enabled: true,
@@ -267,6 +305,51 @@ import { requestAiPhotoRecipe, sanitizeAiRecipe } from "../engine/ai-director.js
                       protectSkin: true,
                       reason: "Softens cluttered background optically.",
                     },
+                    darkroom: {
+                      linearMasks: [
+                        {
+                          enabled: true,
+                          label: "Sky Graduated ND",
+                          startX: 0.5,
+                          startY: 0.0,
+                          endX: 0.5,
+                          endY: 0.42,
+                          exposure: -14,
+                          highlights: -16,
+                          dehaze: 10,
+                          warmth: -4,
+                          saturation: 6,
+                        },
+                      ],
+                      radialMasks: [
+                        {
+                          enabled: true,
+                          label: "Face Catchlight",
+                          x: 0.46,
+                          y: 0.40,
+                          radiusX: 0.22,
+                          radiusY: 0.26,
+                          feather: 0.72,
+                          invert: false,
+                          exposure: 12,
+                          shadows: 14,
+                          warmth: 4,
+                          clarity: 10,
+                        },
+                      ],
+                      hsl: {
+                        greens: { hue: 10, sat: -14, lum: -10 },
+                        blues: { hue: -4, sat: 12, lum: -12 },
+                      },
+                      colorGrade: {
+                        enabled: true,
+                        shadowsHueDeg: 225,
+                        shadowsStrength: 10,
+                        highlightsHueDeg: 58,
+                        highlightsStrength: 8,
+                        balance: 6,
+                      },
+                    },
                     controls: {
                       brightness: 8,
                       contrast: 8,
@@ -288,6 +371,7 @@ import { requestAiPhotoRecipe, sanitizeAiRecipe } from "../engine/ai-director.js
                       horizontalKeystone: 0,
                     },
                     appliedRules: [
+                      { category: "Darkroom", rule: "Sky Graduated ND", action: "Top ND -14", reason: "Recovers sky texture gently." },
                       { category: "Composition", rule: "Looking Room", action: "Crop 84% × 86%", reason: "Breathing room ahead of gaze." },
                       { category: "Geometry", rule: "Vertical Perspective", action: "Keystone +8", reason: "Straightens vertical edges." },
                       { category: "Depth", rule: "Shallow Depth Focus", action: "Softness 26", reason: "Isolates portrait hero." },
@@ -318,6 +402,9 @@ import { requestAiPhotoRecipe, sanitizeAiRecipe } from "../engine/ai-director.js
   assert.equal(recipe.spotlight.enabled, true);
   assert.equal(recipe.depthOfField.enabled, true);
   assert.equal(recipe.delta.verticalKeystone, 8);
+  assert.equal(recipe.darkroom.linearMasks.length, 1);
+  assert.equal(recipe.darkroom.radialMasks.length, 1);
+  assert.equal(recipe.darkroom.colorGrade.enabled, true);
 
   const img = new Uint8ClampedArray(160 * 120 * 4).fill(140);
   for (let i = 3; i < img.length; i += 4) img[i] = 255;
@@ -327,6 +414,7 @@ import { requestAiPhotoRecipe, sanitizeAiRecipe } from "../engine/ai-director.js
     ruleToggles: recipe.ruleToggles,
     delta: recipe.delta,
     crop: recipe.crop,
+    darkroom: recipe.darkroom,
     spotlight: recipe.spotlight,
     depthOfField: recipe.depthOfField,
   });
@@ -335,7 +423,11 @@ import { requestAiPhotoRecipe, sanitizeAiRecipe } from "../engine/ai-director.js
   assert.ok(out.report.rules.some((r) => r.category === "Geometry" && r.id === "M9"));
   assert.ok(out.report.rules.some((r) => r.category === "Depth" && r.id === "M10"));
   assert.ok(out.report.rules.some((r) => r.category === "Lighting" && r.id === "M7"));
-  console.log(`PASS 8: Mocked Gemini Helium 5-pillar JSON -> processRgba (${out.width}x${out.height}, rules=${out.report.rules.map(r => r.id).join(",")})`);
+  assert.ok(out.report.rules.some((r) => r.id === "DK"), "Expected DK Local Darkroom Masks rule");
+  assert.ok(out.report.rules.some((r) => r.id === "HSL"), "Expected HSL Per-Color Sculptor rule");
+  assert.ok(out.report.rules.some((r) => r.id === "CG"), "Expected CG Film Split-Tone rule");
+  assert.ok(out.report.guides?.darkroom?.linearMasks?.length === 1, "Expected darkroom guides metadata");
+  console.log(`PASS 8: Mocked Gemini Helium Human Darkroom JSON -> processRgba (${out.width}x${out.height}, rules=${out.report.rules.map(r => r.id).join(",")})`);
 }
 
 // 9. Verify 401 auth-key activation hint is included
@@ -359,4 +451,83 @@ import { requestAiPhotoRecipe, sanitizeAiRecipe } from "../engine/ai-director.js
   console.log("PASS 9: 401 error appends 1-minute AI Studio auth-key activation tip");
 }
 
-console.log("\nALL 9 PHOTOGRAPHY ENGINE & AI DIRECTOR TESTS PASSED!");
+// 10. Verify Human Darkroom Engine (Graduated ND, Radial Dodge/Burn, 8-channel HSL, 3-way Split-Tone)
+{
+  // 10A. Linear Graduated ND Sky Mask darkens top sky while leaving bottom foreground bit-exact
+  const w = 80;
+  const h = 80;
+  const flat = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) {
+    const o = i * 4;
+    flat[o] = 160; flat[o + 1] = 175; flat[o + 2] = 195; flat[o + 3] = 255;
+  }
+  const ndOut = applyDarkroomGradeRgba(flat, w, h, {
+    linearMasks: [
+      { enabled: true, label: "Sky ND", startX: 0.5, startY: 0.0, endX: 0.5, endY: 0.45, exposure: -25 },
+    ],
+  });
+  const topO = (4 * w + 40) * 4;
+  const botO = (68 * w + 40) * 4; // y = 0.85
+  assert.ok(ndOut.data[topO] < 145, `Expected top sky darkened < 145, got ${ndOut.data[topO]}`);
+  const botDiff =
+    Math.abs(ndOut.data[botO] - flat[botO]) +
+    Math.abs(ndOut.data[botO + 1] - flat[botO + 1]) +
+    Math.abs(ndOut.data[botO + 2] - flat[botO + 2]);
+  assert.equal(botDiff, 0, `Expected bottom foreground pixel bit-exact unchanged (diff=0), got ${botDiff}`);
+
+  // 10B. Radial Dodge & Burn brushes brighten hero & burn distraction independently
+  const radOut = applyDarkroomGradeRgba(flat, w, h, {
+    radialMasks: [
+      { enabled: true, label: "Face Bounce", x: 0.25, y: 0.25, radiusX: 0.16, radiusY: 0.16, feather: 0.65, exposure: 24 },
+      { enabled: true, label: "Distraction Burn", x: 0.78, y: 0.78, radiusX: 0.16, radiusY: 0.16, feather: 0.65, exposure: -24 },
+    ],
+  });
+  const dodgeO = (20 * w + 20) * 4;
+  const burnO = (62 * w + 62) * 4;
+  assert.ok(radOut.data[dodgeO] > 176, `Expected dodged zone > 176, got ${radOut.data[dodgeO]}`);
+  assert.ok(radOut.data[burnO] < 142, `Expected burned zone < 142, got ${radOut.data[burnO]}`);
+
+  // 10C. 8-Channel HSL shifts green foliage cleanly while keeping pure neutral grey bit-exact
+  const swatch = new Uint8ClampedArray(2 * 1 * 4);
+  // Pixel 0: lush green foliage; Pixel 1: pure neutral grey
+  swatch[0] = 85; swatch[1] = 175; swatch[2] = 70; swatch[3] = 255;
+  swatch[4] = 128; swatch[5] = 128; swatch[6] = 128; swatch[7] = 255;
+  const hslOut = applyDarkroomGradeRgba(swatch, 2, 1, {
+    hsl: { greens: { hue: 16, sat: -20, lum: -18 } },
+  });
+  const greenDiff =
+    Math.abs(hslOut.data[0] - swatch[0]) +
+    Math.abs(hslOut.data[1] - swatch[1]) +
+    Math.abs(hslOut.data[2] - swatch[2]);
+  assert.ok(greenDiff >= 12, `Expected green foliage shifted >= 12, got ${greenDiff}`);
+  assert.equal(hslOut.data[4], 128);
+  assert.equal(hslOut.data[5], 128);
+  assert.equal(hslOut.data[6], 128);
+
+  // 10D. 3-Way OKLab Split-Tone adds shadow/highlight separation while preserving pure black & pure white bit-exact
+  const tones = new Uint8ClampedArray(4 * 1 * 4);
+  // 0: pure black, 1: dark shadow grey, 2: bright highlight grey, 3: pure white
+  tones.set([0, 0, 0, 255, 58, 58, 58, 255, 212, 212, 212, 255, 255, 255, 255, 255]);
+  const cgOut = applyDarkroomGradeRgba(tones, 4, 1, {
+    colorGrade: {
+      enabled: true,
+      shadowsHueDeg: 240, // cool slate blue
+      shadowsStrength: 22,
+      highlightsHueDeg: 65, // warm cream gold
+      highlightsStrength: 22,
+      balance: 0,
+    },
+  });
+  // Pure black and pure white remain bit-exact
+  assert.deepEqual([cgOut.data[0], cgOut.data[1], cgOut.data[2]], [0, 0, 0]);
+  assert.deepEqual([cgOut.data[12], cgOut.data[13], cgOut.data[14]], [255, 255, 255]);
+  // Shadow leans cool (B > R), highlight leans warm (R > B)
+  assert.ok(cgOut.data[6] > cgOut.data[4], `Expected cool shadow tint (B > R), got rgb(${cgOut.data[4]},${cgOut.data[5]},${cgOut.data[6]})`);
+  assert.ok(cgOut.data[8] > cgOut.data[10], `Expected warm highlight tint (R > B), got rgb(${cgOut.data[8]},${cgOut.data[9]},${cgOut.data[10]})`);
+
+  console.log(
+    `PASS 10: Human Darkroom Engine verified (Sky ND 160->${ndOut.data[topO]} fgDiff=${botDiff}, Dodge ${radOut.data[dodgeO]}/Burn ${radOut.data[burnO]}, HSL greenDiff=${greenDiff} grey=128, SplitTone sh=${cgOut.data[4]}/${cgOut.data[6]} hi=${cgOut.data[8]}/${cgOut.data[10]})`
+  );
+}
+
+console.log("\nALL 10 HUMAN DARKROOM, PHOTOGRAPHY ENGINE & AI DIRECTOR TESTS PASSED!");

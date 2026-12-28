@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "ClickPro — True Color Photo Tester",
   "short_name": "ClickPro Tester",
-  "version": "1.2.0",
-  "description": "Test ClickPro's non-generative Gemini Helium 5-pillar Photo Director & 10-rule photography engine (Rule of Thirds, Looking Room, perspective, depth focus, spotlight & true color).",
+  "version": "1.3.0",
+  "description": "Human Darkroom Gemini Helium AI Editor & 10-rule engine: local Graduated ND & Dodge/Burn masks, 8-channel HSL, split-tone grading, Rule of Thirds, Looking Room & perspective — 100% original pixels.",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",

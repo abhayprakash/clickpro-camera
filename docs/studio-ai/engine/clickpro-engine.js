@@ -2329,6 +2329,378 @@ export function applySubjectSpotlightRgba(rgba, width, height, spotlight, inPlac
 }
 
 // ---------------------------------------------------------------------------
+// Stage 10B: Human Darkroom Engine (Local Masks + 8-Band HSL + Split-Toning)
+// ---------------------------------------------------------------------------
+
+export const HSL_BANDS = Object.freeze([
+  { key: "reds", centerDeg: 27, halfWidth: 24, maxHue: 16, maxSat: 35, maxLum: 28 },
+  { key: "oranges", centerDeg: 54, halfWidth: 24, maxHue: 6, maxSat: 16, maxLum: 22 }, // skin-safe
+  { key: "yellows", centerDeg: 96, halfWidth: 28, maxHue: 18, maxSat: 35, maxLum: 28 },
+  { key: "greens", centerDeg: 142, halfWidth: 34, maxHue: 18, maxSat: 35, maxLum: 30 },
+  { key: "cyans", centerDeg: 195, halfWidth: 32, maxHue: 18, maxSat: 35, maxLum: 30 },
+  { key: "blues", centerDeg: 252, halfWidth: 36, maxHue: 18, maxSat: 35, maxLum: 32 },
+  { key: "purples", centerDeg: 298, halfWidth: 32, maxHue: 18, maxSat: 35, maxLum: 28 },
+  { key: "magentas", centerDeg: 340, halfWidth: 28, maxHue: 16, maxSat: 35, maxLum: 28 },
+]);
+
+/**
+ * Executes authentic Lightroom / Darkroom master edits in a single fused linear-light OKLab pass:
+ *  1. Linear Gradient Masks (Graduated ND sky recovery, foreground grounding, side directional light)
+ *  2. Multi-Zone Radial Masks (face bounce-light catchlight, sun rim spill, distraction burn)
+ *  3. 8-Channel Per-Color HSL Sculptor (independent hue/sat/lum per color family; neutral & skin protected)
+ *  4. 3-Way OKLab Split-Tone Color Grading (subtle shadow/highlight filmic separation; pure black/white/skin safe)
+ *
+ * ZERO pixels are generated or synthesized. Every adjustment is smooth, feathered, optical math.
+ */
+export function applyDarkroomGradeRgba(rgba, width, height, darkroom, skinField = null, inPlace = false) {
+  if (!darkroom || typeof darkroom !== "object") {
+    return { data: inPlace ? rgba : new Uint8ClampedArray(rgba), width, height, summary: null };
+  }
+  const strength = clamp(Number(darkroom.strength ?? 1.0), 0.0, 1.0);
+  if (strength < 0.01) {
+    return { data: inPlace ? rgba : new Uint8ClampedArray(rgba), width, height, summary: null };
+  }
+
+  // 1. Pre-compile active Linear Gradient Masks (max 2)
+  const linearMasks = [];
+  if (Array.isArray(darkroom.linearMasks)) {
+    for (const m of darkroom.linearMasks.slice(0, 2)) {
+      if (!m || !m.enabled) continue;
+      const sx = clamp(Number(m.startX ?? 0.5), -0.2, 1.2);
+      const sy = clamp(Number(m.startY ?? 0.0), -0.2, 1.2);
+      const ex = clamp(Number(m.endX ?? 0.5), -0.2, 1.2);
+      const ey = clamp(Number(m.endY ?? 0.45), -0.2, 1.2);
+      const vx = ex - sx;
+      const vy = ey - sy;
+      const len2 = vx * vx + vy * vy;
+      if (len2 < 1e-4) continue;
+      const exp = (clamp(Number(m.exposure || 0), -35, 30) / 100.0) * strength;
+      const con = (clamp(Number(m.contrast || 0), -25, 25) / 100.0) * strength;
+      const hi = (clamp(Number(m.highlights || 0), -30, 25) / 100.0) * strength;
+      const sh = (clamp(Number(m.shadows || 0), -25, 30) / 100.0) * strength;
+      const warm = (clamp(Number(m.warmth || 0), -25, 25) / 100.0) * strength;
+      const sat = (clamp(Number(m.saturation || 0), -30, 25) / 100.0) * strength;
+      const dh = (clamp(Number(m.dehaze || 0), -10, 35) / 100.0) * strength;
+      if (
+        Math.abs(exp) + Math.abs(con) + Math.abs(hi) + Math.abs(sh) + Math.abs(warm) + Math.abs(sat) + Math.abs(dh) <
+        0.008
+      ) {
+        continue;
+      }
+      linearMasks.push({
+        label: String(m.label || "Graduated Filter"),
+        sx, sy, ex, ey, vx, vy, invLen2: 1.0 / len2,
+        exp, con, hi, sh, warm, sat, dh,
+      });
+    }
+  }
+
+  // 2. Pre-compile active Radial Masks (max 3)
+  const radialMasks = [];
+  let needLocalClarity = false;
+  if (Array.isArray(darkroom.radialMasks)) {
+    for (const m of darkroom.radialMasks.slice(0, 3)) {
+      if (!m || !m.enabled) continue;
+      const cx = clamp(Number(m.x ?? 0.5), 0.02, 0.98);
+      const cy = clamp(Number(m.y ?? 0.45), 0.02, 0.98);
+      const rx = clamp(Number(m.radiusX ?? 0.25), 0.08, 0.75);
+      const ry = clamp(Number(m.radiusY ?? 0.25), 0.08, 0.75);
+      const feather = clamp(Number(m.feather ?? 0.65), 0.25, 1.0);
+      const invert = Boolean(m.invert);
+      const exp = (clamp(Number(m.exposure || 0), -32, 32) / 100.0) * strength;
+      const sh = (clamp(Number(m.shadows || 0), -20, 30) / 100.0) * strength;
+      const hi = (clamp(Number(m.highlights || 0), -25, 20) / 100.0) * strength;
+      const warm = (clamp(Number(m.warmth || 0), -22, 25) / 100.0) * strength;
+      const sat = (clamp(Number(m.saturation || 0), -30, 24) / 100.0) * strength;
+      const clar = (clamp(Number(m.clarity || 0), -15, 28) / 100.0) * strength;
+      if (Math.abs(exp) + Math.abs(sh) + Math.abs(hi) + Math.abs(warm) + Math.abs(sat) + Math.abs(clar) < 0.008) {
+        continue;
+      }
+      if (Math.abs(clar) >= 0.015) needLocalClarity = true;
+      radialMasks.push({
+        label: String(m.label || "Local Brush"),
+        cx, cy, invRx: 1.0 / rx, invRy: 1.0 / ry,
+        edge0: Math.max(0.05, 1.0 - feather * 0.75),
+        edge1: 1.0 + feather * 0.75,
+        invert,
+        exp, sh, hi, warm, sat, clar,
+      });
+    }
+  }
+
+  // 3. Pre-compile active 8-Channel HSL Color Bands
+  const activeHsl = [];
+  if (darkroom.hsl && typeof darkroom.hsl === "object") {
+    for (const band of HSL_BANDS) {
+      const bIn = darkroom.hsl[band.key];
+      if (!bIn || typeof bIn !== "object") continue;
+      const hue = clamp(Number(bIn.hue || 0), -band.maxHue, band.maxHue) * strength;
+      const sat = (clamp(Number(bIn.sat || 0), -band.maxSat, band.maxSat) / 100.0) * strength;
+      const lum = (clamp(Number(bIn.lum || 0), -band.maxLum, band.maxLum) / 100.0) * strength;
+      if (Math.abs(hue) < 0.25 && Math.abs(sat) < 0.01 && Math.abs(lum) < 0.01) continue;
+      activeHsl.push({
+        key: band.key,
+        centerDeg: band.centerDeg,
+        halfWidth: band.halfWidth,
+        hue,
+        sat,
+        lum,
+      });
+    }
+  }
+
+  // 4. Pre-compile 3-Way OKLab Split-Tone Color Grade
+  let cg = null;
+  if (darkroom.colorGrade && darkroom.colorGrade.enabled) {
+    const shStr = clamp(Number(darkroom.colorGrade.shadowsStrength || 0), 0, 28) * strength;
+    const hiStr = clamp(Number(darkroom.colorGrade.highlightsStrength || 0), 0, 28) * strength;
+    if (shStr >= 1.0 || hiStr >= 1.0) {
+      const shRad = clamp(Number(darkroom.colorGrade.shadowsHueDeg || 225), 0, 360) * DEG_TO_RAD;
+      const hiRad = clamp(Number(darkroom.colorGrade.highlightsHueDeg || 62), 0, 360) * DEG_TO_RAD;
+      const bal = (clamp(Number(darkroom.colorGrade.balance || 0), -50, 50) / 100.0) * 0.22;
+      cg = {
+        shA: Math.cos(shRad) * shStr * 0.00072,
+        shB: Math.sin(shRad) * shStr * 0.00072,
+        hiA: Math.cos(hiRad) * hiStr * 0.00072,
+        hiB: Math.sin(hiRad) * hiStr * 0.00072,
+        bal,
+        shadowsStrength: Math.round(shStr),
+        highlightsStrength: Math.round(hiStr),
+      };
+    }
+  }
+
+  if (linearMasks.length === 0 && radialMasks.length === 0 && activeHsl.length === 0 && !cg) {
+    return { data: inPlace ? rgba : new Uint8ClampedArray(rgba), width, height, summary: null };
+  }
+
+  // Optional fast blurred L buffer for local radial clarity (face eyes / hero texture)
+  let blurredL = null;
+  if (needLocalClarity && width >= 8 && height >= 8) {
+    const n = width * height;
+    const lRaw = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const o = i << 2;
+      lRaw[i] = linearSrgbToOklabL(SRGB8_TO_LINEAR[rgba[o]], SRGB8_TO_LINEAR[rgba[o + 1]], SRGB8_TO_LINEAR[rgba[o + 2]]);
+    }
+    const r = clamp(Math.round(Math.max(width, height) * 0.009), 2, 10);
+    const win = 2 * r + 1;
+    const invWin = 1.0 / win;
+    const tmp = new Float32Array(n);
+    blurredL = new Float32Array(n);
+    for (let y = 0; y < height; y++) {
+      const row = y * width;
+      let acc = 0.0;
+      for (let k = -r; k <= r; k++) acc += lRaw[row + clamp(k, 0, width - 1)];
+      for (let x = 0; x < width; x++) {
+        tmp[row + x] = acc * invWin;
+        acc += lRaw[row + clamp(x + r + 1, 0, width - 1)] - lRaw[row + clamp(x - r, 0, width - 1)];
+      }
+    }
+    for (let x = 0; x < width; x++) {
+      let acc = 0.0;
+      for (let k = -r; k <= r; k++) acc += tmp[clamp(k, 0, height - 1) * width + x];
+      for (let y = 0; y < height; y++) {
+        blurredL[y * width + x] = acc * invWin;
+        acc += tmp[clamp(y + r + 1, 0, height - 1) * width + x] - tmp[clamp(y - r, 0, height - 1) * width + x];
+      }
+    }
+  }
+
+  const dst = inPlace ? rgba : new Uint8ClampedArray(rgba.length);
+  const invW = 1.0 / width;
+  const invH = 1.0 / height;
+  const hasSkinField = Boolean(skinField && skinField.coverageFraction >= 0.015);
+  const numLin = linearMasks.length;
+  const numRad = radialMasks.length;
+  const numHsl = activeHsl.length;
+
+  let idx = 0;
+  for (let y = 0; y < height; y++) {
+    const ny = (y + 0.5) * invH;
+    for (let x = 0; x < width; x++) {
+      const o = idx << 2;
+      const nx = (x + 0.5) * invW;
+
+      const rLin = SRGB8_TO_LINEAR[rgba[o]];
+      const gLin = SRGB8_TO_LINEAR[rgba[o + 1]];
+      const bLin = SRGB8_TO_LINEAR[rgba[o + 2]];
+      linearSrgbToOklabInto(rLin, gLin, bLin, _lab);
+
+      let lOut = _lab.l;
+      let aOut = _lab.a;
+      let bOut = _lab.b;
+      let touched = false;
+
+      // A. Linear Gradient Masks (Graduated ND filters)
+      for (let i = 0; i < numLin; i++) {
+        const m = linearMasks[i];
+        const t = ((nx - m.sx) * m.vx + (ny - m.sy) * m.vy) * m.invLen2;
+        const w = 1.0 - smoothstep(0.0, 1.0, t);
+        if (w <= 1e-4) continue;
+        touched = true;
+
+        if (m.exp !== 0.0) {
+          const midProtect = smoothstep(0.02, 0.14, lOut) * (1.0 - smoothstep(0.92, 0.995, lOut));
+          lOut = clamp(lOut + m.exp * 0.28 * w * (0.35 + 0.65 * midProtect), 0.005, 0.996);
+        }
+        if (m.hi !== 0.0) {
+          const wHi = smoothstep(0.45, 0.85, lOut);
+          lOut = clamp(lOut + m.hi * 0.22 * w * wHi, 0.005, 0.996);
+        }
+        if (m.sh !== 0.0) {
+          const wSh = smoothstep(0.03, 0.18, lOut) * (1.0 - smoothstep(0.32, 0.60, lOut));
+          lOut = clamp(lOut + m.sh * 0.22 * w * wSh, 0.005, 0.996);
+        }
+        if (m.con !== 0.0) {
+          lOut = clamp(lOut - m.con * 0.10 * w * Math.sin(2.0 * PI * lOut), 0.005, 0.996);
+        }
+        if (m.dh !== 0.0) {
+          const cHere = Math.sqrt(aOut * aOut + bOut * bOut);
+          const wHaze = (1.0 - smoothstep(0.03, 0.15, cHere)) * smoothstep(0.18, 0.55, lOut);
+          lOut = clamp((lOut - m.dh * 0.16 * w * wHaze) * (1.0 + m.dh * 0.14 * w * (lOut - 0.45)), 0.005, 0.996);
+          const dhSat = 1.0 + m.dh * 0.30 * w;
+          aOut *= dhSat;
+          bOut *= dhSat;
+        }
+        if (m.sat !== 0.0) {
+          const sScale = Math.max(0.25, 1.0 + m.sat * 0.72 * w);
+          aOut *= sScale;
+          bOut *= sScale;
+        }
+        if (m.warm !== 0.0) {
+          const wLum = smoothstep(0.06, 0.24, lOut) * (1.0 - smoothstep(0.90, 0.99, lOut));
+          aOut += m.warm * 0.012 * w * wLum;
+          bOut += m.warm * 0.030 * w * wLum;
+        }
+      }
+
+      // B. Multi-Zone Radial Masks (Face bounce light, directional sun spill, distraction burn)
+      for (let i = 0; i < numRad; i++) {
+        const m = radialMasks[i];
+        const dx = (nx - m.cx) * m.invRx;
+        const dy = (ny - m.cy) * m.invRy;
+        const d = Math.sqrt(dx * dx + dy * dy);
+        let w = 1.0 - smoothstep(m.edge0, m.edge1, d);
+        if (m.invert) w = 1.0 - w;
+        if (w <= 1e-4) continue;
+        touched = true;
+
+        if (m.exp !== 0.0) {
+          const midMask = smoothstep(0.04, 0.20, lOut) * (1.0 - smoothstep(0.84, 0.98, lOut));
+          lOut = clamp(lOut + m.exp * 0.26 * w * (0.30 + 0.70 * midMask), 0.005, 0.996);
+        }
+        if (m.sh !== 0.0) {
+          const wSh = smoothstep(0.03, 0.18, lOut) * (1.0 - smoothstep(0.32, 0.62, lOut));
+          lOut = clamp(lOut + m.sh * 0.24 * w * wSh, 0.005, 0.996);
+        }
+        if (m.hi !== 0.0) {
+          const wHi = smoothstep(0.50, 0.86, lOut);
+          lOut = clamp(lOut + m.hi * 0.20 * w * wHi, 0.005, 0.996);
+        }
+        if (m.clar !== 0.0 && blurredL) {
+          const hp = _lab.l - blurredL[idx];
+          const midGate = smoothstep(0.08, 0.24, lOut) * (1.0 - smoothstep(0.82, 0.96, lOut));
+          lOut = clamp(lOut + clamp(hp * m.clar * 1.45 * w * midGate, -0.06, 0.06), 0.005, 0.996);
+        }
+        if (m.sat !== 0.0) {
+          const sScale = Math.max(0.25, 1.0 + m.sat * 0.68 * w);
+          aOut *= sScale;
+          bOut *= sScale;
+        }
+        if (m.warm !== 0.0) {
+          const wLum = smoothstep(0.08, 0.25, lOut) * (1.0 - smoothstep(0.90, 0.99, lOut));
+          aOut += m.warm * 0.011 * w * wLum;
+          bOut += m.warm * 0.028 * w * wLum;
+        }
+      }
+
+      // C. 8-Channel Per-Color HSL Sculptor (neutral & skin-safe)
+      if (numHsl > 0) {
+        const cNow = Math.sqrt(aOut * aOut + bOut * bOut);
+        if (cNow > 0.007) {
+          const cGate = smoothstep(0.007, 0.026, cNow);
+          const hDeg = hueFromAB(aOut, bOut, cNow);
+          let dHue = 0.0;
+          let dSat = 0.0;
+          let dLum = 0.0;
+          for (let k = 0; k < numHsl; k++) {
+            const b = activeHsl[k];
+            const dist = angleDiffDeg(hDeg, b.centerDeg);
+            if (dist >= b.halfWidth) continue;
+            const wBand = 0.5 * (1.0 + Math.cos((PI * dist) / b.halfWidth));
+            dHue += b.hue * wBand;
+            dSat += b.sat * wBand;
+            dLum += b.lum * wBand;
+          }
+          if (Math.abs(dHue) > 0.05 || Math.abs(dSat) > 0.004 || Math.abs(dLum) > 0.004) {
+            touched = true;
+            const cNew = clamp(cNow * Math.max(0.18, 1.0 + dSat * 0.68 * cGate), 0.0, 0.28);
+            const hRad = (hDeg + dHue * cGate) * DEG_TO_RAD;
+            aOut = cNew * Math.cos(hRad);
+            bOut = cNew * Math.sin(hRad);
+            if (Math.abs(dLum) > 0.004) {
+              const lGate = smoothstep(0.06, 0.22, lOut) * (1.0 - smoothstep(0.84, 0.98, lOut));
+              lOut = clamp(lOut + dLum * 0.22 * cGate * lGate, 0.005, 0.996);
+            }
+          }
+        }
+      }
+
+      // D. 3-Way OKLab Split-Tone Color Grading (protects pure blacks, specular whites, and skin)
+      if (cg) {
+        const wSh = smoothstep(0.55 + cg.bal, 0.14 + cg.bal, lOut) * smoothstep(0.02, 0.12, lOut);
+        const wHi = smoothstep(0.45 + cg.bal, 0.84 + cg.bal, lOut) * (1.0 - smoothstep(0.92, 0.99, lOut));
+        if (wSh > 1e-4 || wHi > 1e-4) {
+          touched = true;
+          const wSkin = hasSkinField ? skinField.sample(nx, ny) : 0.0;
+          const skinAtten = 1.0 - 0.65 * smoothstep(0.15, 0.45, wSkin);
+          aOut += (cg.shA * wSh + cg.hiA * wHi) * skinAtten;
+          bOut += (cg.shB * wSh + cg.hiB * wHi) * skinAtten;
+        }
+      }
+
+      if (!touched) {
+        dst[o] = rgba[o];
+        dst[o + 1] = rgba[o + 1];
+        dst[o + 2] = rgba[o + 2];
+        dst[o + 3] = rgba[o + 3];
+        idx++;
+        continue;
+      }
+
+      const cFinal = Math.sqrt(aOut * aOut + bOut * bOut);
+      if (cFinal > 0.28) {
+        const sc = 0.28 / cFinal;
+        aOut *= sc;
+        bOut *= sc;
+      }
+
+      gamutMapOklabToLinearSrgbInto(lOut, aOut, bOut, _rgb, 5);
+      dst[o] = linearToSrgb8(_rgb.r);
+      dst[o + 1] = linearToSrgb8(_rgb.g);
+      dst[o + 2] = linearToSrgb8(_rgb.b);
+      dst[o + 3] = rgba[o + 3];
+      idx++;
+    }
+  }
+
+  return {
+    data: dst,
+    width,
+    height,
+    summary: {
+      linearCount: linearMasks.length,
+      radialCount: radialMasks.length,
+      hslBands: activeHsl.map((b) => b.key),
+      colorGrade: cg,
+      linearMasks,
+      radialMasks,
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Stage 11 (M10): Optical Shallow Depth-of-Field / Background Softening
 // ---------------------------------------------------------------------------
 
@@ -3094,6 +3466,14 @@ export function processRgba(rgba, width, height, options = {}) {
     }
   }
 
+  // Stage 10B: Human Darkroom Local Masks (Graduated ND + Radial Brushes), 8-Band HSL & Split-Tone Grade
+  let appliedDarkroom = null;
+  if (options.darkroom) {
+    const drRes = applyDarkroomGradeRgba(out.data, out.width, out.height, options.darkroom, skinField, true);
+    out = { data: drRes.data, width: drRes.width, height: drRes.height };
+    appliedDarkroom = drRes.summary;
+  }
+
   // Stage 11 (M10): Optical Shallow Depth-of-Field / Background Softening (before crop/rotation)
   let appliedDof = null;
   const hasFaceCluster = skinField.coverageFraction >= 0.025;
@@ -3263,6 +3643,38 @@ export function processRgba(rgba, width, height, options = {}) {
       strength: round3(clamp(stats.subjectConfidence, 0.30, 1.0)),
     });
   }
+  if (appliedDarkroom) {
+    const maskTotal = (appliedDarkroom.linearCount || 0) + (appliedDarkroom.radialCount || 0);
+    if (maskTotal > 0) {
+      rules.push({
+        id: "DK",
+        category: "Lighting",
+        label: "Local darkroom masks",
+        detail: `${appliedDarkroom.linearCount} grad · ${appliedDarkroom.radialCount} radial`,
+        strength: round3(clamp(0.45 + maskTotal * 0.14, 0.35, 1.0)),
+      });
+    }
+    if (appliedDarkroom.hslBands && appliedDarkroom.hslBands.length > 0) {
+      rules.push({
+        id: "HSL",
+        category: "Color",
+        label: "Per-color HSL sculpting",
+        detail: `${appliedDarkroom.hslBands.length} bands (${appliedDarkroom.hslBands.slice(0, 3).join(", ")})`,
+        strength: round3(clamp(0.35 + appliedDarkroom.hslBands.length * 0.10, 0.30, 1.0)),
+      });
+    }
+    if (appliedDarkroom.colorGrade) {
+      rules.push({
+        id: "CG",
+        category: "Color",
+        label: "Split-tone color grade",
+        detail: `Sh ${appliedDarkroom.colorGrade.shadowsStrength} · Hi ${appliedDarkroom.colorGrade.highlightsStrength}`,
+        strength: round3(
+          clamp((appliedDarkroom.colorGrade.shadowsStrength + appliedDarkroom.colorGrade.highlightsStrength) / 36.0, 0.25, 1.0)
+        ),
+      });
+    }
+  }
   if (Math.abs(clampedDelta.dehaze) >= 4) {
     rules.push({
       id: "DH",
@@ -3308,6 +3720,7 @@ export function processRgba(rgba, width, height, options = {}) {
       appliedCrop,
       cropMeta,
       appliedSpotlight,
+      appliedDarkroom,
       appliedDof,
       guides: {
         subjectX: round3(appliedSpotlight?.x ?? appliedDof?.focusX ?? stats.subjectCenterX),
@@ -3317,6 +3730,7 @@ export function processRgba(rgba, width, height, options = {}) {
         horizonNormY: round3(horizonEst.horizonNormY),
         cropRect: cropMeta,
         spotlight: appliedSpotlight,
+        darkroom: appliedDarkroom,
         dof: appliedDof,
       },
       elapsedMs,

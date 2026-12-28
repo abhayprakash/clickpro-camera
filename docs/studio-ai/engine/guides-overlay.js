@@ -109,7 +109,79 @@ export function drawOriginalGuides(ctx, w, h, guides, showGuides = true) {
     ctx.restore();
   }
 
-  // 3. Elliptical Subject Spotlight / Depth-of-Field focal zone
+  // 3. Human Darkroom Local Masks (Graduated ND Linear Filters + Radial Dodge/Burn Brushes)
+  const dr = guides.darkroom;
+  if (dr) {
+    if (Array.isArray(dr.linearMasks)) {
+      for (const m of dr.linearMasks) {
+        const x0 = m.sx * w;
+        const y0 = m.sy * h;
+        const x1 = m.ex * w;
+        const y1 = m.ey * h;
+        const isBurn = (m.exp || 0) < 0;
+        const col = isBurn ? "rgba(125, 211, 252, 0.85)" : "rgba(251, 191, 36, 0.85)";
+        ctx.save();
+        ctx.strokeStyle = col;
+        ctx.lineWidth = Math.max(1.5, lineW * 1.2);
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+        // Perpendicular feather end-bar (Lightroom graduated filter visual cue)
+        const ang = Math.atan2(y1 - y0, x1 - x0) + Math.PI / 2;
+        const barHalf = Math.max(20, w * 0.08);
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(x1 - Math.cos(ang) * barHalf, y1 - Math.sin(ang) * barHalf);
+        ctx.lineTo(x1 + Math.cos(ang) * barHalf, y1 + Math.sin(ang) * barHalf);
+        ctx.stroke();
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.arc(x0, y0, Math.max(3.5, lineW * 2.4), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        drawPill(
+          ctx,
+          (x0 + x1) * 0.5 + 8,
+          (y0 + y1) * 0.5 - fontSize * 0.8,
+          m.label || "Grad ND",
+          "rgba(11, 16, 26, 0.84)",
+          isBurn ? "#7dd3fc" : "#fbbf24",
+          Math.max(10, fontSize - 2)
+        );
+      }
+    }
+    if (Array.isArray(dr.radialMasks)) {
+      for (const m of dr.radialMasks) {
+        const cx = m.cx * w;
+        const cy = m.cy * h;
+        const rx = (1.0 / m.invRx) * w;
+        const ry = (1.0 / m.invRy) * h;
+        const isDodge = (m.exp || 0) + (m.sh || 0) * 0.5 >= 0;
+        const stroke = isDodge ? "rgba(251, 191, 36, 0.78)" : "rgba(196, 181, 253, 0.78)";
+        ctx.save();
+        ctx.strokeStyle = stroke;
+        ctx.setLineDash([6, 4]);
+        ctx.lineWidth = Math.max(1.4, lineW * 1.15);
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+        drawPill(
+          ctx,
+          cx - rx * 0.4,
+          cy - ry - fontSize * 1.5,
+          m.label || (isDodge ? "Bounce Light" : "Burn"),
+          "rgba(11, 16, 26, 0.84)",
+          isDodge ? "#fbbf24" : "#c4b5fd",
+          Math.max(10, fontSize - 2)
+        );
+      }
+    }
+  }
+
+  // 4. Elliptical Subject Spotlight / Depth-of-Field focal zone
   const zone = guides.dof || guides.spotlight;
   if (zone) {
     const zx = (zone.focusX ?? zone.x ?? guides.subjectX ?? 0.5) * w;

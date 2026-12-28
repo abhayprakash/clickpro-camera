@@ -129,12 +129,12 @@
       <!-- TAB 0: Non-Generative AI Photo Director -->
       <div id="tab-ai" class="rail-panel active">
         <div class="ai-banner">
-          <div class="ai-banner-title">5-Pillar Non-Generative AI Director</div>
+          <div class="ai-banner-title">Human Darkroom AI Editor (Gemini Helium)</div>
           <p class="ai-banner-copy">
-            Gemini Helium directs <strong>Composition</strong> (Rule of Thirds / Looking Room crop),
-            <strong>Geometry</strong> (horizon &amp; vertical perspective), <strong>Light Direction</strong>
-            (subject Dodge &amp; Burn), <strong>Depth of Field</strong>, and <strong>Color</strong> —
-            executed locally with <strong>zero AI-generated pixels</strong>.
+            Edits your photo like a <strong>master human Lightroom retoucher</strong>: local
+            <strong>Graduated ND &amp; Dodge/Burn masks</strong>, <strong>8-channel HSL color sculpting</strong>,
+            subtle <strong>split-tone depth</strong>, and <strong>Rule-of-Thirds / perspective framing</strong> —
+            preserving <strong>100% original pixels</strong>.
           </p>
         </div>
 
@@ -175,16 +175,16 @@
 
         <div class="panel-group ai-cta-stack">
           <button id="runAiBtn" class="btn btn-primary btn-block" type="button">
-            &#x2726; Analyze &amp; Process with Gemini AI
+            &#x2726; Edit Like a Master Human (Gemini AI)
           </button>
           <button id="demoAiBtn" class="btn btn-secondary btn-block" type="button">
-            Preview 5-Pillar AI Recipe (No Key Needed)
+            Preview Human Darkroom Edit (No Key Needed)
           </button>
         </div>
 
         <div id="aiResultSection" class="panel-group hidden">
           <div class="group-head-row">
-            <span class="group-title">AI Director Recipe</span>
+            <span class="group-title">Darkroom Edit Plan</span>
             <span id="aiMetaBadge" class="mono-val"></span>
           </div>
 
@@ -192,30 +192,47 @@
 
           <div id="aiCropControls" class="ai-crop-box">
             <div class="ai-crop-head">
-              <strong id="aiCropRuleLabel">Composition &amp; Optical Rules</strong>
+              <strong id="aiCropRuleLabel">Darkroom Layers</strong>
               <span id="aiCropDimsLabel" class="mono-val"></span>
             </div>
             <p id="aiCropReason" class="panel-note"></p>
+
+            <div style="margin: 10px 0 6px;">
+              <div class="slider-row-head">
+                <label for="aiStrengthSlider">Edit Strength (Taste)</label>
+                <span id="aiStrengthVal" class="mono-val">100%</span>
+              </div>
+              <input id="aiStrengthSlider" type="range" min="0" max="100" step="5" value="100" />
+            </div>
+
             <div class="ai-toggles-grid">
               <label class="inline-check">
                 <input id="applyAiCropChk" type="checkbox" checked />
                 <span>Apply Crop</span>
               </label>
               <label class="inline-check">
+                <input id="applyAiMasksChk" type="checkbox" checked />
+                <span>Local Light Masks</span>
+              </label>
+              <label class="inline-check">
+                <input id="applyAiGradeChk" type="checkbox" checked />
+                <span>HSL &amp; Split-Tone</span>
+              </label>
+              <label class="inline-check">
                 <input id="applyAiPerspectiveChk" type="checkbox" checked />
-                <span>Apply Perspective</span>
+                <span>Perspective</span>
               </label>
               <label class="inline-check">
                 <input id="applyAiSpotlightChk" type="checkbox" checked />
-                <span>Apply Spotlight</span>
+                <span>Spotlight</span>
               </label>
               <label class="inline-check">
                 <input id="applyAiDofChk" type="checkbox" checked />
-                <span>Apply Depth Focus</span>
+                <span>Depth Focus</span>
               </label>
               <label class="inline-check">
                 <input id="showCropBoxChk" type="checkbox" checked />
-                <span>Show Rule Guides</span>
+                <span>Show Mask Map</span>
               </label>
             </div>
           </div>
