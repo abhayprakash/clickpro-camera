@@ -100,14 +100,16 @@ internal object GooglePhotosAdjuster {
 
     /**
      * Applies [delta] controls cleanly in linear-light OKLab/OKLCh with 6-step gamut mapping
-     * and zero allocation bloat (`< 90 ms` at 1080p for snappy live Review slider feedback).
+     * and zero full-resolution FloatArray bloat (1-pass streaming when `pop == 0`, compact 16-bit
+     * streaming clarity when `pop > 0`).
      */
     fun applyDelta(
         image: RgbImage,
         delta: GooglePhotosControls,
+        inPlace: Boolean = false,
     ): RgbImage {
         val d = delta.clamped()
-        if (d.isZero()) return image.copy()
+        if (d.isZero()) return if (inPlace) image else image.copy()
 
         val width = image.width
         val height = image.height
@@ -126,56 +128,15 @@ internal object GooglePhotosAdjuster {
         val wbG = rawG / yNorm
         val wbB = rawB / yNorm
 
-        // 2. Precompute monotonic 1024-entry Lighting LUT in OKLab L for ultra-fast pixel lookup
+        // 2. Precompute monotonic 1025-entry Lighting LUT in OKLab L for ultra-fast pixel lookup
         val hasLightingCurve = d.brightness != 0 || d.contrast != 0 || d.blackPoint != 0 ||
             d.whitePoint != 0 || d.highlights != 0 || d.shadows != 0
         val lLut = if (hasLightingCurve) buildLightingLut(d) else null
-
-        val lArr = FloatArray(n)
-        val aArr = FloatArray(n)
-        val bArr = FloatArray(n)
-        val skinApprox = if (d.pop > 0 || d.skinTone != 0) FloatArray(n) else null
-
         val needWb = d.warmth != 0 || d.tint != 0
-        for (i in 0 until n) {
-            val p = src[i]
-            var rLin = lut[(p ushr 16) and 0xFF]
-            var gLin = lut[(p ushr 8) and 0xFF]
-            var bLin = lut[p and 0xFF]
-            if (needWb) {
-                rLin *= wbR
-                gLin *= wbG
-                bLin *= wbB
-            }
-            val lab = ColorSpace.linearSrgbToOklab(rLin, gLin, bLin)
-            val lMapped = if (lLut != null) evalLightingLut(lLut, lab.l) else lab.l
-            lArr[i] = lMapped
-            aArr[i] = lab.a
-            bArr[i] = lab.b
-            if (skinApprox != null) {
-                val c = sqrt(lab.a * lab.a + lab.b * lab.b)
-                if (c in 0.015f..0.080f && lab.l in 0.22f..0.90f) {
-                    val lch = ColorSpace.oklabToOklch(lab.l, lab.a, lab.b)
-                    skinApprox[i] = SceneAnalyzer.skinLikelihood(lab.l, c, lch.hDeg)
-                }
-            }
-        }
 
-        // 3. Optional Pop (2-scale halo-free bilateral clarity)
-        val lFinal = if (d.pop > 0) {
-            LocalClarity.applyClarity(
-                width = width,
-                height = height,
-                lBase = lArr,
-                lToneMapped = lArr,
-                skinWeights = skinApprox ?: FloatArray(n),
-                strength = (d.pop / 100f) * 0.48f,
-            )
-        } else {
-            lArr
-        }
+        val popStrength = (d.pop / 100f) * 0.48f
+        val usePop = d.pop > 0 && width >= 4 && height >= 4
 
-        // 4. Vignette, Saturation, Skin Tone, Blue Tone + 6-step Gamut Map
         val vg = d.vignette / 100f
         val sat = d.saturation / 100f
         val satScale = if (sat >= 0f) 1f + 0.68f * sat else (1f + 0.96f * sat).coerceAtLeast(0.04f)
@@ -186,33 +147,84 @@ internal object GooglePhotosAdjuster {
         val needSat = d.saturation != 0
         val needSkin = d.skinTone != 0
         val needBlue = d.blueTone != 0
+        val needSkinMask = usePop || needSkin
 
-        val dst = IntArray(n)
-        var idx = 0
-        for (y in 0 until height) {
-            val ny = (y + 0.5f) / height - 0.5f
-            val ny2 = ny * ny
-            for (x in 0 until width) {
-                val alpha = src[idx] and -0x1000000
-                var lOut = lFinal[idx].coerceIn(0.005f, 0.996f)
-                var aOut = aArr[idx]
-                var bOut = bArr[idx]
+        val dst = if (inPlace) src else IntArray(n)
 
-                if (needVig) {
-                    val nx = (x + 0.5f) / width - 0.5f
-                    val d2 = nx * nx + ny2
-                    val wVig = ColorSpace.smoothstep(0.08f, 0.48f, d2)
-                    lOut = (lOut * (1f - 0.34f * vg * wVig)).coerceIn(0.005f, 0.996f)
+        run {
+            val clarityCtx: LocalClarity.StreamingClarityContext? = if (usePop) {
+                val l16 = ShortArray(n)
+                for (i in 0 until n) {
+                    val p = src[i]
+                    var rLin = lut[(p ushr 16) and 0xFF]
+                    var gLin = lut[(p ushr 8) and 0xFF]
+                    var bLin = lut[p and 0xFF]
+                    if (needWb) {
+                        rLin *= wbR
+                        gLin *= wbG
+                        bLin *= wbB
+                    }
+                    val lIn = ColorSpace.linearSrgbToOklabL(rLin, gLin, bLin)
+                    val lMapped = if (lLut != null) evalLightingLut(lLut, lIn) else lIn
+                    l16[i] = LocalClarity.encodeL16(lMapped)
                 }
+                LocalClarity.prepareStreaming(width, height, l16)
+            } else {
+                null
+            }
 
-                if (needSat) {
-                    aOut *= satScale
-                    bOut *= satScale
-                }
+            var idx = 0
+            for (y in 0 until height) {
+                clarityCtx?.prepareRow(y)
+                val ny = (y + 0.5f) / height - 0.5f
+                val ny2 = ny * ny
+                for (x in 0 until width) {
+                    val p = src[idx]
+                    val alpha = p and -0x1000000
+                    var rLin = lut[(p ushr 16) and 0xFF]
+                    var gLin = lut[(p ushr 8) and 0xFF]
+                    var bLin = lut[p and 0xFF]
+                    if (needWb) {
+                        rLin *= wbR
+                        gLin *= wbG
+                        bLin *= wbB
+                    }
+                    val lab = ColorSpace.linearSrgbToOklab(rLin, gLin, bLin)
+                    val lMapped = if (lLut != null) evalLightingLut(lLut, lab.l) else lab.l
+                    var aOut = lab.a
+                    var bOut = lab.b
 
-                if (needSkin) {
-                    val wSk = skinApprox?.get(idx) ?: 0f
-                    if (wSk > 1e-4f) {
+                    val wSk = if (needSkinMask) {
+                        val c = sqrt(aOut * aOut + bOut * bOut)
+                        if (c in 0.015f..0.080f && lab.l in 0.22f..0.90f) {
+                            val lch = ColorSpace.oklabToOklch(lab.l, aOut, bOut)
+                            SceneAnalyzer.skinLikelihood(lab.l, c, lch.hDeg)
+                        } else {
+                            0f
+                        }
+                    } else {
+                        0f
+                    }
+
+                    var lOut = if (clarityCtx != null) {
+                        clarityCtx.clarifyPixel(x, y, lMapped, lMapped, wSk, popStrength)
+                    } else {
+                        lMapped
+                    }.coerceIn(0.005f, 0.996f)
+
+                    if (needVig) {
+                        val nx = (x + 0.5f) / width - 0.5f
+                        val d2 = nx * nx + ny2
+                        val wVig = ColorSpace.smoothstep(0.08f, 0.48f, d2)
+                        lOut = (lOut * (1f - 0.34f * vg * wVig)).coerceIn(0.005f, 0.996f)
+                    }
+
+                    if (needSat) {
+                        aOut *= satScale
+                        bOut *= satScale
+                    }
+
+                    if (needSkin && wSk > 1e-4f) {
                         val rotDeg = sk * 8.5f * wSk
                         val rotRad = rotDeg * (PI / 180.0)
                         val cs = cos(rotRad).toFloat()
@@ -223,41 +235,41 @@ internal object GooglePhotosAdjuster {
                         aOut = ar
                         bOut = br
                     }
-                }
 
-                if (needBlue) {
-                    val cNow = sqrt(aOut * aOut + bOut * bOut)
-                    if (cNow > 0.004f) {
-                        val lch = ColorSpace.oklabToOklch(lOut, aOut, bOut)
-                        val wBl = (1f - ColorSpace.smoothstep(22f, 44f, ColorSpace.angleDiffDeg(lch.hDeg, 238f))) *
-                            ColorSpace.smoothstep(0.005f, 0.020f, cNow)
-                        if (wBl > 1e-4f) {
-                            lOut = (lOut - 0.080f * bl * wBl * ColorSpace.smoothstep(0.22f, 0.50f, lOut))
-                                .coerceIn(0.005f, 0.996f)
-                            val cScale = 1f + 0.55f * bl * wBl
-                            val targetH = lch.hDeg + bl * 6.0f * wBl * (if (lch.hDeg < 248f) 1f else -0.4f)
-                            val rad = targetH * (PI / 180.0)
-                            val cNew = (cNow * cScale).coerceIn(0f, 0.27f)
-                            aOut = (cNew * cos(rad)).toFloat()
-                            bOut = (cNew * sin(rad)).toFloat()
+                    if (needBlue) {
+                        val cNow = sqrt(aOut * aOut + bOut * bOut)
+                        if (cNow > 0.004f) {
+                            val lch = ColorSpace.oklabToOklch(lOut, aOut, bOut)
+                            val wBl = (1f - ColorSpace.smoothstep(22f, 44f, ColorSpace.angleDiffDeg(lch.hDeg, 238f))) *
+                                ColorSpace.smoothstep(0.005f, 0.020f, cNow)
+                            if (wBl > 1e-4f) {
+                                lOut = (lOut - 0.080f * bl * wBl * ColorSpace.smoothstep(0.22f, 0.50f, lOut))
+                                    .coerceIn(0.005f, 0.996f)
+                                val cScale = 1f + 0.55f * bl * wBl
+                                val targetH = lch.hDeg + bl * 6.0f * wBl * (if (lch.hDeg < 248f) 1f else -0.4f)
+                                val rad = targetH * (PI / 180.0)
+                                val cNew = (cNow * cScale).coerceIn(0f, 0.27f)
+                                aOut = (cNew * cos(rad)).toFloat()
+                                bOut = (cNew * sin(rad)).toFloat()
+                            }
                         }
                     }
-                }
 
-                // Enforce C <= 0.28f natural ceiling before gamut map
-                val cFinal = sqrt(aOut * aOut + bOut * bOut)
-                if (cFinal > 0.28f) {
-                    val sc = 0.28f / cFinal
-                    aOut *= sc
-                    bOut *= sc
-                }
+                    // Enforce C <= 0.28f natural ceiling before gamut map
+                    val cFinal = sqrt(aOut * aOut + bOut * bOut)
+                    if (cFinal > 0.28f) {
+                        val sc = 0.28f / cFinal
+                        aOut *= sc
+                        bOut *= sc
+                    }
 
-                val rgbOut = GamutMap.gamutMapOklabToLinearSrgb(lOut, aOut, bOut, steps = 6)
-                val r8 = ColorSpace.linearToSrgb8(rgbOut.r)
-                val g8 = ColorSpace.linearToSrgb8(rgbOut.g)
-                val b8 = ColorSpace.linearToSrgb8(rgbOut.b)
-                dst[idx] = alpha or (r8 shl 16) or (g8 shl 8) or b8
-                idx++
+                    val rgbOut = GamutMap.gamutMapOklabToLinearSrgb(lOut, aOut, bOut, steps = 6)
+                    val r8 = ColorSpace.linearToSrgb8(rgbOut.r)
+                    val g8 = ColorSpace.linearToSrgb8(rgbOut.g)
+                    val b8 = ColorSpace.linearToSrgb8(rgbOut.b)
+                    dst[idx] = alpha or (r8 shl 16) or (g8 shl 8) or b8
+                    idx++
+                }
             }
         }
 

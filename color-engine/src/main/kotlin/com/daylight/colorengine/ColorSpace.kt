@@ -136,6 +136,21 @@ object ColorSpace {
     }
 
     /**
+     * Allocation-free OKLab lightness (`L`) transform matching [linearSrgbToOklab] identically.
+     */
+    fun linearSrgbToOklabL(r: Float, g: Float, b: Float): Float {
+        val rd = r.toDouble()
+        val gd = g.toDouble()
+        val bd = b.toDouble()
+
+        val l = 0.4122214708 * rd + 0.5363325363 * gd + 0.0514459929 * bd
+        val m = 0.2119034982 * rd + 0.6806995451 * gd + 0.1073969566 * bd
+        val s = 0.0883024619 * rd + 0.2817188376 * gd + 0.6299787005 * bd
+
+        return (0.2104542553 * cbrt(l) + 0.7936177850 * cbrt(m) - 0.0040720468 * cbrt(s)).toFloat()
+    }
+
+    /**
      * Exact Björn Ottosson inverse transform: OKLab -> LMS' (M2^-1) -> cube -> Linear sRGB (M1^-1).
      * Does not clamp channels so out-of-gamut detection in [GamutMap] is exact.
      */

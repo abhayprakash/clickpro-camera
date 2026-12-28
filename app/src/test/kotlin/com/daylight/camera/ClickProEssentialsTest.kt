@@ -115,12 +115,14 @@ class ClickProEssentialsTest {
             manifest.contains("screenOrientation"),
         )
         assertTrue("Manifest must retain <queries> for Google Photos", manifest.contains("com.google.android.apps.photos"))
+        assertTrue("Manifest must enable largeHeap for high-resolution camera processing", manifest.contains("android:largeHeap=\"true\""))
 
         val gradle = resolveAppFile("build.gradle.kts").readText()
         assertTrue(gradle.contains("applicationId = \"com.abhayprakash.clickpro\""))
         assertTrue(gradle.contains("compileSdk = 36"))
         assertTrue(gradle.contains("targetSdk = 36"))
-        assertTrue(gradle.contains("versionName = \"1.0.0\""))
+        assertTrue(gradle.contains("versionCode = 2"))
+        assertTrue(gradle.contains("versionName = \"1.0.1\""))
         assertTrue(gradle.contains("isMinifyEnabled = true"))
         assertTrue(gradle.contains("isShrinkResources = true"))
         assertFalse(

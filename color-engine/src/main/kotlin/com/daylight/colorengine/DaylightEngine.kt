@@ -18,7 +18,18 @@ object DaylightEngine {
         image: RgbImage,
         config: DaylightConfig = DaylightConfig(),
     ): DaylightResult {
-        return DaylightPipeline.execute(image, config)
+        return DaylightPipeline.execute(image, config, inPlace = false)
+    }
+
+    /**
+     * Memory-optimized variant of [process] for mobile camera capture pipelines where the caller
+     * no longer needs the input [RgbImage] buffer. Reuses `image.argb` in place (~50 MB saved on 12 MP).
+     */
+    fun processInPlace(
+        image: RgbImage,
+        config: DaylightConfig = DaylightConfig(),
+    ): DaylightResult {
+        return DaylightPipeline.execute(image, config, inPlace = true)
     }
 
     /**
@@ -31,10 +42,29 @@ object DaylightEngine {
         config: DaylightConfig = DaylightConfig(),
         delta: GooglePhotosControls = GooglePhotosControls.ZERO,
     ): DaylightResult {
-        val base = DaylightPipeline.execute(image, config)
+        val base = DaylightPipeline.execute(image, config, inPlace = false)
         val clamped = delta.clamped()
         if (clamped.isZero()) return base
-        val adjustedImg = GooglePhotosAdjuster.applyDelta(base.image, clamped)
+        val adjustedImg = GooglePhotosAdjuster.applyDelta(base.image, clamped, inPlace = true)
+        val mergedHorizon = base.report.horizonAngleDeg + clamped.straightenDeg
+        return base.copy(
+            image = adjustedImg,
+            report = base.report.copy(horizonAngleDeg = mergedHorizon),
+        )
+    }
+
+    /**
+     * Memory-optimized variant of [processWithAdjustments] reusing `image.argb` in place.
+     */
+    fun processWithAdjustmentsInPlace(
+        image: RgbImage,
+        config: DaylightConfig = DaylightConfig(),
+        delta: GooglePhotosControls = GooglePhotosControls.ZERO,
+    ): DaylightResult {
+        val base = DaylightPipeline.execute(image, config, inPlace = true)
+        val clamped = delta.clamped()
+        if (clamped.isZero()) return base
+        val adjustedImg = GooglePhotosAdjuster.applyDelta(base.image, clamped, inPlace = true)
         val mergedHorizon = base.report.horizonAngleDeg + clamped.straightenDeg
         return base.copy(
             image = adjustedImg,
@@ -49,7 +79,8 @@ object DaylightEngine {
     fun applyControlDelta(
         processedImage: RgbImage,
         delta: GooglePhotosControls,
-    ): RgbImage = GooglePhotosAdjuster.applyDelta(processedImage, delta)
+        inPlace: Boolean = false,
+    ): RgbImage = GooglePhotosAdjuster.applyDelta(processedImage, delta, inPlace = inPlace)
 
     /**
      * Lightweight real-time viewfinder frame analysis (~160px proxy) returning GPU shader uniforms
@@ -149,19 +180,29 @@ object DaylightEngine {
 
 internal object DaylightPipeline {
 
-    // Complete 8-stage Iteration 3 pipeline: M3 (Atmospheric WB) + M2 (Slope-Bounded Black Anchor) +
-    // M1 (True-Bright Color) + M5 (Halo-Free Bilateral Clarity) + M7 (Optical Subject Separation) +
+    // Complete 8-stage low-memory streaming pipeline (~7 bytes/px peak in place vs ~51 bytes/px previously):
+    // M3 (Atmospheric WB) + M2 (Slope-Bounded Black Anchor) + M1 (True-Bright Color) +
+    // M5 (Streaming Halo-Free Bilateral Clarity) + M7 (Optical Subject Separation) +
     // M4 (Edge-Aware Skin Protection) + M6 (Gradient-Voted Hough Micro-Horizon Auto-Level).
     private val skinStage: SkinProtectionStage = SkinProtection
     private val clarityStage: LocalClarityStage = LocalClarity
     private val separationStage: SubjectSeparationStage = SubjectSeparation
     private val horizonStage: HorizonLevelStage = HorizonLeveler
 
-    fun execute(image: RgbImage, config: DaylightConfig): DaylightResult {
+    fun execute(image: RgbImage, config: DaylightConfig, inPlace: Boolean = false): DaylightResult {
         val lookParams = LookParams.forLook(config.look)
 
-        // Stage 0: Lightweight linear-light scene analysis (160px max proxy + 48x48 portrait face coherence field)
+        // Stage 0: Lightweight linear-light scene analysis (160px proxy + 48x48 portrait coherence field)
         val stats = SceneAnalyzer.analyze(image)
+
+        // Detect horizon on clean input luma BEFORE any in-place pixel mutation (384px proxy = ~1 MB)
+        var detectedHorizonDeg = 0f
+        var shouldAutoLevelHorizon = false
+        if (config.autoLevelHorizon && horizonStage.isEnabled && horizonStage === HorizonLeveler) {
+            val est = HorizonLeveler.detectHorizon(image)
+            detectedHorizonDeg = est.detectedAngleDeg
+            shouldAutoLevelHorizon = est.shouldAutoLevel
+        }
 
         // Stage 1 (M3): Atmospheric Partial Chromatic Adaptation (White Balance)
         val wb = AtmosphericWhiteBalance.computeGains(stats, lookParams)
@@ -189,114 +230,116 @@ internal object DaylightPipeline {
         val wbG = wb.g
         val wbB = wb.b
 
-        // Pass 1: Decode sRGB -> Linear RGB -> M3 WB -> OKLab (lBase, aBase, bBase) + Stage 3 ToneCurve + skin mask
-        val lBase = FloatArray(n)
-        val aBase = FloatArray(n)
-        val bBase = FloatArray(n)
-        val lToneMapped = FloatArray(n)
-        val spatialSkinArr = FloatArray(n)
-        val approxSkinWeights = FloatArray(n)
+        val useClarity = clarityStage.isEnabled && lookParams.clarityStrength > 1e-4f && width >= 4 && height >= 4
+        val dstArgb = if (inPlace) srcArgb else IntArray(n)
 
-        var idx = 0
-        for (y in 0 until height) {
-            val normY = (y + 0.5f) / height
-            for (x in 0 until width) {
-                val normX = (x + 0.5f) / width
-                val p = srcArgb[idx]
-
-                val rLin = lut[(p ushr 16) and 0xFF] * wbR
-                val gLin = lut[(p ushr 8) and 0xFF] * wbG
-                val bLin = lut[p and 0xFF] * wbB
-
-                val lab = ColorSpace.linearSrgbToOklab(rLin, gLin, bLin)
-                lBase[idx] = lab.l
-                aBase[idx] = lab.a
-                bBase[idx] = lab.b
-                lToneMapped[idx] = ToneCurve.evaluate(lab.l, toneParams)
-
-                val spW = stats.skinField.sample(normX, normY)
-                spatialSkinArr[idx] = spW
-                if (spW > 0.08f) {
-                    val c = sqrt(lab.a * lab.a + lab.b * lab.b)
-                    val lch = ColorSpace.oklabToOklch(lab.l, lab.a, lab.b)
-                    approxSkinWeights[idx] = minOf(spW, SceneAnalyzer.skinLikelihood(lab.l, c, lch.hDeg))
-                }
-                idx++
-            }
-        }
-
-        // Stage 4 (M5): Multi-Scale Halo-Free Bilateral Local Contrast (Clarity)
-        val lClarified = if (clarityStage.isEnabled) {
-            clarityStage.applyClarity(
-                width = width,
-                height = height,
-                lBase = lBase,
-                lToneMapped = lToneMapped,
-                skinWeights = approxSkinWeights,
-                strength = lookParams.clarityStrength,
-            )
-        } else {
-            lToneMapped
-        }
-
-        // Pass 2: Stage 5 (M7) -> Stage 6 (M1-C + M4 Skin Protection) -> Stage 7 (6-step GamutMap + sRGB OETF)
-        val dstArgb = IntArray(n)
         var protectedSkinPixels = 0
-        idx = 0
-        for (y in 0 until height) {
-            val normY = (y + 0.5f) / height
-            for (x in 0 until width) {
-                val p = srcArgb[idx]
-                val alpha = p and -0x1000000
 
-                var lMapped = lClarified[idx]
-                val wVig = if (separationStage.isEnabled && vigStrength > 0f) {
-                    val normX = (x + 0.5f) / width
-                    val v = separationStage.vignetteWeight(normX, normY, stats.subjectCenterX, stats.subjectCenterY)
-                    lMapped = (lMapped * (1f - vigStrength * v)).coerceIn(0.014f, 0.994f)
-                    v
-                } else {
-                    0f
+        // Scope temporary clarity buffers tightly so GC can reclaim them before optional horizon rotation!
+        run {
+            val clarityCtx: LocalClarity.StreamingClarityContext? = if (useClarity) {
+                // Pass 1 (only when clarity enabled): populate compact 16-bit OKLab L (2 bytes/px)
+                val lBase16 = ShortArray(n)
+                for (i in 0 until n) {
+                    val p = srcArgb[i]
+                    val rLin = lut[(p ushr 16) and 0xFF] * wbR
+                    val gLin = lut[(p ushr 8) and 0xFF] * wbG
+                    val bLin = lut[p and 0xFF] * wbB
+                    lBase16[i] = LocalClarity.encodeL16(ColorSpace.linearSrgbToOklabL(rLin, gLin, bLin))
                 }
+                LocalClarity.prepareStreaming(width, height, lBase16)
+            } else {
+                null
+            }
 
-                val colorOut = PerceptualColor.apply(
-                    lIn = lBase[idx],
-                    aIn = aBase[idx],
-                    bIn = bBase[idx],
-                    lMapped = lMapped,
-                    lookParams = lookParams,
-                    nightWeight = stats.nightWeight,
-                    spatialSkinWeight = spatialSkinArr[idx],
-                    vignetteWeight = wVig,
-                    vignetteStrength = vigStrength,
-                    skinStage = skinStage,
-                )
-                if (colorOut.skinWeight >= 0.28f && spatialSkinArr[idx] >= 0.20f) {
-                    protectedSkinPixels++
+            // Pass 2: Streaming row-by-row ToneCurve -> Clarity -> M7 Vignette -> M1-C/M4 Skin -> 6-step GamutMap
+            val invW = 1f / width
+            val invH = 1f / height
+            val clarityStrength = lookParams.clarityStrength
+            val vigEnabled = separationStage.isEnabled && vigStrength > 0f
+            val skinField = stats.skinField
+            val nightWeight = stats.nightWeight
+            val subCx = stats.subjectCenterX
+            val subCy = stats.subjectCenterY
+
+            var idx = 0
+            for (y in 0 until height) {
+                clarityCtx?.prepareRow(y)
+                val normY = (y + 0.5f) * invH
+                for (x in 0 until width) {
+                    val normX = (x + 0.5f) * invW
+                    val p = srcArgb[idx]
+                    val alpha = p and -0x1000000
+
+                    val rLin = lut[(p ushr 16) and 0xFF] * wbR
+                    val gLin = lut[(p ushr 8) and 0xFF] * wbG
+                    val bLin = lut[p and 0xFF] * wbB
+
+                    val lab = ColorSpace.linearSrgbToOklab(rLin, gLin, bLin)
+                    val lIn = lab.l
+                    val aIn = lab.a
+                    val bIn = lab.b
+                    val lTm = ToneCurve.evaluate(lIn, toneParams)
+
+                    val spW = skinField.sample(normX, normY)
+                    val approxSkin = if (spW > 0.08f) {
+                        val c = sqrt(aIn * aIn + bIn * bIn)
+                        val lch = ColorSpace.oklabToOklch(lIn, aIn, bIn)
+                        minOf(spW, SceneAnalyzer.skinLikelihood(lIn, c, lch.hDeg))
+                    } else {
+                        0f
+                    }
+
+                    var lMapped = if (clarityCtx != null) {
+                        clarityCtx.clarifyPixel(x, y, lIn, lTm, approxSkin, clarityStrength)
+                    } else {
+                        lTm
+                    }
+
+                    val wVig = if (vigEnabled) {
+                        val v = separationStage.vignetteWeight(normX, normY, subCx, subCy)
+                        lMapped = (lMapped * (1f - vigStrength * v)).coerceIn(0.014f, 0.994f)
+                        v
+                    } else {
+                        0f
+                    }
+
+                    val colorOut = PerceptualColor.apply(
+                        lIn = lIn,
+                        aIn = aIn,
+                        bIn = bIn,
+                        lMapped = lMapped,
+                        lookParams = lookParams,
+                        nightWeight = nightWeight,
+                        spatialSkinWeight = spW,
+                        vignetteWeight = wVig,
+                        vignetteStrength = vigStrength,
+                        skinStage = skinStage,
+                    )
+                    if (colorOut.skinWeight >= 0.28f && spW >= 0.20f) {
+                        protectedSkinPixels++
+                    }
+
+                    val rgbOut = GamutMap.gamutMapOklabToLinearSrgb(colorOut.l, colorOut.a, colorOut.b, steps = 6)
+                    val r8 = ColorSpace.linearToSrgb8(rgbOut.r)
+                    val g8 = ColorSpace.linearToSrgb8(rgbOut.g)
+                    val b8 = ColorSpace.linearToSrgb8(rgbOut.b)
+
+                    dstArgb[idx] = alpha or (r8 shl 16) or (g8 shl 8) or b8
+                    idx++
                 }
-
-                val rgbOut = GamutMap.gamutMapOklabToLinearSrgb(colorOut.l, colorOut.a, colorOut.b, steps = 6)
-                val r8 = ColorSpace.linearToSrgb8(rgbOut.r)
-                val g8 = ColorSpace.linearToSrgb8(rgbOut.g)
-                val b8 = ColorSpace.linearToSrgb8(rgbOut.b)
-
-                dstArgb[idx] = alpha or (r8 shl 16) or (g8 shl 8) or b8
-                idx++
             }
         }
 
         var outImage = RgbImage(width, height, dstArgb)
 
-        // Stage 8 (M6): Detect horizon on clean input luma before local contrast sharpening, then rotate & crop output!
-        var detectedHorizonDeg = 0f
+        // Stage 8 (M6): Rotate & inscribed-crop AFTER temporary clarity arrays are out of scope
         var appliedHorizonDeg = 0f
         if (config.autoLevelHorizon && horizonStage.isEnabled) {
             if (horizonStage === HorizonLeveler) {
-                val est = HorizonLeveler.detectHorizon(image)
-                detectedHorizonDeg = est.detectedAngleDeg
-                if (est.shouldAutoLevel) {
-                    outImage = HorizonLeveler.rotateAndInscribedCrop(outImage, est.detectedAngleDeg)
-                    appliedHorizonDeg = -est.detectedAngleDeg
+                if (shouldAutoLevelHorizon) {
+                    outImage = HorizonLeveler.rotateAndInscribedCrop(outImage, detectedHorizonDeg)
+                    appliedHorizonDeg = -detectedHorizonDeg
                 }
             } else {
                 val hRes = horizonStage.autoLevel(outImage)

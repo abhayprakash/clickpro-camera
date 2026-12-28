@@ -1,4 +1,4 @@
-# ClickPro — True Color Android Camera + Google Photos Hybrid (`v1.0.0`)
+# ClickPro — True Color Android Camera + Google Photos Hybrid (`v1.0.1`)
 
 > *Open ClickPro. Click. Keep living.*
 > *Every photo looks the way the moment felt — bright, true, never grey — saved straight into your Google Photos library with zero editing steps.*
@@ -43,7 +43,7 @@ Two clean Gradle modules keep Android capture, the live OpenGL ES 3.0 viewfinder
   - **6-Step Hue-Preserving OKLCh Bisection Gamut Mapping** (`< 0.1°` hue drift) + **Looking Room Gaze Estimator** (`gazeBiasX` in `< 2 ms`).
   - **`GooglePhotosControls` & `DaylightEngine.processWithAdjustments` / `applyControlDelta`**: Auto-computes the 14-control Google Photos recipe on every capture with bit-exact zero-delta parity.
   - **Shared OpenGL ES 3.0 Shader Contract (`DaylightShaderSpec`)**: `#version 300 es` external OES + `48×48` `R8` `uSkinFieldTex` shaders verified across all 6 benchmark photos × 3 Looks (18/18 pairs) by `ShaderParityTest` (`maxMean ΔE00 <= 1.0`, `maxP99 ΔE00 <= 2.5`, `maxMean ΔE_OK <= 0.006`).
-- **`:app`** *(Android `minSdk 26`, `compileSdk/targetSdk 36`, `applicationId = "com.abhayprakash.clickpro"`, `v1.0.0`, Jetpack Compose, CameraX 1.4, Camera2 Interop, OpenGL ES 3.0, ExifInterface, R8 minification & resource shrinking, bespoke Optical Prism Iris adaptive launcher icon)*.
+- **`:app`** *(Android `minSdk 26`, `compileSdk/targetSdk 36`, `applicationId = "com.abhayprakash.clickpro"`, `v1.0.1`, Jetpack Compose, CameraX 1.4, Camera2 Interop, OpenGL ES 3.0, ExifInterface, `largeHeap`, R8 minification & resource shrinking, bespoke Optical Prism Iris adaptive launcher icon)*.
 
 ---
 

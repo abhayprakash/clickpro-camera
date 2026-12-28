@@ -1,14 +1,14 @@
-# ClickPro — Google Play Store Launch & Submission Kit (v1.0.0)
+# ClickPro — Google Play Store Launch & Submission Kit (v1.0.1)
 
 ## 1. Store Listing Metadata (Ready to Paste into Google Play Console)
 
 - **App Name (27 / 30 chars):** `ClickPro: True Color Camera`
 - **Package ID (`applicationId`):** `com.abhayprakash.clickpro`
-- **Version:** `1.0.0` (`versionCode = 1`)
+- **Version:** `1.0.1` (`versionCode = 2`)
 - **Category:** Photography
 - **Short Description (78 / 80 chars):**
   > `Shoot bright, true-to-life photos with zero editing — saved to Google Photos.`
-- **Privacy Policy URL (once GitHub Pages is enabled on `main` → `/docs`):**
+- **Privacy Policy URL (live on GitHub Pages `main` → `/docs`):**
   > `https://abhayprakash.github.io/clickpro-camera/privacy-policy.html`
 
 ### Full Description (Ready to Paste)
@@ -31,12 +31,10 @@
 >   – Fine-tune with familiar Lighting, Color, and Detail controls pre-filled with ClickPro's automatic adjustments, or tap **Edit in Photos** to jump straight into Google Photos' native editor—plus an optional automatic handoff mode
 > • **100% Private & On-Device:** Zero accounts, zero ads, zero analytics, zero cloud uploads. Your camera and your memories stay strictly on your phone.
 
-### Release Notes (`v1.0.0`)
-> Initial release of ClickPro:
-> • Automatic anti-grey true-color camera with real-time viewfinder parity
-> • Built-in horizon auto-leveling, skin-tone protection, Looking Room & composition guidance
-> • Tap-to-focus, pinch-to-zoom, flash control, and 3 natural looks (True Bright, Golden, Crisp)
-> • Direct Google Photos camera-roll saving, interactive Before/After wipe, Lighting/Color Adjust controls, and 1-tap Edit in Photos handoff
+### Release Notes (`v1.0.1`)
+> • Slashed capture processing memory usage by ~6–7× with a streaming in-place color engine so full 12.5 MP+ photos save reliably without low-memory errors
+> • Enabled Android `largeHeap` and added automatic decode/rotation & tiered memory fallback recovery
+> • Includes automatic anti-grey true-color capture, horizon leveling, skin protection, Looking Room guidance, and seamless Google Photos integration
 
 ---
 

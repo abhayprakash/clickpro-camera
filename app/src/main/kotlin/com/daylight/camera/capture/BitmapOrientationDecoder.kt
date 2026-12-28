@@ -15,16 +15,31 @@ import kotlin.math.max
  */
 object BitmapOrientationDecoder {
 
-    /** Default safe working resolution ceiling (~16 MP -> 64 MB ARGB buffer) to guarantee zero OOM. */
-    const val DEFAULT_MAX_PIXELS: Long = 16_000_000L
+    /** Default safe working resolution ceiling (~13.5 MP — full 12.5 MP Pixel/Samsung capture without OOM). */
+    const val DEFAULT_MAX_PIXELS: Long = 13_500_000L
 
-    /** Ultra-high-res sensor threshold (48 MP+) that always receives extra memory headroom. */
+    /** Ultra-high-res sensor threshold (48 MP+) capped cleanly to ~12.5–13.5 MP. */
     const val ULTRA_HIGH_RES_THRESHOLD: Long = 48_000_000L
+
+    private const val MB: Long = 1024L * 1024L
+
+    /**
+     * Selects a memory-safe working pixel budget based on the current ART heap ceiling.
+     * With `android:largeHeap="true"` (typically 384–512 MB), preserves native 12.5 MP (`4080x3072`)
+     * flagship captures while keeping constrained 192–256 MB devices safely below heap limits.
+     */
+    fun computeSafeMaxPixels(maxHeapBytes: Long = Runtime.getRuntime().maxMemory()): Long {
+        return when {
+            maxHeapBytes >= 384L * MB -> 13_500_000L
+            maxHeapBytes >= 240L * MB -> 9_000_000L
+            else -> 5_500_000L
+        }
+    }
 
     fun decodeUprightArgb8888(
         jpegBytes: ByteArray,
         fallbackRotationDegrees: Int = 0,
-        maxPixels: Long = DEFAULT_MAX_PIXELS,
+        maxPixels: Long = computeSafeMaxPixels(),
     ): Bitmap {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size, bounds)
@@ -32,31 +47,65 @@ object BitmapOrientationDecoder {
             throw IOException("Invalid JPEG payload: could not read image dimensions.")
         }
 
-        val initialSample = computeSampleSize(bounds.outWidth, bounds.outHeight, maxPixels)
-        val rawBitmap = decodeWithOomRetry(jpegBytes, initialSample)
-
         val exifOrientation = readExifOrientation(jpegBytes)
         val matrix = buildOrientationMatrix(exifOrientation, fallbackRotationDegrees)
+        var sampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight, maxPixels)
+        var lastOom: OutOfMemoryError? = null
 
-        val oriented = if (!matrix.isIdentity) {
+        repeat(4) {
+            var rawBitmap: Bitmap? = null
+            var oriented: Bitmap? = null
             try {
-                Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true)
-            } finally {
-                rawBitmap.recycle()
-            }
-        } else {
-            rawBitmap
-        }
+                val options = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                    inMutable = false
+                }
+                rawBitmap = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size, options)
+                    ?: throw IOException("Failed to decode JPEG payload into Bitmap.")
 
-        if (oriented.config == Bitmap.Config.ARGB_8888) {
-            return oriented
+                oriented = if (!matrix.isIdentity) {
+                    val rotated = Bitmap.createBitmap(
+                        rawBitmap,
+                        0,
+                        0,
+                        rawBitmap.width,
+                        rawBitmap.height,
+                        matrix,
+                        true,
+                    )
+                    if (rotated !== rawBitmap) {
+                        rawBitmap.recycle()
+                    }
+                    rawBitmap = null
+                    rotated
+                } else {
+                    val same = rawBitmap
+                    rawBitmap = null
+                    same
+                }
+
+                if (oriented.config == Bitmap.Config.ARGB_8888) {
+                    return oriented
+                }
+                val converted = oriented.copy(Bitmap.Config.ARGB_8888, false)
+                    ?: throw IOException("Failed to convert Bitmap to ARGB_8888.")
+                oriented.recycle()
+                oriented = null
+                return converted
+            } catch (oom: OutOfMemoryError) {
+                rawBitmap?.let { if (!it.isRecycled) it.recycle() }
+                oriented?.let { if (!it.isRecycled) it.recycle() }
+                lastOom = oom
+                System.gc()
+                sampleSize *= 2
+            } catch (t: Throwable) {
+                rawBitmap?.let { if (!it.isRecycled) it.recycle() }
+                oriented?.let { if (!it.isRecycled) it.recycle() }
+                throw t
+            }
         }
-        return try {
-            oriented.copy(Bitmap.Config.ARGB_8888, false)
-                ?: throw IOException("Failed to convert Bitmap to ARGB_8888.")
-        } finally {
-            oriented.recycle()
-        }
+        throw lastOom ?: IOException("Failed to decode JPEG payload under memory pressure.")
     }
 
     fun createThumbnail(source: Bitmap, maxEdgePx: Int = 256): Bitmap {
@@ -74,7 +123,7 @@ object BitmapOrientationDecoder {
         var sample = 1
         val total = width.toLong() * height.toLong()
         val effectiveCeiling = if (total >= ULTRA_HIGH_RES_THRESHOLD) {
-            minOf(maxPixels, 12_500_000L)
+            minOf(maxPixels, DEFAULT_MAX_PIXELS)
         } else {
             maxPixels
         }
@@ -82,27 +131,6 @@ object BitmapOrientationDecoder {
             sample *= 2
         }
         return max(1, sample)
-    }
-
-    private fun decodeWithOomRetry(jpegBytes: ByteArray, initialSampleSize: Int): Bitmap {
-        var sampleSize = initialSampleSize.coerceAtLeast(1)
-        var lastOom: OutOfMemoryError? = null
-        repeat(3) {
-            val options = BitmapFactory.Options().apply {
-                inSampleSize = sampleSize
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-                inMutable = false
-            }
-            try {
-                val bmp = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size, options)
-                if (bmp != null) return bmp
-                throw IOException("Failed to decode JPEG payload into Bitmap.")
-            } catch (oom: OutOfMemoryError) {
-                lastOom = oom
-                sampleSize *= 2
-            }
-        }
-        throw lastOom ?: IOException("Failed to decode JPEG payload under memory pressure.")
     }
 
     private fun readExifOrientation(jpegBytes: ByteArray): Int {
