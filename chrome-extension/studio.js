@@ -1,6 +1,14 @@
-import { DEFAULT_RULE_TOGGLES, ZERO_CONTROLS, processRgba } from "./engine/clickpro-engine.js";
+import { DEFAULT_RULE_TOGGLES, ZERO_CONTROLS, cropRgba, processRgba } from "./engine/clickpro-engine.js";
+import {
+  DEFAULT_GEMINI_MODEL,
+  requestAiPhotoRecipe,
+  sanitizeAiRecipe,
+} from "./engine/ai-director.js";
 
 const PREVIEW_MAX_EDGE = 1280;
+const AI_PREVIEW_MAX_EDGE = 768;
+const STORAGE_KEY_API = "clickproGeminiApiKey";
+const STORAGE_KEY_MODEL = "clickproGeminiModel";
 
 const ADJUST_GROUPS = [
   {
@@ -16,11 +24,12 @@ const ADJUST_GROUPS = [
     ],
   },
   {
-    title: "Color",
+    title: "Color & Hue",
     controls: [
       { key: "saturation", label: "Saturation", min: -100, max: 100, step: 1 },
       { key: "warmth", label: "Warmth", min: -100, max: 100, step: 1 },
       { key: "tint", label: "Tint", min: -100, max: 100, step: 1 },
+      { key: "hueShiftDeg", label: "Hue shift (°)", min: -15, max: 15, step: 0.5 },
       { key: "skinTone", label: "Skin tone", min: -100, max: 100, step: 1 },
       { key: "blueTone", label: "Blue tone", min: -100, max: 100, step: 1 },
     ],
@@ -42,12 +51,14 @@ const BUILTIN_SAMPLES = [
 
 // DOM elements
 const fileInput = document.getElementById("fileInput");
+const topAiDirectBtn = document.getElementById("topAiDirectBtn");
 const webcamBtn = document.getElementById("webcamBtn");
 const exportCompareBtn = document.getElementById("exportCompareBtn");
 const exportJpgBtn = document.getElementById("exportJpgBtn");
 const fileNamePill = document.getElementById("fileNamePill");
 const dimsPill = document.getElementById("dimsPill");
 const timingPill = document.getElementById("timingPill");
+const cropActivePill = document.getElementById("cropActivePill");
 const statusSpinner = document.getElementById("statusSpinner");
 
 const viewport = document.getElementById("viewport");
@@ -84,11 +95,36 @@ const histogramCanvas = document.getElementById("histogramCanvas");
 const telemetryGrid = document.getElementById("telemetryGrid");
 const toastEl = document.getElementById("toast");
 
+// AI Director DOM elements
+const keyStatusBadge = document.getElementById("keyStatusBadge");
+const apiKeyEditor = document.getElementById("apiKeyEditor");
+const apiKeyCompact = document.getElementById("apiKeyCompact");
+const compactModelLabel = document.getElementById("compactModelLabel");
+const geminiKeyInput = document.getElementById("geminiKeyInput");
+const geminiModelSelect = document.getElementById("geminiModelSelect");
+const saveKeyBtn = document.getElementById("saveKeyBtn");
+const clearKeyBtn = document.getElementById("clearKeyBtn");
+const editKeyBtn = document.getElementById("editKeyBtn");
+const runAiBtn = document.getElementById("runAiBtn");
+const demoAiBtn = document.getElementById("demoAiBtn");
+const aiResultSection = document.getElementById("aiResultSection");
+const aiMetaBadge = document.getElementById("aiMetaBadge");
+const aiSummaryBox = document.getElementById("aiSummaryBox");
+const aiCropControls = document.getElementById("aiCropControls");
+const aiCropRuleLabel = document.getElementById("aiCropRuleLabel");
+const aiCropDimsLabel = document.getElementById("aiCropDimsLabel");
+const aiCropReason = document.getElementById("aiCropReason");
+const applyAiCropChk = document.getElementById("applyAiCropChk");
+const showCropBoxChk = document.getElementById("showCropBoxChk");
+const aiAppliedRulesList = document.getElementById("aiAppliedRulesList");
+const revertAiBtn = document.getElementById("revertAiBtn");
+const aiRawJsonPre = document.getElementById("aiRawJsonPre");
+
 // Application state
 const state = {
   reel: [],
   activeItemId: null,
-  sourceBitmap: null, // Full-res ImageBitmap / HTMLImageElement
+  sourceBitmap: null,
   sourceName: "",
   fullWidth: 0,
   fullHeight: 0,
@@ -100,13 +136,22 @@ const state = {
   lastProcHeight: 0,
   lastAutoControls: { ...ZERO_CONTROLS },
   lastReport: null,
-  viewMode: "wipe", // wipe | split | original | processed
+  viewMode: "wipe",
   wipeFraction: 0.5,
   peekingOriginal: false,
   look: "TRUE_BRIGHT",
   brilliance: 0.0,
   ruleToggles: { ...DEFAULT_RULE_TOGGLES },
   delta: { ...ZERO_CONTROLS },
+  // AI Director state
+  geminiApiKey: "",
+  geminiModel: DEFAULT_GEMINI_MODEL,
+  aiBusy: false,
+  aiRecipe: null,
+  applyAiCrop: true,
+  showCropBox: true,
+  preAiSnapshot: null,
+  // Webcam & worker state
   webcamStream: null,
   webcamRafId: 0,
   jobSeq: 0,
@@ -146,7 +191,6 @@ function runEngineInWorker(rgba, width, height, options, computeHistograms = tru
     });
   }
   const id = ++state.jobSeq;
-  // Clone buffer so original preview buffer remains intact for re-runs
   const copy = new Uint8ClampedArray(rgba);
   return new Promise((resolve, reject) => {
     workerCallbacks.set(id, { resolve, reject });
@@ -162,11 +206,117 @@ function showToast(text) {
   toastEl.textContent = text;
   toastEl.classList.remove("hidden");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toastEl.classList.add("hidden"), 2600);
+  toastTimer = setTimeout(() => toastEl.classList.add("hidden"), 3000);
 }
 
 // ---------------------------------------------------------------------------
-// Build Google Photos 14-Control Sliders
+// Storage Helpers (chrome.storage.local with localStorage fallback)
+// ---------------------------------------------------------------------------
+
+async function storageGet(keys) {
+  if (typeof chrome !== "undefined" && chrome.storage?.local) {
+    return await chrome.storage.local.get(keys);
+  }
+  const out = {};
+  for (const k of keys) {
+    try {
+      out[k] = window.localStorage.getItem(k) || "";
+    } catch (_) {
+      out[k] = "";
+    }
+  }
+  return out;
+}
+
+async function storageSet(entries) {
+  if (typeof chrome !== "undefined" && chrome.storage?.local) {
+    await chrome.storage.local.set(entries);
+    return;
+  }
+  for (const [k, v] of Object.entries(entries)) {
+    try {
+      window.localStorage.setItem(k, String(v ?? ""));
+    } catch (_) {
+      // Ignore storage quota errors
+    }
+  }
+}
+
+async function storageRemove(keys) {
+  if (typeof chrome !== "undefined" && chrome.storage?.local) {
+    await chrome.storage.local.remove(keys);
+    return;
+  }
+  for (const k of keys) {
+    try {
+      window.localStorage.removeItem(k);
+    } catch (_) {
+      // Ignore
+    }
+  }
+}
+
+function updateKeyUi() {
+  const hasKey = Boolean(state.geminiApiKey);
+  keyStatusBadge.textContent = hasKey ? "Key saved" : "No key";
+  keyStatusBadge.classList.toggle("saved", hasKey);
+  geminiModelSelect.value = state.geminiModel;
+  const opt = geminiModelSelect.options[geminiModelSelect.selectedIndex];
+  compactModelLabel.textContent = opt ? opt.textContent : state.geminiModel;
+
+  if (hasKey) {
+    apiKeyEditor.classList.add("hidden");
+    apiKeyCompact.classList.remove("hidden");
+  } else {
+    apiKeyEditor.classList.remove("hidden");
+    apiKeyCompact.classList.add("hidden");
+  }
+}
+
+async function loadSavedAiSettings() {
+  const saved = await storageGet([STORAGE_KEY_API, STORAGE_KEY_MODEL]);
+  state.geminiApiKey = (saved[STORAGE_KEY_API] || "").trim();
+  state.geminiModel = saved[STORAGE_KEY_MODEL] || DEFAULT_GEMINI_MODEL;
+  geminiKeyInput.value = state.geminiApiKey;
+  updateKeyUi();
+}
+
+saveKeyBtn.addEventListener("click", async () => {
+  const key = geminiKeyInput.value.trim();
+  const model = geminiModelSelect.value || DEFAULT_GEMINI_MODEL;
+  if (!key) {
+    showToast("Paste your Gemini API key first.");
+    return;
+  }
+  state.geminiApiKey = key;
+  state.geminiModel = model;
+  await storageSet({ [STORAGE_KEY_API]: key, [STORAGE_KEY_MODEL]: model });
+  updateKeyUi();
+  showToast("Gemini API key saved locally in Chrome.");
+});
+
+clearKeyBtn.addEventListener("click", async () => {
+  state.geminiApiKey = "";
+  geminiKeyInput.value = "";
+  await storageRemove([STORAGE_KEY_API]);
+  updateKeyUi();
+  showToast("Gemini API key cleared.");
+});
+
+editKeyBtn.addEventListener("click", () => {
+  apiKeyEditor.classList.remove("hidden");
+  apiKeyCompact.classList.add("hidden");
+  geminiKeyInput.focus();
+});
+
+geminiModelSelect.addEventListener("change", async () => {
+  state.geminiModel = geminiModelSelect.value;
+  await storageSet({ [STORAGE_KEY_MODEL]: state.geminiModel });
+  updateKeyUi();
+});
+
+// ---------------------------------------------------------------------------
+// Build Optical Adjustment Sliders (14 Google Photos + Hue Shift)
 // ---------------------------------------------------------------------------
 
 const adjustInputs = new Map();
@@ -200,7 +350,7 @@ function buildAdjustSliders() {
 
       const valSpan = document.createElement("span");
       valSpan.className = "mono-val";
-      valSpan.textContent = "0";
+      valSpan.textContent = formatDeltaVal(ctrl.key, 0);
 
       head.appendChild(left);
       head.appendChild(valSpan);
@@ -238,10 +388,28 @@ function buildAdjustSliders() {
 }
 
 function formatDeltaVal(key, v) {
-  if (key === "straightenDeg") {
-    return `${v > 0 ? "+" : ""}${v.toFixed(1)}°`;
+  if (key === "straightenDeg" || key === "hueShiftDeg") {
+    return `${v > 0 ? "+" : ""}${Number(v).toFixed(1)}°`;
   }
   return `${v > 0 ? "+" : ""}${Math.round(v)}`;
+}
+
+function syncControlsUiFromState() {
+  document.querySelectorAll(".look-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.look === state.look);
+  });
+  brillianceSlider.value = String(state.brilliance);
+  brillianceVal.textContent = (state.brilliance > 0 ? "+" : "") + state.brilliance.toFixed(2);
+
+  document.querySelectorAll("#ruleToggles input[type='checkbox']").forEach((cb) => {
+    cb.checked = Boolean(state.ruleToggles[cb.dataset.rule]);
+  });
+
+  for (const [key, input] of adjustInputs.entries()) {
+    const v = state.delta[key] ?? 0;
+    input.value = String(v);
+    adjustValueLabels.get(key).textContent = formatDeltaVal(key, v);
+  }
 }
 
 function syncAutoControlBadges(autoControls) {
@@ -253,12 +421,354 @@ function syncAutoControlBadges(autoControls) {
 
 function resetAdjustments() {
   state.delta = { ...ZERO_CONTROLS };
-  for (const [key, input] of adjustInputs.entries()) {
-    input.value = "0";
-    adjustValueLabels.get(key).textContent = formatDeltaVal(key, 0);
-  }
+  syncControlsUiFromState();
   scheduleRender(0);
 }
+
+// ---------------------------------------------------------------------------
+// AI Photo Director (Non-Generative Structured Recipe Flow)
+// ---------------------------------------------------------------------------
+
+function encodePreviewJpegBase64() {
+  if (!state.sourceBitmap) return null;
+  const s = Math.min(1, AI_PREVIEW_MAX_EDGE / Math.max(state.fullWidth, state.fullHeight));
+  const w = Math.max(32, Math.round(state.fullWidth * s));
+  const h = Math.max(32, Math.round(state.fullHeight * s));
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  c.getContext("2d").drawImage(state.sourceBitmap, 0, 0, w, h);
+  const dataUrl = c.toDataURL("image/jpeg", 0.82);
+  return dataUrl.split(",")[1];
+}
+
+function buildSampleDemoRecipe() {
+  const s = state.lastReport?.sceneSummary || {};
+  const isNight = (s.night_weight || 0) >= 0.35;
+  const isPortrait = (s.skin_coverage || 0) >= 0.02;
+  const tilt = s.detected_horizon_deg || 0;
+
+  if (isPortrait) {
+    return sanitizeAiRecipe({
+      look: "GOLDEN",
+      brilliance: 0.12,
+      summary:
+        "Tightened framing with a gentle Rule-of-Thirds & headroom crop to trim distracting left/bottom clutter, lifted shadows to clear the grey veil, added +3.5° foliage hue harmony, and kept skin luminous and natural.",
+      crop: {
+        enabled: true,
+        x: 0.08,
+        y: 0.04,
+        width: 0.84,
+        height: 0.88,
+        ruleApplied: "Rule of Thirds & Edge Cleanup",
+        reason: "Places the subject's eyes near the upper third while trimming empty left-edge distractions.",
+      },
+      controls: {
+        brightness: 8,
+        contrast: 8,
+        blackPoint: 6,
+        whitePoint: 4,
+        highlights: -6,
+        shadows: 14,
+        vignette: 12,
+        saturation: 8,
+        warmth: 10,
+        tint: 0,
+        skinTone: 10,
+        blueTone: 0,
+        hueShiftDeg: 3.5,
+        pop: 12,
+        straightenDeg: 0,
+      },
+      appliedRules: [
+        {
+          rule: "Rule of Thirds Crop",
+          action: "Crop 84% × 88%",
+          reason: "Removes peripheral clutter and places eyes neatly on the upper power line.",
+        },
+        {
+          rule: "Anti-Grey Shadow Lift",
+          action: "Shadows +14, Brightness +8, Blacks +6",
+          reason: "Opens shadowed folds while preserving crisp deep blacks.",
+        },
+        {
+          rule: "Color & Hue Harmony",
+          action: "Golden Look, Warmth +10, Hue +3.5°, Skin +10",
+          reason: "Richer greens and sunlit warmth with skin-protected hue attenuation.",
+        },
+      ],
+    });
+  }
+
+  if (isNight) {
+    return sanitizeAiRecipe({
+      look: "CRISP",
+      brilliance: 0.06,
+      summary:
+        "Deepened twilight blacks and cool sky blues while preserving warm lantern highlights, added crisp micro-contrast on wet cobblestones, and trimmed excess top sky to lead the eye down the alley.",
+      crop: {
+        enabled: true,
+        x: 0.04,
+        y: 0.08,
+        width: 0.92,
+        height: 0.86,
+        ruleApplied: "Leading Lines Focus",
+        reason: "Trims empty upper sky so the glowing lanterns and wet street leading lines dominate the frame.",
+      },
+      controls: {
+        brightness: 4,
+        contrast: 12,
+        blackPoint: 10,
+        whitePoint: 6,
+        highlights: -10,
+        shadows: 10,
+        vignette: 14,
+        saturation: 12,
+        warmth: 6,
+        tint: -2,
+        skinTone: 6,
+        blueTone: 18,
+        hueShiftDeg: -2.0,
+        pop: 18,
+        straightenDeg: 0,
+      },
+      appliedRules: [
+        {
+          rule: "Leading Lines Crop",
+          action: "Crop 92% × 86%",
+          reason: "Concentrates visual energy along the illuminated street corridor.",
+        },
+        {
+          rule: "Highlight Protection",
+          action: "Highlights -10, Black point +10",
+          reason: "Keeps bright paper lanterns textured while deepening night shadows.",
+        },
+        {
+          rule: "Blue-Hour Contrast",
+          action: "Blue tone +18, Pop +18, Hue -2.0°",
+          reason: "Deepens twilight indigo against warm amber street reflections.",
+        },
+      ],
+    });
+  }
+
+  // Landscape / coastal / general
+  return sanitizeAiRecipe({
+    look: "GOLDEN",
+    brilliance: 0.10,
+    summary:
+      "Placed the horizon cleanly on the lower third with a balanced panoramic trim, warmed sunset clouds while deepening coastal blues, and added crisp rock/water micro-contrast without halos.",
+    crop: {
+      enabled: true,
+      x: 0.05,
+      y: 0.06,
+      width: 0.90,
+      height: 0.86,
+      ruleApplied: "Horizon Thirds Framing",
+      reason: "Balances dramatic sky layers against dark foreground coastline.",
+    },
+    controls: {
+      brightness: 6,
+      contrast: 12,
+      blackPoint: 8,
+      whitePoint: 8,
+      highlights: -8,
+      shadows: 12,
+      vignette: 8,
+      saturation: 14,
+      warmth: 12,
+      tint: 0,
+      skinTone: 0,
+      blueTone: 16,
+      hueShiftDeg: 2.5,
+      pop: 16,
+      straightenDeg: Math.abs(tilt) >= 0.5 ? 0 : 0.6,
+    },
+    appliedRules: [
+      {
+        rule: "Horizon Thirds Crop",
+        action: "Crop 90% × 86%",
+        reason: "Aligns coastline and dramatic sky along classic Rule-of-Thirds proportions.",
+      },
+      {
+        rule: "Atmospheric Depth",
+        action: "Contrast +12, Blue tone +16, Warmth +12",
+        reason: "Clears coastal mist while separating warm sunlit clouds from ocean blues.",
+      },
+      {
+        rule: "Optical Micro-Contrast",
+        action: "Pop +16, Hue +2.5°",
+        reason: "Restores crisp rock and wave texture with zero generated artifacts.",
+      },
+    ],
+  });
+}
+
+function applyAiRecipeToState(recipe, metaLabel) {
+  if (!state.preAiSnapshot) {
+    state.preAiSnapshot = {
+      look: state.look,
+      brilliance: state.brilliance,
+      ruleToggles: { ...state.ruleToggles },
+      delta: { ...state.delta },
+    };
+  }
+  state.aiRecipe = recipe;
+  state.look = recipe.look;
+  state.brilliance = recipe.brilliance;
+  state.ruleToggles = { ...recipe.ruleToggles };
+  state.delta = { ...recipe.delta };
+  state.applyAiCrop = Boolean(recipe.crop?.enabled);
+  applyAiCropChk.checked = state.applyAiCrop;
+  showCropBoxChk.checked = state.showCropBox;
+
+  syncControlsUiFromState();
+  renderAiRecipeCard(recipe, metaLabel);
+  scheduleRender(0);
+}
+
+function renderAiRecipeCard(recipe, metaLabel) {
+  if (!recipe) {
+    aiResultSection.classList.add("hidden");
+    cropActivePill.classList.add("hidden");
+    return;
+  }
+  aiResultSection.classList.remove("hidden");
+  aiMetaBadge.textContent = metaLabel || "";
+  aiSummaryBox.textContent = recipe.summary;
+
+  if (recipe.crop && recipe.crop.enabled) {
+    aiCropControls.classList.remove("hidden");
+    aiCropRuleLabel.textContent = recipe.crop.ruleApplied || "Composition Crop";
+    aiCropDimsLabel.textContent = `${Math.round(recipe.crop.width * 100)}% × ${Math.round(recipe.crop.height * 100)}%`;
+    aiCropReason.textContent = recipe.crop.reason || "Semantic composition trim preserving full optical detail.";
+    cropActivePill.classList.toggle("hidden", !state.applyAiCrop);
+  } else {
+    aiCropControls.classList.add("hidden");
+    cropActivePill.classList.add("hidden");
+  }
+
+  aiAppliedRulesList.innerHTML = "";
+  for (const r of recipe.appliedRules || []) {
+    const card = document.createElement("div");
+    card.className = "ai-rule-card";
+    card.innerHTML = `
+      <div class="ai-rule-top">
+        <strong>${escapeHtml(r.rule)}</strong>
+        <span class="ai-rule-action">${escapeHtml(r.action)}</span>
+      </div>
+      ${r.reason ? `<p class="ai-rule-reason">${escapeHtml(r.reason)}</p>` : ""}
+    `;
+    aiAppliedRulesList.appendChild(card);
+  }
+
+  const displayJson = {
+    mode: "non-generative-optical-recipe",
+    look: recipe.look,
+    brilliance: recipe.brilliance,
+    crop: recipe.crop,
+    controls: recipe.delta,
+  };
+  aiRawJsonPre.textContent = JSON.stringify(displayJson, null, 2);
+}
+
+function escapeHtml(str) {
+  return String(str || "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+function clearAiRecipe(restorePrevious = false) {
+  if (restorePrevious && state.preAiSnapshot) {
+    state.look = state.preAiSnapshot.look;
+    state.brilliance = state.preAiSnapshot.brilliance;
+    state.ruleToggles = { ...state.preAiSnapshot.ruleToggles };
+    state.delta = { ...state.preAiSnapshot.delta };
+  }
+  state.aiRecipe = null;
+  state.preAiSnapshot = null;
+  state.applyAiCrop = false;
+  renderAiRecipeCard(null, "");
+  syncControlsUiFromState();
+}
+
+function switchRailTab(tabKey) {
+  document.querySelectorAll(".rail-tab").forEach((t) => {
+    t.classList.toggle("active", t.dataset.tab === tabKey);
+  });
+  document.querySelectorAll(".rail-panel").forEach((p) => {
+    p.classList.toggle("active", p.id === `tab-${tabKey}`);
+  });
+}
+
+async function triggerLiveGeminiDirect() {
+  if (state.aiBusy || !state.sourceBitmap) return;
+  switchRailTab("ai");
+
+  if (!state.geminiApiKey) {
+    apiKeyEditor.classList.remove("hidden");
+    apiKeyCompact.classList.add("hidden");
+    geminiKeyInput.focus();
+    showToast("Paste your Gemini API key first (or click 'Preview Sample AI Recipe').");
+    return;
+  }
+
+  state.aiBusy = true;
+  runAiBtn.disabled = true;
+  topAiDirectBtn.disabled = true;
+  runAiBtn.textContent = "Analyzing with Gemini…";
+  statusSpinner.classList.remove("hidden");
+
+  try {
+    const jpegBase64 = encodePreviewJpegBase64();
+    const recipe = await requestAiPhotoRecipe({
+      apiKey: state.geminiApiKey,
+      model: state.geminiModel,
+      jpegBase64,
+      sceneSummary: state.lastReport?.sceneSummary || null,
+      imageWidth: state.fullWidth,
+      imageHeight: state.fullHeight,
+    });
+    applyAiRecipeToState(recipe, `${recipe.model} · ${(recipe.aiElapsedMs / 1000).toFixed(1)}s`);
+    showToast("AI Director recipe applied — 100% optical pixels, zero AI generation!");
+  } catch (err) {
+    showToast(err.message || String(err));
+  } finally {
+    state.aiBusy = false;
+    runAiBtn.disabled = false;
+    topAiDirectBtn.disabled = false;
+    runAiBtn.textContent = "✦ Analyze & Process with Gemini AI";
+    statusSpinner.classList.add("hidden");
+  }
+}
+
+runAiBtn.addEventListener("click", triggerLiveGeminiDirect);
+topAiDirectBtn.addEventListener("click", triggerLiveGeminiDirect);
+
+demoAiBtn.addEventListener("click", () => {
+  if (!state.sourceBitmap) return;
+  const demo = buildSampleDemoRecipe();
+  applyAiRecipeToState(demo, "Sample Recipe");
+  showToast("Applied Sample Non-Generative AI Recipe (crop + hue + lighting)!");
+});
+
+applyAiCropChk.addEventListener("change", () => {
+  state.applyAiCrop = applyAiCropChk.checked;
+  cropActivePill.classList.toggle("hidden", !(state.aiRecipe?.crop?.enabled && state.applyAiCrop));
+  scheduleRender(0);
+});
+
+showCropBoxChk.addEventListener("change", () => {
+  state.showCropBox = showCropBoxChk.checked;
+  redrawOriginalCanvases();
+});
+
+revertAiBtn.addEventListener("click", () => {
+  clearAiRecipe(true);
+  scheduleRender(0);
+  showToast("Reverted AI Director recipe.");
+});
 
 // ---------------------------------------------------------------------------
 // Image Loading (Local Files, URLs, Pending Context Menu, Samples)
@@ -273,7 +783,7 @@ function loadImageElement(src) {
         img.crossOrigin = "anonymous";
       }
     } catch (_) {
-      // Relative or non-URL string: same-origin, no crossOrigin needed
+      // Relative or non-URL string: same-origin
     }
     img.onload = () => resolve(img);
     img.onerror = () => reject(new Error("Could not decode image."));
@@ -288,7 +798,6 @@ async function fetchImageAsObjectUrl(srcUrl, sourceTabId = null) {
     const blob = await resp.blob();
     return URL.createObjectURL(blob);
   } catch (err) {
-    // Fallback: ask background worker to extract from the owning tab (e.g. blob/auth-protected page)
     if (typeof chrome !== "undefined" && chrome.runtime && sourceTabId != null) {
       const res = await chrome.runtime.sendMessage({
         type: "EXTRACT_TAB_IMAGE",
@@ -336,16 +845,86 @@ function renderFilmstrip() {
   }
 }
 
+function redrawOriginalCanvases() {
+  if (!state.previewOrigRgba) return;
+  const pw = state.previewWidth;
+  const ph = state.previewHeight;
+  const cropRect = state.aiRecipe?.crop;
+  const cropApplied = Boolean(cropRect?.enabled && state.applyAiCrop);
+
+  // 1. Wipe-stage original canvas: match cropped region when AI crop is active so wipe aligns 1:1!
+  if (cropApplied) {
+    const croppedOrig = cropRgba(state.previewOrigRgba, pw, ph, cropRect);
+    originalCanvas.width = croppedOrig.width;
+    originalCanvas.height = croppedOrig.height;
+    originalCanvas
+      .getContext("2d")
+      .putImageData(new ImageData(croppedOrig.data, croppedOrig.width, croppedOrig.height), 0, 0);
+  } else {
+    originalCanvas.width = pw;
+    originalCanvas.height = ph;
+    originalCanvas
+      .getContext("2d")
+      .putImageData(new ImageData(new Uint8ClampedArray(state.previewOrigRgba), pw, ph), 0, 0);
+  }
+
+  // 2. Side-by-Side original canvas: show FULL original + golden Rule-of-Thirds AI crop overlay!
+  splitOrigCanvas.width = pw;
+  splitOrigCanvas.height = ph;
+  const sctx = splitOrigCanvas.getContext("2d");
+  sctx.putImageData(new ImageData(new Uint8ClampedArray(state.previewOrigRgba), pw, ph), 0, 0);
+
+  if (cropRect?.enabled && state.showCropBox) {
+    const rx = Math.round(cropRect.x * pw);
+    const ry = Math.round(cropRect.y * ph);
+    const rw = Math.round(cropRect.width * pw);
+    const rh = Math.round(cropRect.height * ph);
+
+    // Dim trimmed outer regions
+    sctx.save();
+    sctx.fillStyle = "rgba(8, 10, 15, 0.56)";
+    sctx.fillRect(0, 0, pw, ry);
+    sctx.fillRect(0, ry + rh, pw, ph - (ry + rh));
+    sctx.fillRect(0, ry, rx, rh);
+    sctx.fillRect(rx + rw, ry, pw - (rx + rw), rh);
+
+    // Subtle Rule-of-Thirds interior grid
+    sctx.strokeStyle = "rgba(242, 208, 128, 0.38)";
+    sctx.lineWidth = Math.max(1, pw / 600);
+    for (let i = 1; i <= 2; i++) {
+      const gx = rx + (rw * i) / 3;
+      const gy = ry + (rh * i) / 3;
+      sctx.beginPath();
+      sctx.moveTo(gx, ry);
+      sctx.lineTo(gx, ry + rh);
+      sctx.moveTo(rx, gy);
+      sctx.lineTo(rx + rw, gy);
+      sctx.stroke();
+    }
+
+    // Crisp warm-gold crop frame border
+    sctx.strokeStyle = "#f2d080";
+    sctx.lineWidth = Math.max(2, pw / 320);
+    sctx.strokeRect(rx + 1, ry + 1, rw - 2, rh - 2);
+    sctx.restore();
+  }
+}
+
 async function activateImageFromUrl(url, name, reelId = null) {
   try {
     statusSpinner.classList.remove("hidden");
+    // Reset previous photo's AI recipe cleanly when switching images
+    clearAiRecipe(false);
+    state.delta = { ...ZERO_CONTROLS };
+    state.brilliance = 0;
+    syncControlsUiFromState();
+
     const img = await loadImageElement(url);
     state.sourceBitmap = img;
     state.sourceName = name;
     state.fullWidth = img.naturalWidth;
     state.fullHeight = img.naturalHeight;
 
-    // Build crisp preview buffer (<= 1280px longest edge) for interactive slider responsiveness
     const scale = Math.min(1, PREVIEW_MAX_EDGE / Math.max(state.fullWidth, state.fullHeight));
     const pw = Math.max(1, Math.round(state.fullWidth * scale));
     const ph = Math.max(1, Math.round(state.fullHeight * scale));
@@ -359,14 +938,7 @@ async function activateImageFromUrl(url, name, reelId = null) {
     octx.drawImage(img, 0, 0, pw, ph);
     state.previewOrigRgba = octx.getImageData(0, 0, pw, ph).data;
 
-    // Draw original preview canvas
-    originalCanvas.width = pw;
-    originalCanvas.height = ph;
-    originalCanvas.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(state.previewOrigRgba), pw, ph), 0, 0);
-
-    splitOrigCanvas.width = pw;
-    splitOrigCanvas.height = ph;
-    splitOrigCanvas.getContext("2d").drawImage(originalCanvas, 0, 0);
+    redrawOriginalCanvases();
 
     fileNamePill.textContent = name;
     dimsPill.textContent =
@@ -398,14 +970,14 @@ async function loadPendingFromExtensionStorage() {
   if (state.webcamStream) stopWebcam();
   if (pending.dataUrl) {
     await activateImageFromUrl(pending.dataUrl, pending.name || "web-photo.jpg");
-    showToast("Loaded photo from Chrome — drag divider to compare!");
+    showToast("Loaded photo from Chrome — drag divider or click ✨ AI Direct!");
     return true;
   }
   if (pending.srcUrl) {
     try {
       const localUrl = await fetchImageAsObjectUrl(pending.srcUrl, pending.sourceTabId);
       await activateImageFromUrl(localUrl, pending.name || "web-photo.jpg");
-      showToast("Loaded photo from Chrome — drag divider to compare!");
+      showToast("Loaded photo from Chrome — drag divider or click ✨ AI Direct!");
       return true;
     } catch (err) {
       showToast(`Couldn't fetch web image (${err.message}). Try dragging it directly into Studio.`);
@@ -420,12 +992,15 @@ async function loadPendingFromExtensionStorage() {
 // ---------------------------------------------------------------------------
 
 function currentOptions() {
+  const activeCrop =
+    state.aiRecipe?.crop?.enabled && state.applyAiCrop ? { ...state.aiRecipe.crop, enabled: true } : null;
   return {
     look: state.look,
     brilliance: state.brilliance,
     autoLevelHorizon: state.ruleToggles.m6HorizonLevel,
     ruleToggles: { ...state.ruleToggles },
     delta: { ...state.delta },
+    crop: activeCrop,
   };
 }
 
@@ -442,6 +1017,8 @@ async function renderProcessedPreview() {
   if (!state.previewOrigRgba) return;
   const reqId = state.jobSeq + 1;
   statusSpinner.classList.remove("hidden");
+  redrawOriginalCanvases();
+
   try {
     const res = await runEngineInWorker(
       state.previewOrigRgba,
@@ -450,7 +1027,6 @@ async function renderProcessedPreview() {
       currentOptions(),
       true
     );
-    // Drop stale out-of-order frames
     if (res.id && res.id < state.jobSeq) return;
 
     const procRgba = new Uint8ClampedArray(res.rgbaBuffer);
@@ -482,7 +1058,6 @@ async function renderProcessedPreview() {
 }
 
 function renderInspectPanel(report, origHist, procHist) {
-  // 1. Rules fired
   rulesFiredList.innerHTML = "";
   const rules = report?.rules || [];
   if (rules.length === 0) {
@@ -494,7 +1069,7 @@ function renderInspectPanel(report, origHist, procHist) {
       div.className = "rule-bar-item";
       div.innerHTML = `
         <div class="rule-bar-head">
-          <span><strong>${r.id}</strong> · ${r.label}</span>
+          <span><strong>${escapeHtml(r.id)}</strong> · ${escapeHtml(r.label)}</span>
           <span class="mono-val">${pct}%</span>
         </div>
         <div class="rule-bar-track"><div class="rule-bar-fill" style="width:${pct}%"></div></div>
@@ -503,12 +1078,10 @@ function renderInspectPanel(report, origHist, procHist) {
     }
   }
 
-  // 2. Histogram
   if (origHist && procHist) {
     drawHistogram(origHist, procHist);
   }
 
-  // 3. Scene Physics Telemetry
   const s = report?.sceneSummary;
   if (!s) return;
   const rows = [
@@ -544,7 +1117,6 @@ function drawHistogram(origHist, procHist) {
     if (procHist.l[i] > maxVal) maxVal = procHist.l[i];
   }
 
-  // Subtle vertical grid lines
   ctx.strokeStyle = "rgba(255,255,255,0.06)";
   ctx.lineWidth = 1;
   for (let gx = 1; gx < 4; gx++) {
@@ -576,9 +1148,7 @@ function drawHistogram(origHist, procHist) {
     }
   };
 
-  // Original luma (ghosted grey)
   drawCurve(origHist.l, "rgba(130, 140, 160, 0.25)", "rgba(155, 165, 185, 0.65)");
-  // ClickPro RGB channels subtly + bright warm gold luma
   drawCurve(procHist.r, "rgba(255, 100, 100, 0.14)", null);
   drawCurve(procHist.g, "rgba(100, 230, 140, 0.14)", null);
   drawCurve(procHist.b, "rgba(100, 175, 255, 0.14)", null);
@@ -656,7 +1226,6 @@ document.querySelectorAll(".seg-btn").forEach((btn) => {
   btn.addEventListener("click", () => setViewMode(btn.dataset.view));
 });
 
-// Hold-to-peek Original (button or Spacebar)
 function setPeek(active) {
   state.peekingOriginal = active;
   peekOriginalBtn.classList.toggle("active", active);
@@ -667,7 +1236,8 @@ peekOriginalBtn.addEventListener("pointerup", () => setPeek(false));
 peekOriginalBtn.addEventListener("pointerleave", () => setPeek(false));
 
 window.addEventListener("keydown", (e) => {
-  if (e.code === "Space" && document.activeElement?.tagName !== "INPUT" && document.activeElement?.tagName !== "BUTTON") {
+  const tag = document.activeElement?.tagName;
+  if (e.code === "Space" && tag !== "INPUT" && tag !== "BUTTON" && tag !== "SELECT") {
     e.preventDefault();
     if (!state.peekingOriginal) setPeek(true);
   }
@@ -683,11 +1253,7 @@ window.addEventListener("keyup", (e) => {
 // ---------------------------------------------------------------------------
 
 document.querySelectorAll(".rail-tab").forEach((tab) => {
-  tab.addEventListener("click", () => {
-    const key = tab.dataset.tab;
-    document.querySelectorAll(".rail-tab").forEach((t) => t.classList.toggle("active", t === tab));
-    document.querySelectorAll(".rail-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${key}`));
-  });
+  tab.addEventListener("click", () => switchRailTab(tab.dataset.tab));
 });
 
 document.querySelectorAll(".look-btn").forEach((btn) => {
@@ -719,17 +1285,13 @@ document.querySelectorAll("#ruleToggles input[type='checkbox']").forEach((cb) =>
 
 allRulesOnBtn.addEventListener("click", () => {
   state.ruleToggles = { ...DEFAULT_RULE_TOGGLES };
-  document.querySelectorAll("#ruleToggles input[type='checkbox']").forEach((cb) => {
-    cb.checked = true;
-  });
+  syncControlsUiFromState();
   scheduleRender(0);
 });
 
 allRulesOffBtn.addEventListener("click", () => {
   for (const k of Object.keys(state.ruleToggles)) state.ruleToggles[k] = false;
-  document.querySelectorAll("#ruleToggles input[type='checkbox']").forEach((cb) => {
-    cb.checked = false;
-  });
+  syncControlsUiFromState();
   scheduleRender(0);
 });
 
@@ -823,7 +1385,7 @@ async function startWebcam() {
             rgba,
             cw,
             ch,
-            { ...currentOptions(), autoLevelHorizon: false },
+            { ...currentOptions(), autoLevelHorizon: false, crop: null },
             false
           );
           if (state.webcamStream) {
@@ -877,7 +1439,7 @@ snapWebcamBtn.addEventListener("click", () => {
   stopWebcam();
   const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(11, 19);
   activateImageFromUrl(dataUrl, `webcam_${ts}.jpg`);
-  showToast("Captured webcam frame — drag divider to inspect!");
+  showToast("Captured webcam frame — drag divider or click ✨ AI Direct!");
 });
 
 // ---------------------------------------------------------------------------
@@ -928,32 +1490,38 @@ exportJpgBtn.addEventListener("click", async () => {
 
 exportCompareBtn.addEventListener("click", () => {
   if (!state.lastProcRgba || !state.previewOrigRgba) return;
-  const w = processedCanvas.width;
-  const h = processedCanvas.height;
-  const gap = 12;
+  const ow = splitOrigCanvas.width;
+  const oh = splitOrigCanvas.height;
+  const pw = processedCanvas.width;
+  const ph = processedCanvas.height;
+  const targetH = Math.max(oh, ph);
+  const oDrawW = Math.round((ow * targetH) / oh);
+  const pDrawW = Math.round((pw * targetH) / ph);
+  const gap = 14;
   const pad = 16;
+
   const comp = document.createElement("canvas");
-  comp.width = w * 2 + gap + pad * 2;
-  comp.height = h + pad * 2 + 34;
+  comp.width = oDrawW + pDrawW + gap + pad * 2;
+  comp.height = targetH + pad * 2 + 34;
   const ctx = comp.getContext("2d");
   ctx.fillStyle = "#0b0d12";
   ctx.fillRect(0, 0, comp.width, comp.height);
 
-  ctx.drawImage(originalCanvas, pad, pad + 30, w, h);
-  ctx.drawImage(processedCanvas, pad + w + gap, pad + 30, w, h);
+  ctx.drawImage(splitOrigCanvas, pad, pad + 30, oDrawW, targetH);
+  ctx.drawImage(processedCanvas, pad + oDrawW + gap, pad + 30, pDrawW, targetH);
 
   ctx.font = "600 16px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
   ctx.fillStyle = "#aeb7c7";
   ctx.fillText("Original", pad, pad + 20);
   ctx.fillStyle = "#f2d080";
-  ctx.fillText(`ClickPro (${state.look.replace("_", " ")})`, pad + w + gap, pad + 20);
+  const label = state.aiRecipe ? `ClickPro AI Director (${state.look.replace("_", " ")})` : `ClickPro (${state.look.replace("_", " ")})`;
+  ctx.fillText(label, pad + oDrawW + gap, pad + 20);
 
   const base = state.sourceName.replace(/\.[^.]+$/, "");
   triggerDownload(comp.toDataURL("image/png"), `clickpro_compare_${base}.png`);
   showToast("Saved Before/After comparison PNG!");
 });
 
-// Listen for live messages from background service worker when user right-clicks another web image
 if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
   chrome.runtime.onMessage.addListener((msg) => {
     if (msg?.type === "CLICKPRO_LOAD_PENDING") {
@@ -968,14 +1536,13 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
 
 async function init() {
   buildAdjustSliders();
+  await loadSavedAiSettings();
 
-  // Populate built-in test reel first
   for (const s of BUILTIN_SAMPLES) {
     state.reel.push({ id: s.id, name: s.name, sourceUrl: s.url, thumbUrl: s.url });
   }
   renderFilmstrip();
 
-  // Check if opened via right-click "Test with ClickPro" or popup photo grab
   const loadedPending = await loadPendingFromExtensionStorage();
   if (!loadedPending) {
     const first = BUILTIN_SAMPLES[0];

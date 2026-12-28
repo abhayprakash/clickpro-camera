@@ -225,6 +225,7 @@ export const ZERO_CONTROLS = Object.freeze({
   tint: 0,
   skinTone: 0,
   blueTone: 0,
+  hueShiftDeg: 0,
   pop: 0,
   straightenDeg: 0,
 });
@@ -254,6 +255,7 @@ function clampControls(c) {
     tint: clamp(Math.round(src.tint || 0), -100, 100),
     skinTone: clamp(Math.round(src.skinTone || 0), -100, 100),
     blueTone: clamp(Math.round(src.blueTone || 0), -100, 100),
+    hueShiftDeg: clamp(Number(src.hueShiftDeg || 0), -15, 15),
     pop: clamp(Math.round(src.pop || 0), 0, 100),
     straightenDeg: clamp(Number(src.straightenDeg || 0), -15, 15),
   };
@@ -274,6 +276,7 @@ export function isControlsZero(c) {
     (c.tint || 0) === 0 &&
     (c.skinTone || 0) === 0 &&
     (c.blueTone || 0) === 0 &&
+    Math.abs(c.hueShiftDeg || 0) < 0.05 &&
     (c.pop || 0) === 0 &&
     Math.abs(c.straightenDeg || 0) < 0.05
   );
@@ -2107,12 +2110,14 @@ export function applyControlDeltaRgba(rgba, width, height, delta, inPlace = fals
   const satScale = sat >= 0.0 ? 1.0 + 0.68 * sat : Math.max(0.04, 1.0 + 0.96 * sat);
   const sk = d.skinTone / 100.0;
   const bl = d.blueTone / 100.0;
+  const hueDeg = d.hueShiftDeg;
 
   const needVig = d.vignette !== 0;
   const needSat = d.saturation !== 0;
   const needSkin = d.skinTone !== 0;
   const needBlue = d.blueTone !== 0;
-  const needSkinMask = usePop || needSkin;
+  const needHue = Math.abs(hueDeg) >= 0.05;
+  const needSkinMask = usePop || needSkin || needHue;
 
   let clarityCtx = null;
   if (usePop) {
@@ -2176,6 +2181,18 @@ export function applyControlDeltaRgba(rgba, width, height, delta, inPlace = fals
       if (needSat) {
         aOut *= satScale;
         bOut *= satScale;
+      }
+
+      if (needHue) {
+        // Gentle global OKLab hue harmony rotation, attenuated 78% on skin tones so faces stay natural
+        const effDeg = hueDeg * (1.0 - 0.78 * wSk);
+        const rad = effDeg * DEG_TO_RAD;
+        const cs = Math.cos(rad);
+        const sn = Math.sin(rad);
+        const ar = aOut * cs - bOut * sn;
+        const br = aOut * sn + bOut * cs;
+        aOut = ar;
+        bOut = br;
       }
 
       if (needSkin && wSk > 1e-4) {
@@ -2392,10 +2409,18 @@ export function processRgba(rgba, width, height, options = {}) {
     appliedHorizonDeg = -detectedHorizonDeg;
   }
 
-  // Optional user Google Photos adjustments
+  // Optional user / AI Director Google Photos & hue adjustments
   const clampedDelta = clampControls(options.delta);
   if (!isControlsZero(clampedDelta)) {
     out = applyControlDeltaRgba(out.data, out.width, out.height, clampedDelta, true);
+  }
+
+  // Optional non-generative semantic crop (Rule of Thirds / Looking Room / edge cleanup)
+  let appliedCrop = null;
+  if (options.crop && options.crop.enabled) {
+    const cropped = cropRgba(out.data, out.width, out.height, options.crop);
+    out = { data: cropped.data, width: cropped.width, height: cropped.height };
+    appliedCrop = cropped.rect;
   }
 
   const skinCoverage = protectedSkinPixels / n;
@@ -2442,6 +2467,14 @@ export function processRgba(rgba, width, height, options = {}) {
       strength: round3(clamp(Math.abs(appliedHorizonDeg) / 4.5, 0.15, 1.0)),
     });
   }
+  if (appliedCrop) {
+    const trimFrac = 1.0 - appliedCrop.width * appliedCrop.height;
+    rules.push({
+      id: "AI",
+      label: options.crop.ruleApplied || "Composition crop",
+      strength: round3(clamp(trimFrac / 0.35, 0.25, 1.0)),
+    });
+  }
 
   const elapsedMs = Math.round(performance.now() - tStart);
 
@@ -2454,6 +2487,7 @@ export function processRgba(rgba, width, height, options = {}) {
       rules,
       horizonAngleDeg: Math.abs(appliedHorizonDeg) >= 0.5 ? detectedHorizonDeg : 0.0,
       appliedHorizonDeg,
+      appliedCrop,
       elapsedMs,
       sceneSummary: {
         p1_L: round3(stats.p1L),
@@ -2473,6 +2507,57 @@ export function processRgba(rgba, width, height, options = {}) {
         applied_horizon_deg: round3(appliedHorizonDeg),
         wb_gains: [round3(wb.r), round3(wb.g), round3(wb.b)],
       },
+    },
+  };
+}
+
+/**
+ * Lossless pixel-exact semantic crop from normalized rectangle `{ x, y, width, height }` in `[0..1]`.
+ * Enforces safe minimum `50%` width/height preservation so an AI recipe can never over-crop a photo.
+ */
+export function cropRgba(rgba, srcW, srcH, rect) {
+  if (!rect || !rect.enabled) {
+    return {
+      data: new Uint8ClampedArray(rgba),
+      width: srcW,
+      height: srcH,
+      rect: { x: 0, y: 0, width: 1, height: 1 },
+    };
+  }
+  const nw = clamp(Number(rect.width || 1), 0.50, 1.0);
+  const nh = clamp(Number(rect.height || 1), 0.50, 1.0);
+  const nx = clamp(Number(rect.x || 0), 0.0, 1.0 - nw);
+  const ny = clamp(Number(rect.y || 0), 0.0, 1.0 - nh);
+
+  const x0 = clamp(Math.round(nx * srcW), 0, Math.max(0, srcW - 2));
+  const y0 = clamp(Math.round(ny * srcH), 0, Math.max(0, srcH - 2));
+  const cw = clamp(Math.round(nw * srcW), 2, srcW - x0);
+  const ch = clamp(Math.round(nh * srcH), 2, srcH - y0);
+
+  if (x0 === 0 && y0 === 0 && cw === srcW && ch === srcH) {
+    return {
+      data: new Uint8ClampedArray(rgba),
+      width: srcW,
+      height: srcH,
+      rect: { x: 0, y: 0, width: 1, height: 1 },
+    };
+  }
+
+  const dst = new Uint8ClampedArray(cw * ch * 4);
+  const rowBytes = cw * 4;
+  for (let y = 0; y < ch; y++) {
+    const srcStart = ((y0 + y) * srcW + x0) * 4;
+    dst.set(rgba.subarray(srcStart, srcStart + rowBytes), y * rowBytes);
+  }
+  return {
+    data: dst,
+    width: cw,
+    height: ch,
+    rect: {
+      x: round3(x0 / srcW),
+      y: round3(y0 / srcH),
+      width: round3(cw / srcW),
+      height: round3(ch / srcH),
     },
   };
 }

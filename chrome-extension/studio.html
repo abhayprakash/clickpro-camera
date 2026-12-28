@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ClickPro Studio — True Color Photo Tester</title>
+  <title>ClickPro Studio — Non-Generative AI &amp; True Color Tester</title>
   <link rel="icon" type="image/png" href="icons/icon32.png" />
   <link rel="stylesheet" href="studio.css" />
 </head>
@@ -13,17 +13,20 @@
       <img src="icons/icon48.png" alt="ClickPro" class="brand-icon" />
       <div>
         <div class="brand-title">ClickPro Studio</div>
-        <div class="brand-sub">Exact on-device linear-light 7-rule engine · zero AI calls</div>
+        <div class="brand-sub">Non-generative AI Photo Director · linear-light 7-rule engine</div>
       </div>
     </div>
 
     <div class="meta-pills">
-      <span id="fileNamePill" class="pill">sample_portrait.jpg</span>
+      <span id="fileNamePill" class="pill">Portrait</span>
       <span id="dimsPill" class="pill pill-muted">—</span>
       <span id="timingPill" class="pill pill-gold">—</span>
     </div>
 
     <div class="top-actions">
+      <button id="topAiDirectBtn" class="btn btn-ai" type="button" title="Ask Gemini for a non-generative crop, lighting & color recipe">
+        &#x2728; AI Direct
+      </button>
       <label class="btn btn-secondary">
         Load Photos
         <input id="fileInput" type="file" accept="image/*" multiple hidden />
@@ -46,6 +49,7 @@
         </div>
 
         <div class="toolbar-right">
+          <span id="cropActivePill" class="pill pill-gold hidden">AI Crop Active</span>
           <button id="peekOriginalBtn" class="btn btn-ghost" type="button" title="Hold or press Spacebar">
             Hold to Peek Original
           </button>
@@ -98,7 +102,7 @@
         <div id="dropOverlay" class="drop-overlay hidden">
           <div class="drop-card">
             <div class="drop-title">Drop photos to test with ClickPro</div>
-            <div class="drop-sub">JPG, PNG, WebP — processed 100% locally in your browser</div>
+            <div class="drop-sub">JPG, PNG, WebP — processed locally with zero AI-generated pixels</div>
           </div>
         </div>
       </div>
@@ -113,13 +117,108 @@
     <!-- Right Control Rail -->
     <aside class="control-rail">
       <div class="rail-tabs" role="tablist">
-        <button class="rail-tab active" data-tab="rules" type="button">Look &amp; Rules</button>
-        <button class="rail-tab" data-tab="adjust" type="button">Google Photos</button>
+        <button class="rail-tab active" data-tab="ai" type="button">&#x2728; AI</button>
+        <button class="rail-tab" data-tab="rules" type="button">Rules</button>
+        <button class="rail-tab" data-tab="adjust" type="button">Adjust</button>
         <button class="rail-tab" data-tab="inspect" type="button">Inspect</button>
       </div>
 
+      <!-- TAB 0: Non-Generative AI Photo Director -->
+      <div id="tab-ai" class="rail-panel active">
+        <div class="ai-banner">
+          <div class="ai-banner-title">Non-Generative AI Photo Director</div>
+          <p class="ai-banner-copy">
+            Gemini analyzes your photo and returns only <strong>structured editing parameters</strong>
+            (crop, straighten, exposure, color, hue). Your original pixels are processed locally by
+            ClickPro's optical engine — <strong>zero pixels are AI-generated</strong>.
+          </p>
+        </div>
+
+        <div class="panel-group ai-card">
+          <div class="group-head-row">
+            <span class="group-title">Gemini API Setup</span>
+            <span id="keyStatusBadge" class="key-badge">No key</span>
+          </div>
+
+          <div id="apiKeyEditor" class="key-editor">
+            <label class="field-label" for="geminiKeyInput">Gemini API Key (saved locally in Chrome)</label>
+            <div class="key-row">
+              <input id="geminiKeyInput" type="password" class="text-input" placeholder="AIza..." autocomplete="off" />
+              <button id="saveKeyBtn" class="btn btn-secondary btn-sm" type="button">Save</button>
+            </div>
+
+            <label class="field-label" for="geminiModelSelect">Vision Model</label>
+            <select id="geminiModelSelect" class="select-input">
+              <option value="gemini-2.5-flash">Gemini 2.5 Flash (Fast · ~1.5s)</option>
+              <option value="gemini-2.5-pro">Gemini 2.5 Pro (Deepest Critique)</option>
+            </select>
+
+            <div class="key-links">
+              <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="ext-link">
+                Get free Gemini API key &#x2197;
+              </a>
+              <button id="clearKeyBtn" class="link-btn link-muted" type="button">Clear key</button>
+            </div>
+          </div>
+
+          <div id="apiKeyCompact" class="key-compact hidden">
+            <span id="compactModelLabel" class="compact-model">Gemini 2.5 Flash</span>
+            <button id="editKeyBtn" class="link-btn" type="button">Change key / model</button>
+          </div>
+        </div>
+
+        <div class="panel-group ai-cta-stack">
+          <button id="runAiBtn" class="btn btn-primary btn-block" type="button">
+            &#x2726; Analyze &amp; Process with Gemini AI
+          </button>
+          <button id="demoAiBtn" class="btn btn-secondary btn-block" type="button">
+            Preview Sample AI Recipe (No Key Needed)
+          </button>
+        </div>
+
+        <div id="aiResultSection" class="panel-group hidden">
+          <div class="group-head-row">
+            <span class="group-title">AI Director Recipe</span>
+            <span id="aiMetaBadge" class="mono-val"></span>
+          </div>
+
+          <div id="aiSummaryBox" class="ai-summary-box"></div>
+
+          <div id="aiCropControls" class="ai-crop-box hidden">
+            <div class="ai-crop-head">
+              <strong id="aiCropRuleLabel">Composition Crop</strong>
+              <span id="aiCropDimsLabel" class="mono-val"></span>
+            </div>
+            <p id="aiCropReason" class="panel-note"></p>
+            <div class="crop-toggle-row">
+              <label class="inline-check">
+                <input id="applyAiCropChk" type="checkbox" checked />
+                <span>Apply AI Crop</span>
+              </label>
+              <label class="inline-check">
+                <input id="showCropBoxChk" type="checkbox" checked />
+                <span>Show Box on Original</span>
+              </label>
+            </div>
+          </div>
+
+          <div id="aiAppliedRulesList" class="ai-rules-list"></div>
+
+          <div class="ai-footer-actions">
+            <button id="revertAiBtn" class="btn btn-ghost btn-block" type="button">
+              Revert AI Recipe
+            </button>
+          </div>
+
+          <details class="json-details">
+            <summary>Inspect Raw AI Recipe JSON</summary>
+            <pre id="aiRawJsonPre" class="json-pre"></pre>
+          </details>
+        </div>
+      </div>
+
       <!-- TAB 1: Look & Per-Rule Toggles -->
-      <div id="tab-rules" class="rail-panel active">
+      <div id="tab-rules" class="rail-panel">
         <div class="panel-group">
           <div class="group-title">Look</div>
           <div class="look-grid" id="lookSelector">
@@ -210,15 +309,15 @@
         </div>
       </div>
 
-      <!-- TAB 2: 14 Google Photos-Equivalent Sliders -->
+      <!-- TAB 2: Google Photos & Hue Sliders -->
       <div id="tab-adjust" class="rail-panel">
         <div class="panel-group">
           <div class="group-head-row">
-            <span class="group-title">Google Photos Controls</span>
+            <span class="group-title">Optical Adjustments</span>
             <button id="resetAdjustBtn" class="link-btn" type="button">Reset to Auto</button>
           </div>
           <p class="panel-note">
-            Badges show ClickPro's auto-computed values; move any slider to layer linear-light refinements on top.
+            Badges show ClickPro's auto values; sliders reflect manual tweaks or the active AI Director recipe.
           </p>
           <div id="adjustControlsHost" class="adjust-host"></div>
         </div>
