@@ -14,11 +14,13 @@
 
 import { DEFAULT_RULE_TOGGLES, LOOKS, ZERO_CONTROLS } from "./clickpro-engine.js";
 
-export const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+export const DEFAULT_GEMINI_MODEL = "gemini-helium";
 
 export const SUPPORTED_GEMINI_MODELS = Object.freeze([
-  { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (Fast · ~1.5s)" },
-  { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro (Deepest Critique)" },
+  { id: "gemini-helium", label: "Gemini Helium (Default · Fast · Free Tier)" },
+  { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite (Fastest · Free Tier)" },
+  { id: "gemini-4-neon", label: "Gemini 4 Neon (Frontier · Paid Tier)" },
+  { id: "gemini-4-carbon", label: "Gemini 4 Carbon (Deepest · Paid Tier)" },
 ]);
 
 const SYSTEM_INSTRUCTION = `You are ClickPro's AI Photo Director — an editorial Leica and National Geographic master photo editor directing a strictly NON-GENERATIVE, deterministic optical color & framing engine.
@@ -229,7 +231,7 @@ export async function requestAiPhotoRecipe({
     ? `Measured linear-light scene stats (${imageWidth}x${imageHeight}): black floor p1_L=${sceneSummary.p1_L}, midtone p50_L=${sceneSummary.p50_L}, highlight p99_L=${sceneSummary.p99_L}, CCT=${sceneSummary.cct_kelvin}K, Duv=${sceneSummary.duv}, night=${Math.round((sceneSummary.night_weight || 0) * 100)}%, skin=${((sceneSummary.skin_coverage || 0) * 100).toFixed(1)}%, detected horizon=${sceneSummary.detected_horizon_deg} deg.`
     : `Photo dimensions: ${imageWidth}x${imageHeight}.`;
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cleanKey)}`;
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
   const payload = {
     systemInstruction: {
@@ -252,7 +254,9 @@ export async function requestAiPhotoRecipe({
       },
     ],
     generationConfig: {
-      temperature: 0.25,
+      thinkingConfig: {
+        thinkingLevel: "LOW",
+      },
       responseMimeType: "application/json",
       responseSchema: RESPONSE_SCHEMA,
     },
@@ -261,7 +265,10 @@ export async function requestAiPhotoRecipe({
   const t0 = performance.now();
   const resp = await fetchImpl(endpoint, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": cleanKey,
+    },
     body: JSON.stringify(payload),
   });
 
@@ -273,11 +280,19 @@ export async function requestAiPhotoRecipe({
     } catch (_) {
       // Keep status text
     }
-    throw new Error(`Gemini API error: ${detail}`);
+    const hint =
+      resp.status === 401
+        ? " (Tip: brand-new AI Studio auth keys can take up to 1 minute to activate — wait 60s and retry.)"
+        : "";
+    throw new Error(`Gemini API error: ${detail}${hint}`);
   }
 
   const data = await resp.json();
-  const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+  const parts = data?.candidates?.[0]?.content?.parts || [];
+  const textPart =
+    parts.find((p) => typeof p?.text === "string" && !p.thought) ||
+    parts.find((p) => typeof p?.text === "string");
+  const text = textPart?.text;
   if (!text) {
     throw new Error("Gemini returned an empty response. Please try again.");
   }

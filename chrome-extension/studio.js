@@ -273,10 +273,13 @@ function updateKeyUi() {
   }
 }
 
+const VALID_MODELS = new Set(["gemini-helium", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-carbon"]);
+
 async function loadSavedAiSettings() {
   const saved = await storageGet([STORAGE_KEY_API, STORAGE_KEY_MODEL]);
   state.geminiApiKey = (saved[STORAGE_KEY_API] || "").trim();
-  state.geminiModel = saved[STORAGE_KEY_MODEL] || DEFAULT_GEMINI_MODEL;
+  const savedModel = saved[STORAGE_KEY_MODEL] || DEFAULT_GEMINI_MODEL;
+  state.geminiModel = VALID_MODELS.has(savedModel) ? savedModel : DEFAULT_GEMINI_MODEL;
   geminiKeyInput.value = state.geminiApiKey;
   updateKeyUi();
 }

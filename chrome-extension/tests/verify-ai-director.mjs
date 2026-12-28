@@ -77,12 +77,14 @@ import { requestAiPhotoRecipe, sanitizeAiRecipe } from "../engine/ai-director.js
   console.log("PASS 3: sanitizeAiRecipe strictly bounds extreme/invalid LLM outputs");
 }
 
-// 4. Verify requestAiPhotoRecipe end-to-end with mocked Gemini Structured JSON response -> processRgba
+// 4. Verify requestAiPhotoRecipe end-to-end with mocked Gemini Helium Structured JSON response -> processRgba
 {
   let capturedUrl = "";
+  let capturedHeaders = null;
   let capturedBody = null;
   const mockFetch = async (url, init) => {
     capturedUrl = url;
+    capturedHeaders = init.headers;
     capturedBody = JSON.parse(init.body);
     return {
       ok: true,
@@ -91,6 +93,10 @@ import { requestAiPhotoRecipe, sanitizeAiRecipe } from "../engine/ai-director.js
           {
             content: {
               parts: [
+                {
+                  thought: true,
+                  text: "Inspecting framing and exposure before generating recipe...",
+                },
                 {
                   text: JSON.stringify({
                     look: "GOLDEN",
@@ -137,16 +143,19 @@ import { requestAiPhotoRecipe, sanitizeAiRecipe } from "../engine/ai-director.js
 
   const recipe = await requestAiPhotoRecipe({
     apiKey: "test-key-123",
-    model: "gemini-2.5-flash",
     jpegBase64: "AAAA",
     imageWidth: 160,
     imageHeight: 120,
     fetchImpl: mockFetch,
   });
 
-  assert.ok(capturedUrl.includes("generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"));
+  assert.equal(capturedUrl, "https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent");
+  assert.equal(capturedHeaders["x-goog-api-key"], "test-key-123");
+  assert.equal(capturedBody.generationConfig.temperature, undefined);
+  assert.deepEqual(capturedBody.generationConfig.thinkingConfig, { thinkingLevel: "LOW" });
   assert.equal(capturedBody.generationConfig.responseMimeType, "application/json");
   assert.equal(capturedBody.contents[0].parts[1].inlineData.mimeType, "image/jpeg");
+  assert.equal(recipe.model, "gemini-helium");
   assert.equal(recipe.look, "GOLDEN");
   assert.equal(recipe.crop.enabled, true);
 
@@ -161,7 +170,28 @@ import { requestAiPhotoRecipe, sanitizeAiRecipe } from "../engine/ai-director.js
   });
   assert.ok(out.width < 160 && out.height < 120, `Expected cropped+straightened dims < 160x120, got ${out.width}x${out.height}`);
   assert.ok(out.report.rules.some((r) => r.id === "AI" && r.label === "Looking Room"));
-  console.log(`PASS 4: Mocked Gemini JSON recipe -> processRgba (${out.width}x${out.height}, rules=${out.report.rules.length})`);
+  console.log(`PASS 4: Mocked Gemini Helium JSON recipe -> processRgba (${out.width}x${out.height}, rules=${out.report.rules.length})`);
 }
 
-console.log("\nALL 4 AI PHOTO DIRECTOR TESTS PASSED!");
+// 5. Verify 401 auth-key activation hint is included
+{
+  const mock401 = async () => ({
+    ok: false,
+    status: 401,
+    json: async () => ({ error: { message: "API key not valid." } }),
+  });
+  await assert.rejects(
+    () =>
+      requestAiPhotoRecipe({
+        apiKey: "new-key-999",
+        jpegBase64: "AAAA",
+        imageWidth: 64,
+        imageHeight: 64,
+        fetchImpl: mock401,
+      }),
+    /up to 1 minute to activate/
+  );
+  console.log("PASS 5: 401 error appends 1-minute AI Studio auth-key activation tip");
+}
+
+console.log("\nALL 5 AI PHOTO DIRECTOR TESTS PASSED!");
