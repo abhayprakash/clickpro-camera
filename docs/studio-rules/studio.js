@@ -1,5 +1,12 @@
-import { STUDIO_RULE_TOGGLES, ZERO_CONTROLS, cropRgba, processRgba } from "./engine/clickpro-engine.js";
+import {
+  DEFAULT_RULE_57_MAP,
+  STUDIO_RULE_TOGGLES,
+  ZERO_CONTROLS,
+  cropRgba,
+  processRgba,
+} from "./engine/clickpro-engine.js";
 import { drawOriginalGuides, drawProcessedGuides } from "./engine/guides-overlay.js";
+import { createRules57Explorer } from "./engine/rules-ui-57.js";
 
 const PREVIEW_MAX_EDGE = 1280;
 
@@ -85,6 +92,7 @@ const brillianceSlider = document.getElementById("brillianceSlider");
 const brillianceVal = document.getElementById("brillianceVal");
 const allRulesOnBtn = document.getElementById("allRulesOnBtn");
 const allRulesOffBtn = document.getElementById("allRulesOffBtn");
+const rules57Host = document.getElementById("rules57Host");
 const resetAdjustBtn = document.getElementById("resetAdjustBtn");
 const adjustControlsHost = document.getElementById("adjustControlsHost");
 const rulesFiredList = document.getElementById("rulesFiredList");
@@ -114,12 +122,15 @@ const state = {
   look: "TRUE_BRIGHT",
   brilliance: 0.0,
   ruleToggles: { ...STUDIO_RULE_TOGGLES },
+  rule57: { ...DEFAULT_RULE_57_MAP },
   delta: { ...ZERO_CONTROLS },
   webcamStream: null,
   webcamRafId: 0,
   jobSeq: 0,
   pendingDebounce: 0,
 };
+
+let rules57Explorer = null;
 
 let worker = null;
 const workerCallbacks = new Map();
@@ -444,8 +455,10 @@ function currentOptions() {
   return {
     look: state.look,
     brilliance: state.brilliance,
-    autoLevelHorizon: state.ruleToggles.m6HorizonLevel,
+    autoLevelHorizon: state.ruleToggles.m6HorizonLevel && state.rule57.C1 !== false,
     ruleToggles: { ...state.ruleToggles },
+    enable57Rules: true,
+    rule57: { ...state.rule57 },
     delta: { ...state.delta },
   };
 }
@@ -483,9 +496,18 @@ async function renderProcessedPreview() {
     redrawOriginalCanvases();
     redrawProcessedSplitCanvas();
 
+    if (rules57Explorer) {
+      rules57Explorer.updateReport(res.report.rules57, res.report.summary57);
+    }
+
     const nonColorTags = [];
     if (res.report.cropMeta?.enabled) {
       nonColorTags.push(res.report.cropMeta.ruleApplied || "Auto-Compose");
+    } else if (res.report.signals57?.hasSymmetryOverride && state.rule57.C5 !== false) {
+      nonColorTags.push("C5 Symmetry Kept");
+    }
+    if (res.report.applied57Ops?.skyDensityApplied) {
+      nonColorTags.push("T6 Sky ND");
     }
     if (Math.abs(res.report.appliedKeystone?.vertical || 0) >= 2) {
       nonColorTags.push(`Perspective V${res.report.appliedKeystone.vertical > 0 ? "+" : ""}${res.report.appliedKeystone.vertical}`);
@@ -495,6 +517,9 @@ async function renderProcessedPreview() {
     }
     if (res.report.appliedDof) {
       nonColorTags.push("Depth Focus");
+    }
+    if (res.report.summary57) {
+      nonColorTags.push(`${res.report.summary57.appliedCount}/${res.report.summary57.total} Fired`);
     }
     if (nonColorTags.length > 0) {
       cropActivePill.textContent = nonColorTags.slice(0, 2).join(" · ");
@@ -539,19 +564,23 @@ function renderInspectPanel(report, origHist, procHist) {
   if (origHist && procHist) drawHistogram(origHist, procHist);
   const s = report?.sceneSummary;
   if (!s) return;
+  const sig = report?.signals57;
+  const sum57 = report?.summary57;
   const rows = [
+    ["57-Rule Gasp Score", sum57 ? `${sum57.gaspScore} / 100` : "—"],
+    ["Rules Active / Fired", sum57 ? `${sum57.enabledCount}/57 (${sum57.appliedCount} fired)` : "—"],
+    ["Symmetry / 1-Pt (C5)", sig ? `${Math.round(sig.symmetryScore * 100)}%${sig.hasOnePointPerspective ? " · 1-Pt" : ""}` : "—"],
+    ["Sky / Horizon (T6)", sig ? (sig.hasSky ? `Sky ${Math.round(sig.skyCoverage * 100)}%` : "No open sky") : "—"],
     ["Subject pos.", `(${s.subject_x}, ${s.subject_y})`],
     ["Looking gaze X", s.gaze_bias_x],
     ["Edge clutter", `${Math.round((s.edge_clutter || 0) * 100)}%`],
     ["Horizon tilt", `${s.detected_horizon_deg}° → ${s.applied_horizon_deg}°`],
     ["Perspective V", `${s.detected_keystone_v || 0} → ${s.applied_keystone_v || 0}`],
-    ["Subject conf.", `${Math.round(s.subject_confidence * 100)}%`],
     ["Black floor (p1 L)", s.p1_L],
     ["Midtone (p50 L)", s.p50_L],
     ["Highlight (p99 L)", s.p99_L],
     ["Illuminant CCT", `${s.cct_kelvin} K`],
     ["Skin coverage", `${(s.skin_coverage * 100).toFixed(1)}%`],
-    ["WB gains (R/G/B)", s.wb_gains.join(" / ")],
   ];
   telemetryGrid.innerHTML = rows
     .map(([k, v]) => `<div class="tel-card"><div class="tel-key">${k}</div><div class="tel-val">${v}</div></div>`)
@@ -706,21 +735,14 @@ brillianceSlider.addEventListener("dblclick", () => {
   scheduleRender(0);
 });
 
-document.querySelectorAll("#ruleToggles input[type='checkbox']").forEach((cb) => {
-  cb.addEventListener("change", () => {
-    state.ruleToggles[cb.dataset.rule] = cb.checked;
-    scheduleRender(0);
-  });
-});
-
 allRulesOnBtn.addEventListener("click", () => {
   state.ruleToggles = { ...STUDIO_RULE_TOGGLES };
-  document.querySelectorAll("#ruleToggles input[type='checkbox']").forEach((cb) => { cb.checked = true; });
+  if (rules57Explorer) rules57Explorer.setAll(true);
   scheduleRender(0);
 });
 allRulesOffBtn.addEventListener("click", () => {
   for (const k of Object.keys(state.ruleToggles)) state.ruleToggles[k] = false;
-  document.querySelectorAll("#ruleToggles input[type='checkbox']").forEach((cb) => { cb.checked = false; });
+  if (rules57Explorer) rules57Explorer.setAll(false);
   scheduleRender(0);
 });
 resetAdjustBtn.addEventListener("click", resetAdjustments);
@@ -782,6 +804,8 @@ async function startWebcam() {
             ch,
             {
               ...baseOpts,
+              enable57Rules: false,
+              rule57: null,
               autoLevelHorizon: false,
               ruleToggles: { ...baseOpts.ruleToggles, m8AutoCompose: false, m9Perspective: false, m10DepthFocus: false },
             },
@@ -859,7 +883,7 @@ exportJpgBtn.addEventListener("click", async () => {
     outCanvas.height = res.height;
     outCanvas.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(res.rgbaBuffer), res.width, res.height), 0, 0);
     const base = state.sourceName.replace(/\.[^.]+$/, "");
-    triggerDownload(outCanvas.toDataURL("image/jpeg", 0.95), `clickpro_rules_${base}.jpg`);
+    triggerDownload(outCanvas.toDataURL("image/jpeg", 0.95), `clickpro_57rules_${base}.jpg`);
     showToast(`Saved full-res ${res.width}×${res.height} JPEG (${res.report.elapsedMs} ms)`);
   } catch (err) {
     showToast(`Export failed: ${err.message || err}`);
@@ -898,9 +922,9 @@ exportCompareBtn.addEventListener("click", () => {
   ctx.fillStyle = "#aeb7c7";
   ctx.fillText("Original", pad, pad + 20);
   ctx.fillStyle = "#f2d080";
-  ctx.fillText(`ClickPro 10-Rule (${state.look.replace("_", " ")})`, pad + oDrawW + gap, pad + 20);
+  ctx.fillText(`ClickPro All 57 Rules (${state.look.replace("_", " ")})`, pad + oDrawW + gap, pad + 20);
   const base = state.sourceName.replace(/\.[^.]+$/, "");
-  triggerDownload(comp.toDataURL("image/png"), `clickpro_rules_compare_${base}.png`);
+  triggerDownload(comp.toDataURL("image/png"), `clickpro_57rules_compare_${base}.png`);
   showToast("Saved Before/After comparison PNG!");
 });
 
@@ -912,6 +936,17 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
 
 async function init() {
   buildAdjustSliders();
+  if (rules57Host) {
+    rules57Explorer = createRules57Explorer({
+      hostEl: rules57Host,
+      rule57Map: state.rule57,
+      onChange: () => {
+        // Keep base high-level toggles enabled whenever user adjusts individual 57 rules
+        state.ruleToggles = { ...STUDIO_RULE_TOGGLES };
+        scheduleRender(0);
+      },
+    });
+  }
   for (const s of BUILTIN_SAMPLES) {
     state.reel.push({ id: s.id, name: s.name, sourceUrl: s.url, thumbUrl: s.url });
   }

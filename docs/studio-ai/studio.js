@@ -1,10 +1,12 @@
 import {
+  DEFAULT_RULE_57_MAP,
   STUDIO_RULE_TOGGLES,
   ZERO_CONTROLS,
   cropRgba,
   processRgba,
 } from "./engine/clickpro-engine.js";
 import { drawOriginalGuides, drawProcessedGuides } from "./engine/guides-overlay.js";
+import { createRules57Explorer } from "./engine/rules-ui-57.js";
 import {
   DEFAULT_GEMINI_MODEL,
   requestAiPhotoRecipe,
@@ -100,6 +102,7 @@ const brillianceSlider = document.getElementById("brillianceSlider");
 const brillianceVal = document.getElementById("brillianceVal");
 const allRulesOnBtn = document.getElementById("allRulesOnBtn");
 const allRulesOffBtn = document.getElementById("allRulesOffBtn");
+const rules57Host = document.getElementById("rules57Host");
 const resetAdjustBtn = document.getElementById("resetAdjustBtn");
 const adjustControlsHost = document.getElementById("adjustControlsHost");
 const rulesFiredList = document.getElementById("rulesFiredList");
@@ -162,6 +165,7 @@ const state = {
   look: "TRUE_BRIGHT",
   brilliance: 0.0,
   ruleToggles: { ...STUDIO_RULE_TOGGLES },
+  rule57: { ...DEFAULT_RULE_57_MAP },
   delta: { ...ZERO_CONTROLS },
   // AI Director state
   geminiApiKey: "",
@@ -1496,8 +1500,10 @@ function currentOptions() {
   return {
     look: state.look,
     brilliance: state.aiRecipe ? state.brilliance * s : state.brilliance,
-    autoLevelHorizon: state.ruleToggles.m6HorizonLevel,
+    autoLevelHorizon: state.ruleToggles.m6HorizonLevel && state.rule57.C1 !== false,
     ruleToggles: { ...state.ruleToggles },
+    enable57Rules: true,
+    rule57: { ...state.rule57 },
     delta,
     crop: activeCrop,
     darkroom: activeDarkroom,
@@ -1505,6 +1511,8 @@ function currentOptions() {
     depthOfField: activeDof,
   };
 }
+
+let rules57Explorer = null;
 
 function scheduleRender(delayMs = 30) {
   clearTimeout(state.pendingDebounce);
@@ -1546,15 +1554,23 @@ async function renderProcessedPreview() {
     redrawOriginalCanvases();
     redrawProcessedSplitCanvas();
 
+    if (rules57Explorer) {
+      rules57Explorer.updateReport(res.report.rules57, res.report.summary57);
+    }
+
     // 3. Summarize active non-color & darkroom rules in toolbar pill
     const nonColorTags = [];
     if (res.report.cropMeta?.enabled) {
       nonColorTags.push(res.report.cropMeta.ruleApplied || "Crop");
+    } else if (res.report.signals57?.hasSymmetryOverride && state.rule57.C5 !== false) {
+      nonColorTags.push("C5 Symmetry Kept");
     }
     const maskCnt =
       (res.report.appliedDarkroom?.linearCount || 0) + (res.report.appliedDarkroom?.radialCount || 0);
     if (maskCnt > 0) {
       nonColorTags.push(`${maskCnt} Darkroom Mask${maskCnt > 1 ? "s" : ""}`);
+    } else if (res.report.applied57Ops?.skyDensityApplied) {
+      nonColorTags.push("T6 Sky ND");
     }
     if (Math.abs(res.report.appliedKeystone?.vertical || 0) >= 2) {
       nonColorTags.push(`Perspective V${res.report.appliedKeystone.vertical > 0 ? "+" : ""}${res.report.appliedKeystone.vertical}`);
@@ -1806,21 +1822,16 @@ brillianceSlider.addEventListener("dblclick", () => {
   scheduleRender(0);
 });
 
-document.querySelectorAll("#ruleToggles input[type='checkbox']").forEach((cb) => {
-  cb.addEventListener("change", () => {
-    state.ruleToggles[cb.dataset.rule] = cb.checked;
-    scheduleRender(0);
-  });
-});
-
 allRulesOnBtn.addEventListener("click", () => {
   state.ruleToggles = { ...STUDIO_RULE_TOGGLES };
+  if (rules57Explorer) rules57Explorer.setAll(true);
   syncControlsUiFromState();
   scheduleRender(0);
 });
 
 allRulesOffBtn.addEventListener("click", () => {
   for (const k of Object.keys(state.ruleToggles)) state.ruleToggles[k] = false;
+  if (rules57Explorer) rules57Explorer.setAll(false);
   syncControlsUiFromState();
   scheduleRender(0);
 });
@@ -1918,6 +1929,8 @@ async function startWebcam() {
             ch,
             {
               ...baseOpts,
+              enable57Rules: false,
+              rule57: null,
               autoLevelHorizon: false,
               crop: null,
               depthOfField: null,
@@ -2057,7 +2070,7 @@ exportCompareBtn.addEventListener("click", () => {
   ctx.fillStyle = "#aeb7c7";
   ctx.fillText("Original", pad, pad + 20);
   ctx.fillStyle = "#f2d080";
-  const label = state.aiRecipe ? `ClickPro AI Director (${state.look.replace("_", " ")})` : `ClickPro 10-Rule (${state.look.replace("_", " ")})`;
+  const label = state.aiRecipe ? `ClickPro Human Darkroom AI (${state.look.replace("_", " ")})` : `ClickPro All 57 Rules (${state.look.replace("_", " ")})`;
   ctx.fillText(label, pad + oDrawW + gap, pad + 20);
 
   const base = state.sourceName.replace(/\.[^.]+$/, "");
@@ -2079,6 +2092,16 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
 
 async function init() {
   buildAdjustSliders();
+  if (rules57Host) {
+    rules57Explorer = createRules57Explorer({
+      hostEl: rules57Host,
+      rule57Map: state.rule57,
+      onChange: () => {
+        state.ruleToggles = { ...STUDIO_RULE_TOGGLES };
+        scheduleRender(0);
+      },
+    });
+  }
   await loadSavedAiSettings();
 
   for (const s of BUILTIN_SAMPLES) {

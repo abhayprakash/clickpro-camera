@@ -181,6 +181,97 @@ export function drawOriginalGuides(ctx, w, h, guides, showGuides = true) {
     }
   }
 
+  // 3B. Deterministic 57-Rule Live Guides (T6 Sky ND, C5 Symmetry Axis, C6 Leading Lines, C4 Eye Line)
+  const s57 = guides.signals57;
+  if (s57) {
+    // T6 Auto Sky Density ND bar (only when AI darkroom didn't already draw its own sky ND)
+    if (s57.skyDensityApplied && !dr) {
+      const syEnd = Math.round(Math.min(0.7, Math.max(0.2, s57.skyHorizonY || 0.44)) * h);
+      ctx.save();
+      ctx.strokeStyle = "rgba(125, 211, 252, 0.80)";
+      ctx.lineWidth = Math.max(1.4, lineW * 1.15);
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(w * 0.5, 4);
+      ctx.lineTo(w * 0.5, syEnd);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const barHalf = Math.max(20, w * 0.08);
+      ctx.beginPath();
+      ctx.moveTo(w * 0.5 - barHalf, syEnd);
+      ctx.lineTo(w * 0.5 + barHalf, syEnd);
+      ctx.stroke();
+      ctx.restore();
+      drawPill(
+        ctx,
+        w * 0.5 + 8,
+        Math.max(10, syEnd * 0.42),
+        "T6 Sky ND −0.22 EV",
+        "rgba(11, 16, 26, 0.84)",
+        "#7dd3fc",
+        Math.max(10, fontSize - 2)
+      );
+    }
+
+    // C6 Leading Lines converging toward vanishing point
+    if (Array.isArray(s57.leadingLines) && s57.leadingLines.length >= 2) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(125, 211, 252, 0.52)";
+      ctx.setLineDash([5, 4]);
+      ctx.lineWidth = Math.max(1.2, lineW);
+      for (const seg of s57.leadingLines) {
+        ctx.beginPath();
+        ctx.moveTo(seg.x1 * w, seg.y1 * h);
+        ctx.lineTo(seg.x2 * w, seg.y2 * h);
+        ctx.stroke();
+      }
+      if (s57.vanishingPoint) {
+        ctx.setLineDash([]);
+        ctx.fillStyle = "rgba(125, 211, 252, 0.90)";
+        ctx.beginPath();
+        ctx.arc(s57.vanishingPoint.x * w, s57.vanishingPoint.y * h, Math.max(3.5, lineW * 2.5), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // C5 Symmetry Axis override indicator
+    if (s57.hasSymmetryOverride && !crop) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(242, 208, 128, 0.62)";
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = Math.max(1.3, lineW * 1.1);
+      ctx.beginPath();
+      ctx.moveTo(w * 0.5, 0);
+      ctx.lineTo(w * 0.5, h);
+      ctx.stroke();
+      ctx.restore();
+      drawPill(
+        ctx,
+        w * 0.5 + 8,
+        h - fontSize * 2.2,
+        "C5 Symmetry / 1-Pt Kept",
+        "rgba(11, 16, 26, 0.86)",
+        "#f2d080",
+        Math.max(10, fontSize - 1)
+      );
+    }
+
+    // C4 Upper-third eye-line subtle marker on portraits
+    if (typeof s57.eyeLineY === "number" && s57.eyeLineY > 0.10 && s57.eyeLineY < 0.70) {
+      const ey = s57.eyeLineY * h;
+      ctx.save();
+      ctx.strokeStyle = "rgba(167, 243, 208, 0.65)";
+      ctx.setLineDash([3, 4]);
+      ctx.lineWidth = Math.max(1.1, lineW);
+      ctx.beginPath();
+      ctx.moveTo(w * 0.16, ey);
+      ctx.lineTo(w * 0.84, ey);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
   // 4. Elliptical Subject Spotlight / Depth-of-Field focal zone
   const zone = guides.dof || guides.spotlight;
   if (zone) {
@@ -198,7 +289,7 @@ export function drawOriginalGuides(ctx, w, h, guides, showGuides = true) {
     ctx.restore();
   }
 
-  // 4. Subject focal reticle & Looking Room gaze arrow
+  // 5. Subject focal reticle & Looking Room gaze arrow
   const sx = (guides.subjectX ?? 0.5) * w;
   const sy = (guides.subjectY ?? 0.45) * h;
   const hasSubject = (guides.subjectConfidence ?? 0) >= 0.34 || Boolean(guides.spotlight || guides.dof);

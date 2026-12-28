@@ -530,4 +530,80 @@ import { requestAiPhotoRecipe, sanitizeAiRecipe } from "../engine/ai-director.js
   );
 }
 
-console.log("\nALL 10 HUMAN DARKROOM, PHOTOGRAPHY ENGINE & AI DIRECTOR TESTS PASSED!");
+// 11. Verify Complete 57-Rule Deterministic Engine (Catalog, C5 Symmetry, T6 Sky ND, C7 Edge Patrol & Per-Rule Toggles)
+{
+  const { PHOTOGRAPHY_RULES_57, RULE_CATEGORIES_7 } = await import("../engine/clickpro-engine.js");
+  assert.equal(PHOTOGRAPHY_RULES_57.length, 57, `Expected 57 canonical photography rules, got ${PHOTOGRAPHY_RULES_57.length}`);
+  assert.equal(RULE_CATEGORIES_7.length, 7, "Expected 7 photography disciplines");
+  const ids = new Set(PHOTOGRAPHY_RULES_57.map((r) => r.id));
+  assert.equal(ids.size, 57, "Expected 57 unique rule IDs");
+  for (const requiredId of ["C1", "C5", "C6", "C7", "C8", "C9", "C10", "C11", "C12", "L1", "L7", "W1", "W8", "T1", "T6", "D1", "D6", "P1", "P8", "S1", "S6"]) {
+    assert.ok(ids.has(requiredId), `Missing canonical rule ${requiredId}`);
+  }
+
+  // 11A. Bright Sky Landscape -> T6 Sky Density Graduated ND fires & evaluates all 57 rules
+  const w = 160;
+  const h = 120;
+  const skyScene = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const o = (y * w + x) * 4;
+      if (y < 52) {
+        // Bright smooth sky top
+        skyScene[o] = 178; skyScene[o + 1] = 194; skyScene[o + 2] = 216;
+      } else {
+        // Textured dark-green land bottom
+        const tex = ((x * 7 + y * 13) % 24);
+        skyScene[o] = 52 + tex; skyScene[o + 1] = 74 + tex; skyScene[o + 2] = 44 + tex;
+      }
+      skyScene[o + 3] = 255;
+    }
+  }
+  const resSkyOn = processRgba(skyScene, w, h, {
+    look: "TRUE_BRIGHT",
+    ruleToggles: { ...STUDIO_RULE_TOGGLES },
+    enable57Rules: true,
+  });
+  assert.equal(resSkyOn.report.rules57.length, 57);
+  assert.equal(resSkyOn.report.summary57.total, 57);
+  assert.equal(resSkyOn.report.summary57.enabledCount, 57);
+  assert.ok(resSkyOn.report.applied57Ops.skyDensityApplied, "Expected T6 Sky Density ND to fire on open bright sky");
+  assert.equal(resSkyOn.report.rules57.find((r) => r.id === "T6").status, "APPLIED");
+  assert.ok(resSkyOn.report.summary57.gaspScore >= 50 && resSkyOn.report.summary57.gaspScore <= 100);
+
+  // Turning off T6 individually must turn off skyDensityApplied and mark T6 OFF
+  const resSkyOff = processRgba(skyScene, w, h, {
+    look: "TRUE_BRIGHT",
+    ruleToggles: { ...STUDIO_RULE_TOGGLES },
+    enable57Rules: true,
+    rule57: { T6: false },
+  });
+  assert.equal(resSkyOff.report.applied57Ops.skyDensityApplied, false);
+  assert.equal(resSkyOff.report.rules57.find((r) => r.id === "T6").status, "OFF");
+  assert.equal(resSkyOff.report.summary57.enabledCount, 56);
+
+  // 11B. Mirror-symmetric corridor -> C5 Symmetry Override fires and preserves centered framing (no off-center thirds crop)
+  const symImg = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const dx = Math.abs(x - w / 2) / (w / 2);
+      const v = Math.round(40 + dx * 165);
+      const o = (y * w + x) * 4;
+      symImg[o] = v; symImg[o + 1] = v; symImg[o + 2] = Math.min(255, v + 12); symImg[o + 3] = 255;
+    }
+  }
+  const resSym = processRgba(symImg, w, h, {
+    look: "TRUE_BRIGHT",
+    ruleToggles: { ...STUDIO_RULE_TOGGLES },
+    enable57Rules: true,
+  });
+  assert.ok(resSym.report.signals57.hasSymmetryOverride, `Expected C5 symmetry override on mirror corridor (sym=${resSym.report.signals57.symmetryScore})`);
+  assert.equal(resSym.report.rules57.find((r) => r.id === "C5").status, "APPLIED");
+  assert.equal(resSym.width, w, "Expected C5 symmetry override to prevent off-center thirds crop");
+
+  console.log(
+    `PASS 11: Full 57-Rule Engine verified (57/57 catalog, T6 Sky ND on/off toggle, C5 symmetry override sym=${resSym.report.signals57.symmetryScore}, Gasp=${resSkyOn.report.summary57.gaspScore}/100)`
+  );
+}
+
+console.log("\nALL 11 HUMAN DARKROOM, 57-RULE ENGINE & AI DIRECTOR TESTS PASSED!");

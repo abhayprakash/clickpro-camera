@@ -12,8 +12,8 @@
     <div class="brand">
       <img src="icons/icon48.png" alt="ClickPro" class="brand-icon" />
       <div>
-        <div class="brand-title">ClickPro Studio · Pure Rules</div>
-        <div class="brand-sub">100% on-device deterministic 10-rule photography engine · zero AI calls</div>
+        <div class="brand-title">ClickPro Studio · All 57 Rules</div>
+        <div class="brand-sub">100% on-device deterministic 57-rule photography engine · 7 disciplines · zero AI calls</div>
       </div>
     </div>
 
@@ -47,10 +47,10 @@
 
         <div class="toolbar-right">
           <span id="cropActivePill" class="pill pill-gold hidden">Reframed</span>
-          <button id="guidesToggleBtn" class="btn btn-ghost active" type="button" title="Show Rule-of-Thirds, Looking Room, Focal Zone & Crop Frame guides">
+          <button id="guidesToggleBtn" class="btn btn-ghost active" type="button" title="Show Rule-of-Thirds, Looking Room, Symmetry, Leading Lines, Sky ND & Crop Frame guides">
             Rule Guides: On
           </button>
-          <span class="pill pill-muted">No AI · 100% Local</span>
+          <span class="pill pill-muted">57 Rules · Zero AI</span>
           <button id="peekOriginalBtn" class="btn btn-ghost" type="button" title="Hold or press Spacebar">
             Hold to Peek Original
           </button>
@@ -102,8 +102,8 @@
         <!-- Drag & Drop Overlay -->
         <div id="dropOverlay" class="drop-overlay hidden">
           <div class="drop-card">
-            <div class="drop-title">Drop photos to test with ClickPro (No AI)</div>
-            <div class="drop-sub">JPG, PNG, WebP — 100% deterministic on-device optical rules</div>
+            <div class="drop-title">Drop photos to test with ClickPro (All 57 Rules · No AI)</div>
+            <div class="drop-sub">JPG, PNG, WebP — 100% deterministic on-device optical &amp; composition rules</div>
           </div>
         </div>
       </div>
@@ -118,12 +118,12 @@
     <!-- Right Control Rail (3 Tabs — Zero AI) -->
     <aside class="control-rail">
       <div class="rail-tabs rail-tabs-3" role="tablist">
-        <button class="rail-tab active" data-tab="rules" type="button">Look &amp; Rules</button>
+        <button class="rail-tab active" data-tab="rules" type="button">57 Rules</button>
         <button class="rail-tab" data-tab="adjust" type="button">Adjust</button>
         <button class="rail-tab" data-tab="inspect" type="button">Inspect</button>
       </div>
 
-      <!-- TAB 1: Look & Per-Rule Toggles -->
+      <!-- TAB 1: Look & All 57 Photography Rules -->
       <div id="tab-rules" class="rail-panel active">
         <div class="panel-group">
           <div class="group-title">Look</div>
@@ -154,90 +154,14 @@
 
         <div class="panel-group">
           <div class="group-head-row">
-            <span class="group-title">10 Automatic Photography Rules</span>
+            <span class="group-title">All 57 Photography Rules</span>
             <div class="mini-actions">
-              <button id="allRulesOnBtn" class="link-btn" type="button">All On</button>
+              <button id="allRulesOnBtn" class="link-btn" type="button">All 57 On</button>
               <button id="allRulesOffBtn" class="link-btn" type="button">Bypass</button>
             </div>
           </div>
 
-          <div class="rule-toggles" id="ruleToggles">
-            <div class="rule-subhead">Composition &amp; Geometry</div>
-            <label class="toggle-item">
-              <input type="checkbox" data-rule="m8AutoCompose" checked />
-              <span class="toggle-copy">
-                <strong>M8 · Auto-Compose crop</strong>
-                <small>Rule of Thirds, Looking Room, Horizon Thirds &amp; edge cleanup</small>
-              </span>
-            </label>
-            <label class="toggle-item">
-              <input type="checkbox" data-rule="m6HorizonLevel" checked />
-              <span class="toggle-copy">
-                <strong>M6 · Horizon leveled</strong>
-                <small>Hough tilt detection (0.5°–4.5°) &amp; bicubic leveling</small>
-              </span>
-            </label>
-            <label class="toggle-item">
-              <input type="checkbox" data-rule="m9Perspective" checked />
-              <span class="toggle-copy">
-                <strong>M9 · Straight verticals</strong>
-                <small>Architectural perspective &amp; vertical keystone homography</small>
-              </span>
-            </label>
-
-            <div class="rule-subhead">Depth &amp; Light Direction</div>
-            <label class="toggle-item">
-              <input type="checkbox" data-rule="m10DepthFocus" checked />
-              <span class="toggle-copy">
-                <strong>M10 · Subject depth focus</strong>
-                <small>Optical shallow-DoF background softening on portraits</small>
-              </span>
-            </label>
-            <label class="toggle-item">
-              <input type="checkbox" data-rule="m7SubjectLifted" checked />
-              <span class="toggle-copy">
-                <strong>M7 · Subject spotlight</strong>
-                <small>Subject-anchored Dodge &amp; Burn figure-ground lift</small>
-              </span>
-            </label>
-
-            <div class="rule-subhead">Color, Tone &amp; Detail</div>
-            <label class="toggle-item">
-              <input type="checkbox" data-rule="m1TrueColor" checked />
-              <span class="toggle-copy">
-                <strong>M1 · True color</strong>
-                <small>Anti-grey vibrance &amp; hue-safe gamut map</small>
-              </span>
-            </label>
-            <label class="toggle-item">
-              <input type="checkbox" data-rule="m2DeepBlacks" checked />
-              <span class="toggle-copy">
-                <strong>M2 · Deep blacks</strong>
-                <small>Slope-bounded tone curve &amp; midtone lift</small>
-              </span>
-            </label>
-            <label class="toggle-item">
-              <input type="checkbox" data-rule="m3NaturalLight" checked />
-              <span class="toggle-copy">
-                <strong>M3 · Natural light</strong>
-                <small>Atmospheric Planckian white balance</small>
-              </span>
-            </label>
-            <label class="toggle-item">
-              <input type="checkbox" data-rule="m4SkinProtected" checked />
-              <span class="toggle-copy">
-                <strong>M4 · Skin protected</strong>
-                <small>Fitzpatrick I–VI spatial face protection</small>
-              </span>
-            </label>
-            <label class="toggle-item">
-              <input type="checkbox" data-rule="m5CrispDetail" checked />
-              <span class="toggle-copy">
-                <strong>M5 · Crisp detail</strong>
-                <small>2-scale halo-free bilateral clarity</small>
-              </span>
-            </label>
-          </div>
+          <div id="rules57Host"></div>
         </div>
       </div>
 
