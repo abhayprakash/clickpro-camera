@@ -3,11 +3,16 @@ package com.daylight.camera.capture
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import com.daylight.camera.ai.AiPhotoDirector
+import com.daylight.camera.ai.GeminiPhotoDirectorClient
 import com.daylight.camera.camera.CapturedFrame
 import com.daylight.camera.data.SaveFolder
+import com.daylight.colorengine.AiDirectorProtocol
+import com.daylight.colorengine.AiPhotoRecipe
 import com.daylight.colorengine.DaylightConfig
 import com.daylight.colorengine.DaylightEngine
 import com.daylight.colorengine.GooglePhotosControls
+import com.daylight.colorengine.ProcessingMode
 import com.daylight.colorengine.RuleReport
 import java.io.File
 import java.io.IOException
@@ -20,6 +25,8 @@ data class ProcessedCapture(
     val autoControls: GooglePhotosControls,
     val originalSidecarPath: String?,
     val reportSidecarPath: String?,
+    val aiRecipe: AiPhotoRecipe? = null,
+    val aiFallbackMessage: String? = null,
 )
 
 interface CaptureProcessor {
@@ -27,6 +34,9 @@ interface CaptureProcessor {
         frame: CapturedFrame,
         config: DaylightConfig,
         saveFolder: SaveFolder = SaveFolder.DCIM_CAMERA,
+        processingMode: ProcessingMode = ProcessingMode.RULES_57,
+        geminiApiKey: String = "",
+        geminiModel: String = AiDirectorProtocol.DEFAULT_MODEL,
     ): ProcessedCapture
 
     fun saveAdjustedPhoto(
@@ -36,18 +46,38 @@ interface CaptureProcessor {
         delta: GooglePhotosControls,
         saveFolder: SaveFolder = SaveFolder.DCIM_CAMERA,
     ): ProcessedCapture
+
+    fun reprocessPhoto(
+        originalSidecarPath: String?,
+        fallbackProcessedUri: Uri,
+        config: DaylightConfig,
+        processingMode: ProcessingMode,
+        geminiApiKey: String,
+        geminiModel: String,
+        existingAiRecipe: AiPhotoRecipe? = null,
+        allowOfflinePreview: Boolean = false,
+        saveFolder: SaveFolder = SaveFolder.DCIM_CAMERA,
+    ): ProcessedCapture {
+        return saveAdjustedPhoto(
+            originalSidecarPath = originalSidecarPath,
+            fallbackProcessedUri = fallbackProcessedUri,
+            config = config,
+            delta = GooglePhotosControls.ZERO,
+            saveFolder = saveFolder,
+        )
+    }
 }
 
 /**
  * Production end-to-end capture & re-edit pipeline:
- * raw JPEG -> OOM-safe upright ARGB_8888 decode -> in-place streaming DaylightEngine ->
+ * raw JPEG -> OOM-safe upright ARGB_8888 decode -> All 57 deterministic photography rules OR
+ * Gemini Helium Human Darkroom AI + 57-rule unified in-place DaylightEngine ->
  * thumbnail + q=95 MediaStore save directly to `DCIM/Camera` (Google Photos) with EXIF & sidecars.
- * Automatically steps down working resolution on `OutOfMemoryError` so saves succeed even under
- * extreme device memory pressure.
  */
 class DaylightCaptureProcessor(
     private val appContext: Context,
     private val mediaStoreSaver: MediaStoreSaver,
+    private val aiPhotoDirector: AiPhotoDirector = GeminiPhotoDirectorClient(),
 ) : CaptureProcessor {
 
     private data class RenderedBitmap(
@@ -60,9 +90,40 @@ class DaylightCaptureProcessor(
         frame: CapturedFrame,
         config: DaylightConfig,
         saveFolder: SaveFolder,
+        processingMode: ProcessingMode,
+        geminiApiKey: String,
+        geminiModel: String,
     ): ProcessedCapture {
+        var resolvedRecipe: AiPhotoRecipe? = config.aiRecipe
+        var fallbackNote: String? = null
+
+        if (processingMode == ProcessingMode.AI_DARKROOM && resolvedRecipe == null) {
+            if (geminiApiKey.isNotBlank()) {
+                val aiAttempt = runCatching {
+                    aiPhotoDirector.requestRecipeFromJpeg(
+                        jpegBytes = frame.jpegBytes,
+                        rotationDegrees = frame.rotationDegrees,
+                        apiKey = geminiApiKey,
+                        model = geminiModel,
+                    )
+                }
+                resolvedRecipe = aiAttempt.getOrNull()
+                if (aiAttempt.isFailure) {
+                    fallbackNote = aiAttempt.exceptionOrNull()?.message
+                        ?: "AI unavailable right now — saved with all 57 rules."
+                }
+            } else {
+                fallbackNote = "Add a Gemini key in AI Setup for live AI — saved with all 57 rules."
+            }
+        }
+
+        val effectiveConfig = config.copy(
+            enable57Rules = true,
+            aiRecipe = if (processingMode == ProcessingMode.AI_DARKROOM) resolvedRecipe else null,
+        )
+
         return executeWithOomFallback(buildRetryPixelCeilings()) { maxPixels ->
-            val rendered = renderCapturedFrame(frame, config, maxPixels)
+            val rendered = renderCapturedFrame(frame, effectiveConfig, maxPixels)
             try {
                 val thumbnail = BitmapOrientationDecoder.createThumbnail(rendered.bitmap)
                 val saved = mediaStoreSaver.saveProcessedPhoto(
@@ -81,6 +142,8 @@ class DaylightCaptureProcessor(
                     autoControls = rendered.autoControls,
                     originalSidecarPath = saved.originalSidecarPath,
                     reportSidecarPath = saved.reportSidecarPath,
+                    aiRecipe = effectiveConfig.aiRecipe,
+                    aiFallbackMessage = fallbackNote,
                 )
             } finally {
                 if (!rendered.bitmap.isRecycled) {
@@ -133,6 +196,102 @@ class DaylightCaptureProcessor(
                     autoControls = rendered.autoControls,
                     originalSidecarPath = saved.originalSidecarPath ?: originalSidecarPath,
                     reportSidecarPath = saved.reportSidecarPath,
+                    aiRecipe = config.aiRecipe,
+                )
+            } finally {
+                if (!rendered.bitmap.isRecycled) {
+                    rendered.bitmap.recycle()
+                }
+            }
+        }
+    }
+
+    override fun reprocessPhoto(
+        originalSidecarPath: String?,
+        fallbackProcessedUri: Uri,
+        config: DaylightConfig,
+        processingMode: ProcessingMode,
+        geminiApiKey: String,
+        geminiModel: String,
+        existingAiRecipe: AiPhotoRecipe?,
+        allowOfflinePreview: Boolean,
+        saveFolder: SaveFolder,
+    ): ProcessedCapture {
+        val sidecarBytes = originalSidecarPath
+            ?.let { File(it) }
+            ?.takeIf { it.exists() && it.isFile }
+            ?.readBytes()
+
+        val sourceBytes = sidecarBytes ?: appContext.contentResolver
+            .openInputStream(fallbackProcessedUri)
+            ?.use { it.readBytes() }
+            ?: throw IOException("Could not load source photo for reprocessing.")
+
+        var resolvedRecipe: AiPhotoRecipe? = if (processingMode == ProcessingMode.AI_DARKROOM) existingAiRecipe else null
+        var fallbackNote: String? = null
+
+        if (processingMode == ProcessingMode.AI_DARKROOM && resolvedRecipe == null) {
+            if (geminiApiKey.isNotBlank() && !allowOfflinePreview) {
+                val aiAttempt = runCatching {
+                    aiPhotoDirector.requestRecipeFromJpeg(
+                        jpegBytes = sourceBytes,
+                        rotationDegrees = 0,
+                        apiKey = geminiApiKey,
+                        model = geminiModel,
+                    )
+                }
+                resolvedRecipe = aiAttempt.getOrNull()
+                if (aiAttempt.isFailure) {
+                    fallbackNote = aiAttempt.exceptionOrNull()?.message
+                        ?: "AI unavailable — saved with all 57 rules."
+                }
+            } else if (allowOfflinePreview) {
+                val proxyBmp = BitmapOrientationDecoder.decodeUprightArgb8888(sourceBytes, maxPixels = 260_000L)
+                val telemetry = try {
+                    DaylightEngine.analyzeForAi57(RgbImageBridge.toRgbImage(proxyBmp))
+                } finally {
+                    if (!proxyBmp.isRecycled) proxyBmp.recycle()
+                }
+                resolvedRecipe = AiDirectorProtocol.buildOfflineDarkroomPreviewRecipe(
+                    sceneSummary = telemetry.sceneSummary,
+                    signals57 = telemetry.signals57,
+                )
+            }
+        }
+
+        val effectiveConfig = config.copy(
+            enable57Rules = true,
+            aiRecipe = if (processingMode == ProcessingMode.AI_DARKROOM) resolvedRecipe else null,
+        )
+
+        return executeWithOomFallback(buildRetryPixelCeilings()) { maxPixels ->
+            val rendered = renderAdjustedFrame(
+                sourceBytes = sourceBytes,
+                hasOriginalSidecar = true,
+                config = effectiveConfig,
+                delta = GooglePhotosControls.ZERO,
+                maxPixels = maxPixels,
+            )
+            try {
+                val thumbnail = BitmapOrientationDecoder.createThumbnail(rendered.bitmap)
+                val saved = mediaStoreSaver.saveProcessedPhoto(
+                    processedBitmap = rendered.bitmap,
+                    originalJpegBytes = sidecarBytes,
+                    capturedAtMillis = System.currentTimeMillis(),
+                    report = rendered.report,
+                    autoControls = rendered.autoControls,
+                    saveFolder = saveFolder,
+                )
+                ProcessedCapture(
+                    contentUri = saved.contentUri,
+                    displayName = saved.displayName,
+                    thumbnail = thumbnail,
+                    report = rendered.report,
+                    autoControls = rendered.autoControls,
+                    originalSidecarPath = saved.originalSidecarPath ?: originalSidecarPath,
+                    reportSidecarPath = saved.reportSidecarPath,
+                    aiRecipe = effectiveConfig.aiRecipe,
+                    aiFallbackMessage = fallbackNote,
                 )
             } finally {
                 if (!rendered.bitmap.isRecycled) {

@@ -64,17 +64,36 @@ enum class Look(val label: String) {
  * @property brilliance Unitless user brilliance bias in `[-1f, +1f]` (`0f` default).
  * @property autoLevelHorizon Whether automatic micro-horizon leveling (`0.5°..4.5°`) is enabled.
  */
-data class DaylightConfig(
+data class DaylightConfig @JvmOverloads constructor(
     val look: Look = Look.TRUE_BRIGHT,
     val brilliance: Float = 0f,
     val autoLevelHorizon: Boolean = true,
+    val enable57Rules: Boolean = false,
+    val rule57Enabled: Map<String, Boolean> = emptyMap(),
+    val aiRecipe: AiPhotoRecipe? = null,
+    val aiStrength: Float = 1f,
+    val applyAiCrop: Boolean = true,
+    val applyAiMasks: Boolean = true,
+    val applyAiGrade: Boolean = true,
+    val applyAiPerspective: Boolean = true,
+    val applyAiSpotlight: Boolean = true,
+    val applyAiDof: Boolean = true,
+)
+
+/**
+ * Lightweight pre-AI scene telemetry bundle computed on a compact proxy image (`<= 768px`)
+ * so Gemini Helium receives exact 57-rule CV measurements alongside the photo.
+ */
+data class SceneTelemetry57(
+    val sceneSummary: Map<String, Float>,
+    val signals57: Signals57,
 )
 
 /**
  * Human-readable record of an automatic photography rule that fired on a frame.
  * Labels strictly use plain, jargon-free human English for Last-Photo Review.
  *
- * @property id Internal stable rule identifier (`"M1"`..`"M7"`).
+ * @property id Internal stable rule identifier (`"M1"`..`"M7"`, `"C1"`, `"T6"`, `"AI"`, etc.).
  * @property label Plain human English label (e.g. `"True color"`, `"Deep blacks"`, `"Natural light"`).
  * @property strength Normalized firing strength in `[0f, 1f]`.
  */
@@ -91,6 +110,12 @@ data class RuleReport(
     val rules: List<AppliedRule>,
     val horizonAngleDeg: Float = 0f,
     val sceneSummary: Map<String, Float> = emptyMap(),
+    val rules57: List<Rule57Evaluation> = emptyList(),
+    val summary57: Summary57? = null,
+    val aiSummary: String? = null,
+    val aiModel: String? = null,
+    val aiAppliedRules: List<AiAppliedRule> = emptyList(),
+    val usedAiDarkroom: Boolean = false,
 )
 
 /**

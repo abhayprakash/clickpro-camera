@@ -29,7 +29,7 @@ import kotlin.math.abs
  * @property pop Two-scale halo-free bilateral micro-contrast boost in `[0, 100]`.
  * @property straightenDeg Additional horizon rotation in `[-15f, +15f]` degrees with inscribed crop.
  */
-data class GooglePhotosControls(
+data class GooglePhotosControls @JvmOverloads constructor(
     // Lighting
     val brightness: Int = 0,
     val contrast: Int = 0,
@@ -47,6 +47,13 @@ data class GooglePhotosControls(
     // Detail & Geometry
     val pop: Int = 0,
     val straightenDeg: Float = 0f,
+    // Extended Human Darkroom & 5-pillar optical controls (defaulted to 0 for 100% compatibility)
+    val hueShiftDeg: Float = 0f,
+    val dehaze: Int = 0,
+    val verticalKeystone: Int = 0,
+    val horizontalKeystone: Int = 0,
+    val subjectLift: Int = 0,
+    val bgBlur: Int = 0,
 ) {
     fun clamped(): GooglePhotosControls = copy(
         brightness = brightness.coerceIn(-100, 100),
@@ -63,6 +70,12 @@ data class GooglePhotosControls(
         blueTone = blueTone.coerceIn(-100, 100),
         pop = pop.coerceIn(0, 100),
         straightenDeg = straightenDeg.coerceIn(-15f, 15f),
+        hueShiftDeg = hueShiftDeg.coerceIn(-15f, 15f),
+        dehaze = dehaze.coerceIn(-20, 60),
+        verticalKeystone = verticalKeystone.coerceIn(-25, 25),
+        horizontalKeystone = horizontalKeystone.coerceIn(-25, 25),
+        subjectLift = subjectLift.coerceIn(0, 40),
+        bgBlur = bgBlur.coerceIn(0, 60),
     )
 
     fun isZero(): Boolean =
@@ -79,7 +92,40 @@ data class GooglePhotosControls(
             skinTone == 0 &&
             blueTone == 0 &&
             pop == 0 &&
-            abs(straightenDeg) < 0.05f
+            abs(straightenDeg) < 0.05f &&
+            abs(hueShiftDeg) < 0.05f &&
+            dehaze == 0 &&
+            verticalKeystone == 0 &&
+            horizontalKeystone == 0 &&
+            subjectLift == 0 &&
+            bgBlur == 0
+
+    /** Scales tonal/color/dehaze controls smoothly by AI Edit Strength `[0f..1f]` while keeping geometry crisp. */
+    fun scaledForStrength(strength: Float, includePerspective: Boolean = true): GooglePhotosControls {
+        val s = strength.coerceIn(0f, 1f)
+        fun sc(v: Int): Int = kotlin.math.round(v * s).toInt()
+        return copy(
+            brightness = sc(brightness),
+            contrast = sc(contrast),
+            blackPoint = sc(blackPoint),
+            whitePoint = sc(whitePoint),
+            highlights = sc(highlights),
+            shadows = sc(shadows),
+            vignette = sc(vignette),
+            saturation = sc(saturation),
+            warmth = sc(warmth),
+            tint = sc(tint),
+            skinTone = sc(skinTone),
+            blueTone = sc(blueTone),
+            pop = sc(pop),
+            hueShiftDeg = hueShiftDeg * s,
+            dehaze = sc(dehaze),
+            verticalKeystone = if (includePerspective) verticalKeystone else 0,
+            horizontalKeystone = if (includePerspective) horizontalKeystone else 0,
+            subjectLift = sc(subjectLift),
+            bgBlur = sc(bgBlur),
+        ).clamped()
+    }
 
     companion object {
         val ZERO = GooglePhotosControls()

@@ -4,12 +4,17 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.camera.core.CameraSelector
 import com.daylight.camera.camera.CameraControlsMath
+import com.daylight.camera.data.AiPreferencesCodec
 import com.daylight.camera.data.CaptureWorkflow
 import com.daylight.camera.data.SaveFolder
+import com.daylight.colorengine.AiDirectorProtocol
+import com.daylight.colorengine.AiPhotoRecipe
 import com.daylight.colorengine.DaylightConfig
 import com.daylight.colorengine.GooglePhotosControls
 import com.daylight.colorengine.Look
+import com.daylight.colorengine.ProcessingMode
 import com.daylight.colorengine.RuleReport
+import com.daylight.colorengine.RulesCatalog57
 
 data class FocusReticleState(
     val normalizedX: Float,
@@ -28,6 +33,14 @@ data class CameraUiState(
     val focusReticle: FocusReticleState? = null,
     val selectedLook: Look = Look.TRUE_BRIGHT,
     val brilliance: Float = 0f,
+    val processingMode: ProcessingMode = ProcessingMode.RULES_57,
+    val geminiApiKey: String = "",
+    val geminiModel: String = AiDirectorProtocol.DEFAULT_MODEL,
+    val disabledRules57: Set<String> = emptySet(),
+    val isAiSetupOpen: Boolean = false,
+    val aiStrength: Float = 1f,
+    val lastAiRecipe: AiPhotoRecipe? = null,
+    val isReprocessing: Boolean = false,
     val captureWorkflow: CaptureWorkflow = CaptureWorkflow.AUTO_SAVE,
     val saveFolder: SaveFolder = SaveFolder.DCIM_CAMERA,
     val pendingCaptures: Int = 0,
@@ -43,11 +56,18 @@ data class CameraUiState(
     val isSavingAdjustment: Boolean = false,
     val errorMessageRes: Int? = null,
     val statusMessageRes: Int? = null,
+    val statusMessageText: String? = null,
 ) {
+    val hasGeminiApiKey: Boolean get() = geminiApiKey.isNotBlank()
+
     fun toEngineConfig(): DaylightConfig = DaylightConfig(
         look = selectedLook,
         brilliance = brilliance.coerceIn(BrillianceMath.MIN_VALUE, BrillianceMath.MAX_VALUE),
-        autoLevelHorizon = true,
+        autoLevelHorizon = "C1" !in disabledRules57,
+        enable57Rules = true,
+        rule57Enabled = AiPreferencesCodec.toRule57EnabledMap(disabledRules57),
+        aiRecipe = if (processingMode == ProcessingMode.AI_DARKROOM) lastAiRecipe else null,
+        aiStrength = aiStrength.coerceIn(0f, 1f),
     )
 }
 
@@ -108,6 +128,61 @@ object CameraStateReducer {
         return state.copy(selectedLook = look)
     }
 
+    fun selectProcessingMode(state: CameraUiState, mode: ProcessingMode): CameraUiState {
+        val openSetup = mode == ProcessingMode.AI_DARKROOM && !state.hasGeminiApiKey
+        return state.copy(
+            processingMode = mode,
+            isAiSetupOpen = openSetup || state.isAiSetupOpen,
+        )
+    }
+
+    fun toggleProcessingMode(state: CameraUiState): CameraUiState {
+        val next = if (state.processingMode == ProcessingMode.RULES_57) {
+            ProcessingMode.AI_DARKROOM
+        } else {
+            ProcessingMode.RULES_57
+        }
+        return selectProcessingMode(state, next)
+    }
+
+    fun openAiSetup(state: CameraUiState): CameraUiState = state.copy(isAiSetupOpen = true)
+
+    fun closeAiSetup(state: CameraUiState): CameraUiState = state.copy(isAiSetupOpen = false)
+
+    fun saveAiSettings(state: CameraUiState, apiKey: String, model: String): CameraUiState {
+        val cleanKey = apiKey.trim()
+        val cleanModel = AiPreferencesCodec.decodeModel(model)
+        return state.copy(
+            geminiApiKey = cleanKey,
+            geminiModel = cleanModel,
+            processingMode = if (cleanKey.isNotEmpty()) ProcessingMode.AI_DARKROOM else state.processingMode,
+            isAiSetupOpen = false,
+        )
+    }
+
+    fun clearAiKey(state: CameraUiState): CameraUiState {
+        return state.copy(
+            geminiApiKey = "",
+            processingMode = ProcessingMode.RULES_57,
+            lastAiRecipe = null,
+        )
+    }
+
+    fun toggleRule57(state: CameraUiState, ruleId: String): CameraUiState {
+        val next = state.disabledRules57.toMutableSet()
+        if (ruleId in next) next.remove(ruleId) else next.add(ruleId)
+        return state.copy(disabledRules57 = next)
+    }
+
+    fun setAllRules57(state: CameraUiState, enabled: Boolean): CameraUiState {
+        val next = if (enabled) emptySet() else RulesCatalog57.RULES_57.filter { it.category != "Story" }.map { it.id }.toSet()
+        return state.copy(disabledRules57 = next)
+    }
+
+    fun updateAiStrength(state: CameraUiState, strength: Float): CameraUiState {
+        return state.copy(aiStrength = strength.coerceIn(0f, 1f))
+    }
+
     fun toggleWorkflow(state: CameraUiState): CameraUiState {
         val next = if (state.captureWorkflow == CaptureWorkflow.AUTO_SAVE) {
             CaptureWorkflow.GOOGLE_PHOTOS_EDIT
@@ -153,6 +228,7 @@ object CameraStateReducer {
             lastPhotoUri = null,
             lastThumbnail = null,
             lastReport = null,
+            lastAiRecipe = null,
             lastAutoControls = GooglePhotosControls.ZERO,
             lastOriginalSidecarPath = null,
             lastReportSidecarPath = null,
@@ -193,10 +269,14 @@ object CameraStateReducer {
     }
 
     fun onStatus(state: CameraUiState, statusMessageRes: Int): CameraUiState {
-        return state.copy(statusMessageRes = statusMessageRes)
+        return state.copy(statusMessageRes = statusMessageRes, statusMessageText = null)
+    }
+
+    fun onStatusText(state: CameraUiState, text: String): CameraUiState {
+        return state.copy(statusMessageText = text, statusMessageRes = null)
     }
 
     fun clearStatus(state: CameraUiState): CameraUiState {
-        return state.copy(statusMessageRes = null)
+        return state.copy(statusMessageRes = null, statusMessageText = null)
     }
 }

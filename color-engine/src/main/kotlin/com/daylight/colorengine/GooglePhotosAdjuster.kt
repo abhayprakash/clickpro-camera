@@ -147,7 +147,10 @@ internal object GooglePhotosAdjuster {
         val needSat = d.saturation != 0
         val needSkin = d.skinTone != 0
         val needBlue = d.blueTone != 0
-        val needSkinMask = usePop || needSkin
+        val needHue = abs(d.hueShiftDeg) >= 0.05f
+        val needDehaze = d.dehaze != 0
+        val dh = d.dehaze / 100f
+        val needSkinMask = usePop || needSkin || needHue
 
         val dst = if (inPlace) src else IntArray(n)
 
@@ -212,6 +215,14 @@ internal object GooglePhotosAdjuster {
                         lMapped
                     }.coerceIn(0.005f, 0.996f)
 
+                    if (needDehaze) {
+                        val veil = (1f - ColorSpace.smoothstep(0.14f, 0.78f, lOut)) * ColorSpace.smoothstep(0.04f, 0.18f, lOut)
+                        lOut = (lOut - dh * 0.16f * veil).coerceIn(0.005f, 0.996f)
+                        val cDh = (1f + dh * 0.22f).coerceIn(0.70f, 1.35f)
+                        aOut *= cDh
+                        bOut *= cDh
+                    }
+
                     if (needVig) {
                         val nx = (x + 0.5f) / width - 0.5f
                         val d2 = nx * nx + ny2
@@ -222,6 +233,19 @@ internal object GooglePhotosAdjuster {
                     if (needSat) {
                         aOut *= satScale
                         bOut *= satScale
+                    }
+
+                    if (needHue) {
+                        val rotDeg = d.hueShiftDeg * (1f - wSk * 0.85f)
+                        if (abs(rotDeg) >= 0.05f) {
+                            val rotRad = rotDeg * (PI / 180.0)
+                            val cs = cos(rotRad).toFloat()
+                            val sn = sin(rotRad).toFloat()
+                            val ar = aOut * cs - bOut * sn
+                            val br = aOut * sn + bOut * cs
+                            aOut = ar
+                            bOut = br
+                        }
                     }
 
                     if (needSkin && wSk > 1e-4f) {
@@ -274,6 +298,10 @@ internal object GooglePhotosAdjuster {
         }
 
         var outImage = RgbImage(width, height, dst)
+
+        if (d.verticalKeystone != 0 || d.horizontalKeystone != 0) {
+            outImage = HumanDarkroom.applyPerspective(outImage, d.verticalKeystone, d.horizontalKeystone)
+        }
 
         // 5. Additional Straighten rotation + exact inscribed crop (0 black corners across [-15°, +15°])
         if (abs(d.straightenDeg) >= 0.05f) {

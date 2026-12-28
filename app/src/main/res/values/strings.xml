@@ -21,6 +21,32 @@
     <string name="workflow_auto">Auto</string>
     <string name="workflow_photos">Photos</string>
 
+    <!-- Processing Engine Toggle (All 57 Rules offline vs Gemini AI Darkroom) -->
+    <string name="mode_rules_57">57 Rules</string>
+    <string name="mode_ai">AI</string>
+    <string name="cd_mode_toggle">Switch between 57 Rules and AI</string>
+    <string name="ai_setup_title">Gemini AI Darkroom</string>
+    <string name="ai_setup_subtitle">Gemini Helium evaluates all 57 photography rules and edits like a master human retoucher — keeping 100% original pixels.</string>
+    <string name="ai_key_label">Gemini API key (stored privately on device)</string>
+    <string name="ai_key_placeholder">Paste AIza… key</string>
+    <string name="ai_model_label">Vision model</string>
+    <string name="ai_get_free_key">Get free Gemini key</string>
+    <string name="ai_save_key">Save &amp; enable AI</string>
+    <string name="ai_clear_key">Clear key</string>
+    <string name="ai_use_rules_offline">Use 57 Rules offline</string>
+    <string name="review_57_rules_title">57 Photography Rules</string>
+    <string name="review_ai_plan_title">Darkroom edit plan</string>
+    <string name="review_ai_strength">Edit strength</string>
+    <string name="review_ai_run_live">Edit with Gemini AI</string>
+    <string name="review_ai_preview">Preview AI darkroom</string>
+    <string name="review_ai_setup_btn">AI key</string>
+    <string name="review_all_57_on">All 57 on</string>
+    <string name="review_apply_rules">Apply &amp; Save</string>
+    <string name="review_reprocessing">Applying…</string>
+    <string name="status_ai_key_saved">Gemini AI ready on device</string>
+    <string name="status_ai_applied">Saved with AI Darkroom + 57 rules</string>
+    <string name="status_rules_applied">Saved with all 57 rules</string>
+
     <!-- Whisper-Quiet Live Coaching Cues (closed vocabulary, strictly <= 2 words) -->
     <string name="cue_level">Level</string>
     <string name="cue_more_light">More light</string>

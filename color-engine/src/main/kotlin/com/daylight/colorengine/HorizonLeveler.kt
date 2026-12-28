@@ -31,6 +31,7 @@ object HorizonLeveler : HorizonLevelStage {
         val spanFraction: Float,
         val spreadDeg: Float,
         val shouldAutoLevel: Boolean,
+        val horizonNormY: Float = -1f,
     )
 
     override fun autoLevel(image: RgbImage): HorizonResult {
@@ -256,6 +257,13 @@ object HorizonLeveler : HorizonLevelStage {
 
         val isConfidentHorizon = supportH >= 0.18f && dominanceRatio >= 1.35f && spanFraction >= 0.24f
         val shouldAutoLevel = isConfidentHorizon && abs(refinedTheta) in 0.5f..4.5f
+        val horizonNormY = if (isConfidentHorizon) {
+            val thetaRad = refinedTheta.toDouble() * (PI / 180.0)
+            val dyCenter = ((p1.rBin - rhoOffset) * 1.5) / max(0.25, cos(thetaRad))
+            ((cyH + dyCenter) / h.toDouble()).toFloat().coerceIn(0.05f, 0.95f)
+        } else {
+            -1f
+        }
 
         return HorizonEstimate(
             detectedAngleDeg = if (isConfidentHorizon) refinedTheta else 0f,
@@ -263,6 +271,7 @@ object HorizonLeveler : HorizonLevelStage {
             spanFraction = spanFraction,
             spreadDeg = spread,
             shouldAutoLevel = shouldAutoLevel,
+            horizonNormY = horizonNormY,
         )
     }
 

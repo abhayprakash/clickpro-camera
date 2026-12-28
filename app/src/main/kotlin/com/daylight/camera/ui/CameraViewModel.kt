@@ -11,15 +11,18 @@ import com.daylight.camera.capture.CaptureProcessor
 import com.daylight.camera.capture.CaptureQueue
 import com.daylight.camera.capture.DaylightCaptureProcessor
 import com.daylight.camera.capture.MediaStoreSaver
+import com.daylight.camera.data.AiPreferencesStore
 import com.daylight.camera.data.CaptureWorkflow
 import com.daylight.camera.data.LookStore
 import com.daylight.camera.data.PhotosWorkflowStore
 import com.daylight.camera.data.SaveFolder
+import com.daylight.camera.data.SharedPreferencesAiPreferencesStore
 import com.daylight.camera.data.SharedPreferencesLookStore
 import com.daylight.camera.data.SharedPreferencesPhotosWorkflowStore
 import com.daylight.colorengine.DaylightConfig
 import com.daylight.colorengine.GooglePhotosControls
 import com.daylight.colorengine.Look
+import com.daylight.colorengine.ProcessingMode
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +37,9 @@ private data class QueuedCapture(
     val config: DaylightConfig,
     val saveFolder: SaveFolder,
     val handoffToGooglePhotos: Boolean,
+    val processingMode: ProcessingMode,
+    val geminiApiKey: String,
+    val geminiModel: String,
 )
 
 class CameraViewModel(
@@ -42,6 +48,7 @@ class CameraViewModel(
     private val captureProcessor: CaptureProcessor = DaylightCaptureProcessor(application, mediaStoreSaver),
     private val lookStore: LookStore = SharedPreferencesLookStore(application),
     private val workflowStore: PhotosWorkflowStore = SharedPreferencesPhotosWorkflowStore(application),
+    private val aiPreferencesStore: AiPreferencesStore = SharedPreferencesAiPreferencesStore(application),
     private val workerDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : AndroidViewModel(application) {
@@ -51,6 +58,7 @@ class CameraViewModel(
         mediaStoreSaver = MediaStoreSaver(application),
         lookStore = SharedPreferencesLookStore(application),
         workflowStore = SharedPreferencesPhotosWorkflowStore(application),
+        aiPreferencesStore = SharedPreferencesAiPreferencesStore(application),
     )
 
     private val _uiState = MutableStateFlow(
@@ -58,6 +66,10 @@ class CameraViewModel(
             selectedLook = lookStore.load(),
             captureWorkflow = workflowStore.loadWorkflow(),
             saveFolder = workflowStore.loadSaveFolder(),
+            processingMode = aiPreferencesStore.loadMode(),
+            geminiApiKey = aiPreferencesStore.loadApiKey(),
+            geminiModel = aiPreferencesStore.loadModel(),
+            disabledRules57 = aiPreferencesStore.loadDisabledRules(),
         ),
     )
     val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
@@ -67,7 +79,14 @@ class CameraViewModel(
         workerDispatcher = workerDispatcher,
         maxQueued = 4,
         processor = { job ->
-            val saved = captureProcessor.processAndSave(job.frame, job.config, job.saveFolder)
+            val saved = captureProcessor.processAndSave(
+                frame = job.frame,
+                config = job.config,
+                saveFolder = job.saveFolder,
+                processingMode = job.processingMode,
+                geminiApiKey = job.geminiApiKey,
+                geminiModel = job.geminiModel,
+            )
             var previousThumbnail: Bitmap? = null
             _uiState.update { current ->
                 previousThumbnail = current.lastThumbnail
@@ -75,11 +94,19 @@ class CameraViewModel(
                     lastPhotoUri = saved.contentUri,
                     lastThumbnail = saved.thumbnail,
                     lastReport = saved.report,
+                    lastAiRecipe = saved.aiRecipe,
+                    aiStrength = 1f,
                     lastAutoControls = saved.autoControls,
                     lastOriginalSidecarPath = saved.originalSidecarPath,
                     lastReportSidecarPath = saved.reportSidecarPath,
                     pendingPhotosHandoffUri = if (job.handoffToGooglePhotos) saved.contentUri else null,
                     errorMessageRes = null,
+                    statusMessageText = saved.aiFallbackMessage,
+                    statusMessageRes = if (saved.aiFallbackMessage == null && saved.report.usedAiDarkroom) {
+                        R.string.status_ai_applied
+                    } else {
+                        null
+                    },
                 )
             }
             if (previousThumbnail != null && previousThumbnail !== saved.thumbnail) {
@@ -146,9 +173,12 @@ class CameraViewModel(
 
     fun onShutterPressed(captureAction: suspend () -> CapturedFrame) {
         val snapshot = _uiState.value
-        val configSnapshot = snapshot.toEngineConfig()
+        val configSnapshot = snapshot.toEngineConfig().copy(aiRecipe = null)
         val folderSnapshot = snapshot.saveFolder
         val handoffSnapshot = snapshot.captureWorkflow == CaptureWorkflow.GOOGLE_PHOTOS_EDIT
+        val modeSnapshot = snapshot.processingMode
+        val keySnapshot = snapshot.geminiApiKey
+        val modelSnapshot = snapshot.geminiModel
 
         _uiState.update {
             CameraStateReducer.onShutterTriggered(it, System.nanoTime())
@@ -162,6 +192,9 @@ class CameraViewModel(
                             config = configSnapshot,
                             saveFolder = folderSnapshot,
                             handoffToGooglePhotos = handoffSnapshot,
+                            processingMode = modeSnapshot,
+                            geminiApiKey = keySnapshot,
+                            geminiModel = modelSnapshot,
                         ),
                     )
                     if (!queued) {
@@ -172,6 +205,140 @@ class CameraViewModel(
                     val msgRes = CameraErrorMapper.mapCaptureOrSaveError(error, isSaveStage = false)
                     _uiState.update { CameraStateReducer.onError(it, msgRes) }
                 }
+        }
+    }
+
+    fun onSelectProcessingMode(mode: ProcessingMode) {
+        aiPreferencesStore.saveMode(mode)
+        _uiState.update { CameraStateReducer.selectProcessingMode(it, mode) }
+    }
+
+    fun onOpenAiSetup() {
+        _uiState.update { CameraStateReducer.openAiSetup(it) }
+    }
+
+    fun onCloseAiSetup() {
+        _uiState.update { CameraStateReducer.closeAiSetup(it) }
+    }
+
+    fun onSaveAiSettings(apiKey: String, model: String) {
+        val cleanKey = apiKey.trim()
+        aiPreferencesStore.saveApiKey(cleanKey)
+        aiPreferencesStore.saveModel(model)
+        if (cleanKey.isNotEmpty()) {
+            aiPreferencesStore.saveMode(ProcessingMode.AI_DARKROOM)
+        }
+        _uiState.update { current ->
+            val next = CameraStateReducer.saveAiSettings(current, cleanKey, model)
+            if (cleanKey.isNotEmpty()) {
+                CameraStateReducer.onStatus(next, R.string.status_ai_key_saved)
+            } else {
+                next
+            }
+        }
+    }
+
+    fun onClearAiKey() {
+        aiPreferencesStore.saveApiKey("")
+        aiPreferencesStore.saveMode(ProcessingMode.RULES_57)
+        _uiState.update { CameraStateReducer.clearAiKey(it) }
+    }
+
+    fun onToggleRule57(ruleId: String) {
+        _uiState.update { current ->
+            val next = CameraStateReducer.toggleRule57(current, ruleId)
+            aiPreferencesStore.saveDisabledRules(next.disabledRules57)
+            next
+        }
+    }
+
+    fun onSetAllRules57(enabled: Boolean) {
+        _uiState.update { current ->
+            val next = CameraStateReducer.setAllRules57(current, enabled)
+            aiPreferencesStore.saveDisabledRules(next.disabledRules57)
+            next
+        }
+    }
+
+    fun onAiStrengthChanged(strength: Float) {
+        _uiState.update { CameraStateReducer.updateAiStrength(it, strength) }
+    }
+
+    /**
+     * Re-renders the last captured photo non-destructively from its original sidecar using either
+     * All 57 Deterministic Rules or Gemini Helium Human Darkroom AI (+ optional offline preview),
+     * then saves directly to Google Photos (`DCIM/Camera`).
+     */
+    fun onReprocessLastPhoto(
+        targetMode: ProcessingMode,
+        allowOfflinePreview: Boolean = false,
+        forceRefreshAi: Boolean = false,
+        onDone: () -> Unit = {},
+    ) {
+        val snapshot = _uiState.value
+        val fallbackUri = snapshot.lastPhotoUri ?: return
+        if (snapshot.isReprocessing || snapshot.isSavingAdjustment) return
+
+        aiPreferencesStore.saveMode(targetMode)
+        _uiState.update {
+            it.copy(
+                processingMode = targetMode,
+                isReprocessing = true,
+                errorMessageRes = null,
+            )
+        }
+        viewModelScope.launch {
+            runCatching {
+                withContext(workerDispatcher) {
+                    val existingRecipe = if (forceRefreshAi) null else snapshot.lastAiRecipe
+                    val engineCfg = snapshot.toEngineConfig().copy(
+                        enable57Rules = true,
+                        aiRecipe = if (targetMode == ProcessingMode.AI_DARKROOM) existingRecipe else null,
+                        aiStrength = snapshot.aiStrength,
+                    )
+                    captureProcessor.reprocessPhoto(
+                        originalSidecarPath = snapshot.lastOriginalSidecarPath,
+                        fallbackProcessedUri = fallbackUri,
+                        config = engineCfg,
+                        processingMode = targetMode,
+                        geminiApiKey = snapshot.geminiApiKey,
+                        geminiModel = snapshot.geminiModel,
+                        existingAiRecipe = existingRecipe,
+                        allowOfflinePreview = allowOfflinePreview,
+                        saveFolder = snapshot.saveFolder,
+                    )
+                }
+            }.onSuccess { saved ->
+                var previousThumbnail: Bitmap? = null
+                _uiState.update { current ->
+                    previousThumbnail = current.lastThumbnail
+                    current.copy(
+                        isReprocessing = false,
+                        lastPhotoUri = saved.contentUri,
+                        lastThumbnail = saved.thumbnail,
+                        lastReport = saved.report,
+                        lastAiRecipe = saved.aiRecipe,
+                        lastAutoControls = saved.autoControls,
+                        lastOriginalSidecarPath = saved.originalSidecarPath,
+                        lastReportSidecarPath = saved.reportSidecarPath,
+                        statusMessageText = saved.aiFallbackMessage,
+                        statusMessageRes = if (saved.aiFallbackMessage == null) {
+                            if (saved.report.usedAiDarkroom) R.string.status_ai_applied else R.string.status_rules_applied
+                        } else {
+                            null
+                        },
+                    )
+                }
+                if (previousThumbnail != null && previousThumbnail !== saved.thumbnail) {
+                    previousThumbnail?.recycle()
+                }
+                onDone()
+            }.onFailure { error ->
+                val msgRes = CameraErrorMapper.mapCaptureOrSaveError(error, isSaveStage = true)
+                _uiState.update {
+                    CameraStateReducer.onError(it.copy(isReprocessing = false), msgRes)
+                }
+            }
         }
     }
 

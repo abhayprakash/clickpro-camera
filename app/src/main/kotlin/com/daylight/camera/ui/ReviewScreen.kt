@@ -129,6 +129,16 @@ fun ReviewScreen(
     report: RuleReport?,
     autoControls: GooglePhotosControls,
     isSavingAdjustment: Boolean,
+    processingMode: com.daylight.colorengine.ProcessingMode = com.daylight.colorengine.ProcessingMode.RULES_57,
+    hasApiKey: Boolean = false,
+    disabledRules57: Set<String> = emptySet(),
+    aiStrength: Float = 1f,
+    isReprocessing: Boolean = false,
+    onToggleRule57: (String) -> Unit = {},
+    onAllRules57On: () -> Unit = {},
+    onAiStrengthChange: (Float) -> Unit = {},
+    onSwitchProcessingMode: (com.daylight.colorengine.ProcessingMode, Boolean) -> Unit = { _, _ -> },
+    onOpenAiSetup: () -> Unit = {},
     onSaveAdjustments: (GooglePhotosControls, () -> Unit) -> Unit,
     onBack: () -> Unit,
     onDelete: () -> Unit,
@@ -143,7 +153,7 @@ fun ReviewScreen(
     var adjustedPreviewBitmap by remember(photoUri) { mutableStateOf<Bitmap?>(null) }
     var originalBitmap by remember(photoUri, originalSidecarPath) { mutableStateOf<Bitmap?>(null) }
 
-    var rulesExpanded by remember(photoUri) { mutableStateOf(false) }
+    var rulesSheetOpen by remember(photoUri) { mutableStateOf(false) }
     var adjustSheetOpen by remember(photoUri) { mutableStateOf(false) }
     var adjustState by remember(photoUri, autoControls) {
         mutableStateOf(AdjustSessionState(autoControls = autoControls))
@@ -219,7 +229,8 @@ fun ReviewScreen(
         !displayProcessed.isRecycled &&
         originalBitmap != null &&
         !originalBitmap!!.isRecycled &&
-        !adjustSheetOpen
+        !adjustSheetOpen &&
+        !rulesSheetOpen
 
     val effectiveFraction by animateFloatAsState(
         targetValue = if (isPeekingOriginal) 1f else wipeFraction,
@@ -376,7 +387,11 @@ fun ReviewScreen(
                         modifier = Modifier.alpha(leftAlpha),
                     )
                     WipeSideTag(
-                        text = stringResource(R.string.review_clickpro),
+                        text = if (report?.usedAiDarkroom == true) {
+                            "${stringResource(R.string.review_clickpro)} · ${stringResource(R.string.mode_ai)}"
+                        } else {
+                            stringResource(R.string.review_clickpro)
+                        },
                         highlighted = true,
                         modifier = Modifier.alpha(rightAlpha),
                     )
@@ -400,10 +415,10 @@ fun ReviewScreen(
             ReviewIconButton(
                 contentDescription = stringResource(R.string.cd_back),
                 onClick = {
-                    if (adjustSheetOpen) {
-                        adjustSheetOpen = false
-                    } else {
-                        onBack()
+                    when {
+                        adjustSheetOpen -> adjustSheetOpen = false
+                        rulesSheetOpen -> rulesSheetOpen = false
+                        else -> onBack()
                     }
                 },
             ) {
@@ -453,7 +468,7 @@ fun ReviewScreen(
         }
 
         AnimatedVisibility(
-            visible = reviewBannerRes != null,
+            visible = reviewBannerRes != null || isReprocessing,
             enter = fadeIn(tween(180)),
             exit = fadeOut(tween(240)),
             modifier = Modifier
@@ -461,12 +476,13 @@ fun ReviewScreen(
                 .statusBarsPadding()
                 .padding(top = 72.dp, start = 24.dp, end = 24.dp),
         ) {
-            reviewBannerRes?.let { resId ->
+            val msgRes = if (isReprocessing) R.string.review_reprocessing else reviewBannerRes
+            msgRes?.let { resId ->
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
                         .background(DaylightPalette.RichGlassScrim)
-                        .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
+                        .border(1.dp, DaylightPalette.WarmGoldSoft, RoundedCornerShape(999.dp))
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
                     Text(
@@ -479,7 +495,7 @@ fun ReviewScreen(
         }
 
         AnimatedVisibility(
-            visible = !adjustSheetOpen,
+            visible = !adjustSheetOpen && !rulesSheetOpen,
             enter = fadeIn(tween(180)),
             exit = fadeOut(tween(140)),
             modifier = Modifier
@@ -493,16 +509,38 @@ fun ReviewScreen(
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                RulesAppliedPill(
-                    report = report,
-                    expanded = rulesExpanded,
-                    onToggle = {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        rulesExpanded = !rulesExpanded
-                    },
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ProcessingModeTogglePill(
+                        mode = if (report?.usedAiDarkroom == true) {
+                            com.daylight.colorengine.ProcessingMode.AI_DARKROOM
+                        } else {
+                            processingMode
+                        },
+                        hasApiKey = hasApiKey,
+                        onSelectMode = { nextMode ->
+                            if (nextMode == com.daylight.colorengine.ProcessingMode.AI_DARKROOM && !hasApiKey) {
+                                onSwitchProcessingMode(nextMode, true)
+                            } else {
+                                onSwitchProcessingMode(nextMode, false)
+                            }
+                        },
+                        onConfigureAi = onOpenAiSetup,
+                    )
+
+                    RulesAppliedPill(
+                        report = report,
+                        expanded = false,
+                        onToggle = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            rulesSheetOpen = true
+                        },
+                    )
+                }
 
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -515,7 +553,7 @@ fun ReviewScreen(
                             .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
                             .clickable(role = Role.Button) {
                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                rulesExpanded = false
+                                rulesSheetOpen = false
                                 adjustSheetOpen = true
                             }
                             .padding(horizontal = 18.dp, vertical = 11.dp),
@@ -560,6 +598,36 @@ fun ReviewScreen(
                     }
                 }
             }
+        }
+
+        AnimatedVisibility(
+            visible = rulesSheetOpen,
+            enter = slideInVertically(tween(220)) { it } + fadeIn(tween(180)),
+            exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(150)),
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            Rules57Sheet(
+                report = report,
+                processingMode = processingMode,
+                hasApiKey = hasApiKey,
+                disabledRules57 = disabledRules57,
+                aiStrength = aiStrength,
+                isReprocessing = isReprocessing,
+                onToggleRule = onToggleRule57,
+                onAll57On = onAllRules57On,
+                onAiStrengthChange = onAiStrengthChange,
+                onRunRules57 = {
+                    onSwitchProcessingMode(com.daylight.colorengine.ProcessingMode.RULES_57, false)
+                },
+                onRunAiLive = {
+                    onSwitchProcessingMode(com.daylight.colorengine.ProcessingMode.AI_DARKROOM, false)
+                },
+                onRunAiPreview = {
+                    onSwitchProcessingMode(com.daylight.colorengine.ProcessingMode.AI_DARKROOM, true)
+                },
+                onOpenAiSetup = onOpenAiSetup,
+                onClose = { rulesSheetOpen = false },
+            )
         }
 
         AnimatedVisibility(
@@ -650,8 +718,13 @@ private fun RulesAppliedPill(
                 modifier = Modifier.size(14.dp),
             )
             Spacer(modifier = Modifier.width(8.dp))
+            val s57 = report?.summary57
             Text(
-                text = stringResource(R.string.review_rules_applied),
+                text = if (s57 != null) {
+                    "${s57.appliedCount}/57 rules"
+                } else {
+                    stringResource(R.string.review_rules_applied)
+                },
                 style = MaterialTheme.typography.labelLarge,
                 color = DaylightPalette.SoftWhite,
             )

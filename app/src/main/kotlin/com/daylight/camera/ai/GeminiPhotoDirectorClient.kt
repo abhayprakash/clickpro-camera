@@ -1,0 +1,133 @@
+package com.daylight.camera.ai
+
+import android.graphics.Bitmap
+import android.util.Base64
+import com.daylight.camera.capture.BitmapOrientationDecoder
+import com.daylight.camera.capture.RgbImageBridge
+import com.daylight.colorengine.AiDirectorProtocol
+import com.daylight.colorengine.AiPhotoRecipe
+import com.daylight.colorengine.DaylightEngine
+import com.daylight.colorengine.SceneTelemetry57
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+
+class AiDirectorException(
+    message: String,
+    val httpStatus: Int = 0,
+    cause: Throwable? = null,
+) : IOException(message, cause)
+
+interface AiPhotoDirector {
+    fun requestRecipeFromJpeg(
+        jpegBytes: ByteArray,
+        rotationDegrees: Int = 0,
+        apiKey: String,
+        model: String = AiDirectorProtocol.DEFAULT_MODEL,
+    ): AiPhotoRecipe
+}
+
+/**
+ * Lean, zero-dependency HTTPS client calling Gemini Helium (`gemini-helium`) directly from Android
+ * with a compact `<= 768px` JPEG preview + complete 57-Rule CV telemetry.
+ * Strictly non-generative: returns only structured optical/framing/mask recipes executed locally.
+ */
+class GeminiPhotoDirectorClient(
+    private val connectTimeoutMs: Int = 18_000,
+    private val readTimeoutMs: Int = 35_000,
+) : AiPhotoDirector {
+
+    override fun requestRecipeFromJpeg(
+        jpegBytes: ByteArray,
+        rotationDegrees: Int,
+        apiKey: String,
+        model: String,
+    ): AiPhotoRecipe {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isEmpty()) {
+            throw AiDirectorException("Add your Gemini API key to use AI mode.")
+        }
+
+        // Decode a compact <= 768px preview (< 2 MB RAM) to keep mobile memory ultra-low and uploads fast
+        val previewBitmap = BitmapOrientationDecoder.decodeUprightArgb8888(
+            jpegBytes = jpegBytes,
+            fallbackRotationDegrees = rotationDegrees,
+            maxPixels = AI_PREVIEW_MAX_PIXELS,
+        )
+        val previewWidth = previewBitmap.width
+        val previewHeight = previewBitmap.height
+        val telemetry: SceneTelemetry57
+        val jpegBase64: String
+        try {
+            val rgbProxy = RgbImageBridge.toRgbImage(previewBitmap)
+            telemetry = DaylightEngine.analyzeForAi57(rgbProxy)
+            val baos = ByteArrayOutputStream(64 * 1024)
+            previewBitmap.compress(Bitmap.CompressFormat.JPEG, 82, baos)
+            jpegBase64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+        } finally {
+            if (!previewBitmap.isRecycled) {
+                previewBitmap.recycle()
+            }
+        }
+
+        val cleanModel = model.trim().ifEmpty { AiDirectorProtocol.DEFAULT_MODEL }
+        val requestBody = AiDirectorProtocol.buildGeminiRequestBody(
+            jpegBase64 = jpegBase64,
+            sceneSummary = telemetry.sceneSummary,
+            signals57 = telemetry.signals57,
+            imageWidth = previewWidth,
+            imageHeight = previewHeight,
+        )
+
+        val t0 = System.currentTimeMillis()
+        val url = URL(AiDirectorProtocol.buildEndpointUrl(cleanModel))
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = connectTimeoutMs
+            readTimeout = readTimeoutMs
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            setRequestProperty("x-goog-api-key", cleanKey)
+        }
+
+        try {
+            conn.outputStream.use { out ->
+                out.write(requestBody.toByteArray(Charsets.UTF_8))
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+            val elapsedMs = System.currentTimeMillis() - t0
+
+            if (code !in 200..299) {
+                throw AiDirectorException(mapHttpError(code, body), httpStatus = code)
+            }
+            return AiDirectorProtocol.parseAndSanitizeGeminiResponse(
+                responseJson = body,
+                model = cleanModel,
+                elapsedMs = elapsedMs,
+            )
+        } catch (e: AiDirectorException) {
+            throw e
+        } catch (e: Exception) {
+            throw AiDirectorException("AI connection unavailable. Saved with all 57 rules.", cause = e)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    companion object {
+        // 768x576 ~= 442k pixels -> fast ~80 KB JPEG upload and < 2 MB RAM during AI analysis
+        private const val AI_PREVIEW_MAX_PIXELS: Long = 520_000L
+
+        internal fun mapHttpError(statusCode: Int, responseBody: String): String {
+            return when (statusCode) {
+                401, 403 -> "Gemini API key rejected. New keys take up to 1 minute to activate — saved with all 57 rules."
+                429 -> "Gemini free-tier rate limit reached. Try again shortly — saved with all 57 rules."
+                404 -> "Selected Gemini model unavailable on this key. Try Gemini Helium."
+                else -> "Gemini service error ($statusCode). Saved with all 57 rules."
+            }
+        }
+    }
+}

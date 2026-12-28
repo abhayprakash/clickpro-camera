@@ -34,11 +34,19 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.Alignment
+import com.daylight.camera.ui.AiSetupSheet
 import com.daylight.camera.ui.CameraScreen
 import com.daylight.camera.ui.CameraViewModel
 import com.daylight.camera.ui.PermissionScreen
 import com.daylight.camera.ui.ReviewScreen
+import com.daylight.camera.ui.theme.DaylightPalette
 import com.daylight.camera.ui.theme.DaylightTheme
+import com.daylight.colorengine.ProcessingMode
 
 class MainActivity : ComponentActivity() {
 
@@ -99,7 +107,10 @@ class MainActivity : ComponentActivity() {
 
                         val reviewUri = uiState.lastPhotoUri
                         val showReview = uiState.isReviewOpen && reviewUri != null
-                        BackHandler(enabled = showReview) {
+                        BackHandler(enabled = uiState.isAiSetupOpen) {
+                            cameraViewModel.onCloseAiSetup()
+                        }
+                        BackHandler(enabled = showReview && !uiState.isAiSetupOpen) {
                             cameraViewModel.onCloseReview()
                         }
 
@@ -116,6 +127,22 @@ class MainActivity : ComponentActivity() {
                                     report = uiState.lastReport,
                                     autoControls = uiState.lastAutoControls,
                                     isSavingAdjustment = uiState.isSavingAdjustment,
+                                    processingMode = uiState.processingMode,
+                                    hasApiKey = uiState.hasGeminiApiKey,
+                                    disabledRules57 = uiState.disabledRules57,
+                                    aiStrength = uiState.aiStrength,
+                                    isReprocessing = uiState.isReprocessing,
+                                    onToggleRule57 = cameraViewModel::onToggleRule57,
+                                    onAllRules57On = { cameraViewModel.onSetAllRules57(true) },
+                                    onAiStrengthChange = cameraViewModel::onAiStrengthChanged,
+                                    onSwitchProcessingMode = { nextMode, allowPreview ->
+                                        cameraViewModel.onReprocessLastPhoto(
+                                            targetMode = nextMode,
+                                            allowOfflinePreview = allowPreview,
+                                            forceRefreshAi = nextMode == ProcessingMode.AI_DARKROOM && !allowPreview && uiState.lastAiRecipe?.isPreviewFallback == true,
+                                        )
+                                    },
+                                    onOpenAiSetup = cameraViewModel::onOpenAiSetup,
                                     onSaveAdjustments = { delta, onSaved ->
                                         cameraViewModel.onSaveAdjustedPhoto(delta, onSaved)
                                     },
@@ -123,6 +150,39 @@ class MainActivity : ComponentActivity() {
                                     onDelete = cameraViewModel::onDeleteLastPhoto,
                                 )
                             }
+                        }
+
+                        AnimatedVisibility(
+                            visible = uiState.isAiSetupOpen,
+                            enter = fadeIn(tween(160)),
+                            exit = fadeOut(tween(160)),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(DaylightPalette.PureBlack.copy(alpha = 0.62f))
+                                    .clickable { cameraViewModel.onCloseAiSetup() },
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = uiState.isAiSetupOpen,
+                            enter = slideInVertically(tween(220)) { it } + fadeIn(tween(180)),
+                            exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(150)),
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                        ) {
+                            AiSetupSheet(
+                                currentApiKey = uiState.geminiApiKey,
+                                currentModel = uiState.geminiModel,
+                                onSave = cameraViewModel::onSaveAiSettings,
+                                onClearKey = cameraViewModel::onClearAiKey,
+                                onUseRulesOffline = {
+                                    cameraViewModel.onSelectProcessingMode(ProcessingMode.RULES_57)
+                                    cameraViewModel.onCloseAiSetup()
+                                },
+                                onDismiss = cameraViewModel::onCloseAiSetup,
+                            )
                         }
                     }
                 } else {

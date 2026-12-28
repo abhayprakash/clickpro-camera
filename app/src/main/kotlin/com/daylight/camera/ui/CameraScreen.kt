@@ -300,9 +300,9 @@ fun CameraScreen(
             viewModel.onDismissError()
         }
     }
-    LaunchedEffect(uiState.statusMessageRes) {
-        if (uiState.statusMessageRes != null) {
-            delay(2600L)
+    LaunchedEffect(uiState.statusMessageRes, uiState.statusMessageText) {
+        if (uiState.statusMessageRes != null || !uiState.statusMessageText.isNullOrBlank()) {
+            delay(3000L)
             viewModel.onDismissStatusMessage()
         }
     }
@@ -445,6 +445,24 @@ fun CameraScreen(
             )
         }
 
+        // Top-center whisper-quiet 57 Rules | AI toggle pill (yields cleanly while pinching zoom).
+        AnimatedVisibility(
+            visible = !zoomPillVisible,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(120)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 14.dp),
+        ) {
+            ProcessingModeTogglePill(
+                mode = uiState.processingMode,
+                hasApiKey = uiState.hasGeminiApiKey,
+                onSelectMode = viewModel::onSelectProcessingMode,
+                onConfigureAi = viewModel::onOpenAiSetup,
+            )
+        }
+
         // Top-right ultra-minimal floating workflow pill: Auto vs Photos auto-handoff.
         WorkflowModePill(
             workflow = uiState.captureWorkflow,
@@ -495,9 +513,14 @@ fun CameraScreen(
         }
 
         // Gentle error or status capsule only when relevant.
-        val bannerMessageRes = uiState.errorMessageRes ?: uiState.statusMessageRes
+        val bannerText = when {
+            uiState.errorMessageRes != null -> stringResource(uiState.errorMessageRes!!)
+            !uiState.statusMessageText.isNullOrBlank() -> uiState.statusMessageText
+            uiState.statusMessageRes != null -> stringResource(uiState.statusMessageRes!!)
+            else -> null
+        }
         AnimatedVisibility(
-            visible = bannerMessageRes != null,
+            visible = bannerText != null,
             enter = fadeIn(tween(180)),
             exit = fadeOut(tween(240)),
             modifier = Modifier
@@ -505,7 +528,7 @@ fun CameraScreen(
                 .statusBarsPadding()
                 .padding(top = 56.dp, start = 24.dp, end = 24.dp),
         ) {
-            bannerMessageRes?.let { resId ->
+            bannerText?.let { msg ->
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
@@ -514,7 +537,7 @@ fun CameraScreen(
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
                     Text(
-                        text = stringResource(resId),
+                        text = msg,
                         style = MaterialTheme.typography.labelLarge,
                         color = DaylightPalette.SoftWhite,
                     )
