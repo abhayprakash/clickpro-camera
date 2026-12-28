@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "ClickPro — True Color Photo Tester",
+  "short_name": "ClickPro Tester",
+  "version": "1.0.1",
+  "description": "Test ClickPro's on-device linear-light 7-rule computational photography engine on any web image, local photo, or live webcam.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "ClickPro — True Color Photo Tester",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "contextMenus",
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ]
+}
