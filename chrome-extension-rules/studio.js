@@ -1,8 +1,20 @@
-import { DEFAULT_RULE_TOGGLES, ZERO_CONTROLS, processRgba } from "./engine/clickpro-engine.js";
+import { STUDIO_RULE_TOGGLES, ZERO_CONTROLS, cropRgba, processRgba } from "./engine/clickpro-engine.js";
+import { drawOriginalGuides, drawProcessedGuides } from "./engine/guides-overlay.js";
 
 const PREVIEW_MAX_EDGE = 1280;
 
 const ADJUST_GROUPS = [
+  {
+    title: "Geometry & Depth",
+    controls: [
+      { key: "straightenDeg", label: "Straighten (°)", min: -15, max: 15, step: 0.2 },
+      { key: "verticalKeystone", label: "Vertical perspective", min: -25, max: 25, step: 1 },
+      { key: "horizontalKeystone", label: "Horizontal perspective", min: -25, max: 25, step: 1 },
+      { key: "subjectLift", label: "Subject spotlight lift", min: 0, max: 40, step: 1 },
+      { key: "bgBlur", label: "Background soften (DoF)", min: 0, max: 60, step: 1 },
+      { key: "dehaze", label: "Atmospheric dehaze", min: -20, max: 60, step: 1 },
+    ],
+  },
   {
     title: "Lighting",
     controls: [
@@ -16,7 +28,7 @@ const ADJUST_GROUPS = [
     ],
   },
   {
-    title: "Color & Hue",
+    title: "Color, Hue & Detail",
     controls: [
       { key: "saturation", label: "Saturation", min: -100, max: 100, step: 1 },
       { key: "warmth", label: "Warmth", min: -100, max: 100, step: 1 },
@@ -24,13 +36,7 @@ const ADJUST_GROUPS = [
       { key: "hueShiftDeg", label: "Hue shift (°)", min: -15, max: 15, step: 0.5 },
       { key: "skinTone", label: "Skin tone", min: -100, max: 100, step: 1 },
       { key: "blueTone", label: "Blue tone", min: -100, max: 100, step: 1 },
-    ],
-  },
-  {
-    title: "Detail & Framing",
-    controls: [
-      { key: "pop", label: "Pop", min: 0, max: 100, step: 1 },
-      { key: "straightenDeg", label: "Straighten (°)", min: -15, max: 15, step: 0.2 },
+      { key: "pop", label: "Pop (clarity)", min: 0, max: 100, step: 1 },
     ],
   },
 ];
@@ -48,6 +54,8 @@ const exportJpgBtn = document.getElementById("exportJpgBtn");
 const fileNamePill = document.getElementById("fileNamePill");
 const dimsPill = document.getElementById("dimsPill");
 const timingPill = document.getElementById("timingPill");
+const cropActivePill = document.getElementById("cropActivePill");
+const guidesToggleBtn = document.getElementById("guidesToggleBtn");
 const statusSpinner = document.getElementById("statusSpinner");
 
 const viewport = document.getElementById("viewport");
@@ -99,12 +107,13 @@ const state = {
   lastProcHeight: 0,
   lastAutoControls: { ...ZERO_CONTROLS },
   lastReport: null,
-  viewMode: "wipe",
+  viewMode: "split",
   wipeFraction: 0.5,
   peekingOriginal: false,
+  showGuides: true,
   look: "TRUE_BRIGHT",
   brilliance: 0.0,
-  ruleToggles: { ...DEFAULT_RULE_TOGGLES },
+  ruleToggles: { ...STUDIO_RULE_TOGGLES },
   delta: { ...ZERO_CONTROLS },
   webcamStream: null,
   webcamRafId: 0,
@@ -160,6 +169,13 @@ function showToast(text) {
   toastEl.classList.remove("hidden");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toastEl.classList.add("hidden"), 2600);
+}
+
+function escapeHtml(str) {
+  return String(str || "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
 }
 
 const adjustInputs = new Map();
@@ -318,6 +334,44 @@ function renderFilmstrip() {
   }
 }
 
+function redrawOriginalCanvases() {
+  if (!state.previewOrigRgba) return;
+  const pw = state.previewWidth;
+  const ph = state.previewHeight;
+  const guides = state.lastReport?.guides || null;
+  const appliedCrop = guides?.cropRect?.enabled ? guides.cropRect : null;
+
+  if (appliedCrop) {
+    const croppedOrig = cropRgba(state.previewOrigRgba, pw, ph, appliedCrop);
+    originalCanvas.width = croppedOrig.width;
+    originalCanvas.height = croppedOrig.height;
+    originalCanvas
+      .getContext("2d")
+      .putImageData(new ImageData(croppedOrig.data, croppedOrig.width, croppedOrig.height), 0, 0);
+  } else {
+    originalCanvas.width = pw;
+    originalCanvas.height = ph;
+    originalCanvas
+      .getContext("2d")
+      .putImageData(new ImageData(new Uint8ClampedArray(state.previewOrigRgba), pw, ph), 0, 0);
+  }
+
+  splitOrigCanvas.width = pw;
+  splitOrigCanvas.height = ph;
+  const sctx = splitOrigCanvas.getContext("2d");
+  sctx.putImageData(new ImageData(new Uint8ClampedArray(state.previewOrigRgba), pw, ph), 0, 0);
+  drawOriginalGuides(sctx, pw, ph, guides, state.showGuides);
+}
+
+function redrawProcessedSplitCanvas() {
+  if (!processedCanvas.width || !processedCanvas.height) return;
+  splitProcCanvas.width = processedCanvas.width;
+  splitProcCanvas.height = processedCanvas.height;
+  const pctx = splitProcCanvas.getContext("2d");
+  pctx.drawImage(processedCanvas, 0, 0);
+  drawProcessedGuides(pctx, splitProcCanvas.width, splitProcCanvas.height, state.lastReport?.guides || null, state.showGuides);
+}
+
 async function activateImageFromUrl(url, name, reelId = null) {
   try {
     statusSpinner.classList.remove("hidden");
@@ -339,16 +393,6 @@ async function activateImageFromUrl(url, name, reelId = null) {
     const octx = off.getContext("2d", { willReadFrequently: true });
     octx.drawImage(img, 0, 0, pw, ph);
     state.previewOrigRgba = octx.getImageData(0, 0, pw, ph).data;
-
-    originalCanvas.width = pw;
-    originalCanvas.height = ph;
-    originalCanvas
-      .getContext("2d")
-      .putImageData(new ImageData(new Uint8ClampedArray(state.previewOrigRgba), pw, ph), 0, 0);
-
-    splitOrigCanvas.width = pw;
-    splitOrigCanvas.height = ph;
-    splitOrigCanvas.getContext("2d").drawImage(originalCanvas, 0, 0);
 
     fileNamePill.textContent = name;
     dimsPill.textContent =
@@ -379,14 +423,14 @@ async function loadPendingFromExtensionStorage() {
   if (state.webcamStream) stopWebcam();
   if (pending.dataUrl) {
     await activateImageFromUrl(pending.dataUrl, pending.name || "web-photo.jpg");
-    showToast("Loaded photo — 100% deterministic rules, zero AI!");
+    showToast("Loaded photo — 100% deterministic 10-rule engine, zero AI!");
     return true;
   }
   if (pending.srcUrl) {
     try {
       const localUrl = await fetchImageAsObjectUrl(pending.srcUrl, pending.sourceTabId);
       await activateImageFromUrl(localUrl, pending.name || "web-photo.jpg");
-      showToast("Loaded photo — 100% deterministic rules, zero AI!");
+      showToast("Loaded photo — 100% deterministic 10-rule engine, zero AI!");
       return true;
     } catch (err) {
       showToast(`Couldn't fetch web image (${err.message}). Drag it directly into Studio.`);
@@ -436,9 +480,28 @@ async function renderProcessedPreview() {
     processedCanvas.height = res.height;
     processedCanvas.getContext("2d").putImageData(new ImageData(procRgba, res.width, res.height), 0, 0);
 
-    splitProcCanvas.width = res.width;
-    splitProcCanvas.height = res.height;
-    splitProcCanvas.getContext("2d").drawImage(processedCanvas, 0, 0);
+    redrawOriginalCanvases();
+    redrawProcessedSplitCanvas();
+
+    const nonColorTags = [];
+    if (res.report.cropMeta?.enabled) {
+      nonColorTags.push(res.report.cropMeta.ruleApplied || "Auto-Compose");
+    }
+    if (Math.abs(res.report.appliedKeystone?.vertical || 0) >= 2) {
+      nonColorTags.push(`Perspective V${res.report.appliedKeystone.vertical > 0 ? "+" : ""}${res.report.appliedKeystone.vertical}`);
+    }
+    if (Math.abs(res.report.appliedHorizonDeg || 0) >= 0.4) {
+      nonColorTags.push(`Level ${res.report.appliedHorizonDeg > 0 ? "+" : ""}${res.report.appliedHorizonDeg.toFixed(1)}°`);
+    }
+    if (res.report.appliedDof) {
+      nonColorTags.push("Depth Focus");
+    }
+    if (nonColorTags.length > 0) {
+      cropActivePill.textContent = nonColorTags.slice(0, 2).join(" · ");
+      cropActivePill.classList.remove("hidden");
+    } else {
+      cropActivePill.classList.add("hidden");
+    }
 
     timingPill.textContent = `${res.report.elapsedMs} ms`;
     syncAutoControlBadges(res.autoControls);
@@ -459,12 +522,14 @@ function renderInspectPanel(report, origHist, procHist) {
   } else {
     for (const r of rules) {
       const pct = Math.round((r.strength || 0) * 100);
+      const cat = (r.category || "Color").toLowerCase();
+      const rightLabel = r.detail ? `${r.detail}` : `${pct}%`;
       const div = document.createElement("div");
       div.className = "rule-bar-item";
       div.innerHTML = `
         <div class="rule-bar-head">
-          <span><strong>${r.id}</strong> · ${r.label}</span>
-          <span class="mono-val">${pct}%</span>
+          <span><span class="cat-badge cat-${escapeHtml(cat)}">${escapeHtml(r.category || "Rule")}</span><strong>${escapeHtml(r.id)}</strong> · ${escapeHtml(r.label)}</span>
+          <span class="mono-val">${escapeHtml(rightLabel)}</span>
         </div>
         <div class="rule-bar-track"><div class="rule-bar-fill" style="width:${pct}%"></div></div>
       `;
@@ -475,17 +540,17 @@ function renderInspectPanel(report, origHist, procHist) {
   const s = report?.sceneSummary;
   if (!s) return;
   const rows = [
+    ["Subject pos.", `(${s.subject_x}, ${s.subject_y})`],
+    ["Looking gaze X", s.gaze_bias_x],
+    ["Edge clutter", `${Math.round((s.edge_clutter || 0) * 100)}%`],
+    ["Horizon tilt", `${s.detected_horizon_deg}° → ${s.applied_horizon_deg}°`],
+    ["Perspective V", `${s.detected_keystone_v || 0} → ${s.applied_keystone_v || 0}`],
+    ["Subject conf.", `${Math.round(s.subject_confidence * 100)}%`],
     ["Black floor (p1 L)", s.p1_L],
     ["Midtone (p50 L)", s.p50_L],
     ["Highlight (p99 L)", s.p99_L],
-    ["Mean Chroma", s.mean_C],
     ["Illuminant CCT", `${s.cct_kelvin} K`],
-    ["Planckian Duv", s.duv],
-    ["Night weight", `${Math.round(s.night_weight * 100)}%`],
     ["Skin coverage", `${(s.skin_coverage * 100).toFixed(1)}%`],
-    ["Subject conf.", `${Math.round(s.subject_confidence * 100)}%`],
-    ["Looking gaze X", s.gaze_bias_x],
-    ["Horizon tilt", `${s.detected_horizon_deg}° → ${s.applied_horizon_deg}°`],
     ["WB gains (R/G/B)", s.wb_gains.join(" / ")],
   ];
   telemetryGrid.innerHTML = rows
@@ -587,6 +652,14 @@ function setViewMode(mode) {
 }
 document.querySelectorAll(".seg-btn").forEach((btn) => btn.addEventListener("click", () => setViewMode(btn.dataset.view)));
 
+guidesToggleBtn.addEventListener("click", () => {
+  state.showGuides = !state.showGuides;
+  guidesToggleBtn.classList.toggle("active", state.showGuides);
+  guidesToggleBtn.textContent = state.showGuides ? "Rule Guides: On" : "Rule Guides: Off";
+  redrawOriginalCanvases();
+  redrawProcessedSplitCanvas();
+});
+
 function setPeek(active) {
   state.peekingOriginal = active;
   peekOriginalBtn.classList.toggle("active", active);
@@ -641,7 +714,7 @@ document.querySelectorAll("#ruleToggles input[type='checkbox']").forEach((cb) =>
 });
 
 allRulesOnBtn.addEventListener("click", () => {
-  state.ruleToggles = { ...DEFAULT_RULE_TOGGLES };
+  state.ruleToggles = { ...STUDIO_RULE_TOGGLES };
   document.querySelectorAll("#ruleToggles input[type='checkbox']").forEach((cb) => { cb.checked = true; });
   scheduleRender(0);
 });
@@ -702,7 +775,18 @@ async function startWebcam() {
           const octx = camOffscreen.getContext("2d", { willReadFrequently: true });
           octx.drawImage(webcamVideo, 0, 0, cw, ch);
           const rgba = octx.getImageData(0, 0, cw, ch).data;
-          const res = await runEngineInWorker(rgba, cw, ch, { ...currentOptions(), autoLevelHorizon: false }, false);
+          const baseOpts = currentOptions();
+          const res = await runEngineInWorker(
+            rgba,
+            cw,
+            ch,
+            {
+              ...baseOpts,
+              autoLevelHorizon: false,
+              ruleToggles: { ...baseOpts.ruleToggles, m8AutoCompose: false, m9Perspective: false, m10DepthFocus: false },
+            },
+            false
+          );
           if (state.webcamStream) {
             webcamCanvas.width = res.width;
             webcamCanvas.height = res.height;
@@ -787,23 +871,34 @@ exportJpgBtn.addEventListener("click", async () => {
 
 exportCompareBtn.addEventListener("click", () => {
   if (!state.lastProcRgba || !state.previewOrigRgba) return;
-  const w = processedCanvas.width;
-  const h = processedCanvas.height;
-  const gap = 12;
+  const ow = state.previewWidth;
+  const oh = state.previewHeight;
+  const pw = processedCanvas.width;
+  const ph = processedCanvas.height;
+  const targetH = Math.max(oh, ph);
+  const oDrawW = Math.round((ow * targetH) / oh);
+  const pDrawW = Math.round((pw * targetH) / ph);
+  const gap = 14;
   const pad = 16;
+
+  const cleanOrig = document.createElement("canvas");
+  cleanOrig.width = ow;
+  cleanOrig.height = oh;
+  cleanOrig.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(state.previewOrigRgba), ow, oh), 0, 0);
+
   const comp = document.createElement("canvas");
-  comp.width = w * 2 + gap + pad * 2;
-  comp.height = h + pad * 2 + 34;
+  comp.width = oDrawW + pDrawW + gap + pad * 2;
+  comp.height = targetH + pad * 2 + 34;
   const ctx = comp.getContext("2d");
   ctx.fillStyle = "#0b0d12";
   ctx.fillRect(0, 0, comp.width, comp.height);
-  ctx.drawImage(originalCanvas, pad, pad + 30, w, h);
-  ctx.drawImage(processedCanvas, pad + w + gap, pad + 30, w, h);
+  ctx.drawImage(cleanOrig, pad, pad + 30, oDrawW, targetH);
+  ctx.drawImage(processedCanvas, pad + oDrawW + gap, pad + 30, pDrawW, targetH);
   ctx.font = "600 16px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
   ctx.fillStyle = "#aeb7c7";
   ctx.fillText("Original", pad, pad + 20);
   ctx.fillStyle = "#f2d080";
-  ctx.fillText(`ClickPro Rules (${state.look.replace("_", " ")})`, pad + w + gap, pad + 20);
+  ctx.fillText(`ClickPro 10-Rule (${state.look.replace("_", " ")})`, pad + oDrawW + gap, pad + 20);
   const base = state.sourceName.replace(/\.[^.]+$/, "");
   triggerDownload(comp.toDataURL("image/png"), `clickpro_rules_compare_${base}.png`);
   showToast("Saved Before/After comparison PNG!");

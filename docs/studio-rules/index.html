@@ -13,7 +13,7 @@
       <img src="icons/icon48.png" alt="ClickPro" class="brand-icon" />
       <div>
         <div class="brand-title">ClickPro Studio · Pure Rules</div>
-        <div class="brand-sub">100% on-device deterministic 7-rule optical engine · zero AI calls</div>
+        <div class="brand-sub">100% on-device deterministic 10-rule photography engine · zero AI calls</div>
       </div>
     </div>
 
@@ -39,13 +39,17 @@
     <section class="stage-column">
       <div class="view-toolbar">
         <div class="segmented" role="tablist" aria-label="View mode">
-          <button class="seg-btn active" data-view="wipe" type="button">Wipe</button>
-          <button class="seg-btn" data-view="split" type="button">Side-by-Side</button>
+          <button class="seg-btn active" data-view="split" type="button">Side-by-Side</button>
+          <button class="seg-btn" data-view="wipe" type="button">Wipe</button>
           <button class="seg-btn" data-view="original" type="button">Original</button>
           <button class="seg-btn" data-view="processed" type="button">ClickPro</button>
         </div>
 
         <div class="toolbar-right">
+          <span id="cropActivePill" class="pill pill-gold hidden">Reframed</span>
+          <button id="guidesToggleBtn" class="btn btn-ghost active" type="button" title="Show Rule-of-Thirds, Looking Room, Focal Zone & Crop Frame guides">
+            Rule Guides: On
+          </button>
           <span class="pill pill-muted">No AI · 100% Local</span>
           <button id="peekOriginalBtn" class="btn btn-ghost" type="button" title="Hold or press Spacebar">
             Hold to Peek Original
@@ -56,7 +60,7 @@
 
       <div id="viewport" class="viewport" tabindex="0">
         <!-- Wipe / Single Image Canvas Stage -->
-        <div id="compareStage" class="compare-stage">
+        <div id="compareStage" class="compare-stage hidden">
           <canvas id="processedCanvas" class="stage-canvas"></canvas>
           <div id="originalClip" class="original-clip">
             <canvas id="originalCanvas" class="stage-canvas"></canvas>
@@ -73,7 +77,7 @@
         </div>
 
         <!-- Side-by-Side Stage -->
-        <div id="splitStage" class="split-stage hidden">
+        <div id="splitStage" class="split-stage">
           <div class="split-pane">
             <span class="side-tag tag-left">Original</span>
             <canvas id="splitOrigCanvas" class="split-canvas"></canvas>
@@ -150,7 +154,7 @@
 
         <div class="panel-group">
           <div class="group-head-row">
-            <span class="group-title">7 Automatic Photography Rules</span>
+            <span class="group-title">10 Automatic Photography Rules</span>
             <div class="mini-actions">
               <button id="allRulesOnBtn" class="link-btn" type="button">All On</button>
               <button id="allRulesOffBtn" class="link-btn" type="button">Bypass</button>
@@ -158,6 +162,46 @@
           </div>
 
           <div class="rule-toggles" id="ruleToggles">
+            <div class="rule-subhead">Composition &amp; Geometry</div>
+            <label class="toggle-item">
+              <input type="checkbox" data-rule="m8AutoCompose" checked />
+              <span class="toggle-copy">
+                <strong>M8 · Auto-Compose crop</strong>
+                <small>Rule of Thirds, Looking Room, Horizon Thirds &amp; edge cleanup</small>
+              </span>
+            </label>
+            <label class="toggle-item">
+              <input type="checkbox" data-rule="m6HorizonLevel" checked />
+              <span class="toggle-copy">
+                <strong>M6 · Horizon leveled</strong>
+                <small>Hough tilt detection (0.5°–4.5°) &amp; bicubic leveling</small>
+              </span>
+            </label>
+            <label class="toggle-item">
+              <input type="checkbox" data-rule="m9Perspective" checked />
+              <span class="toggle-copy">
+                <strong>M9 · Straight verticals</strong>
+                <small>Architectural perspective &amp; vertical keystone homography</small>
+              </span>
+            </label>
+
+            <div class="rule-subhead">Depth &amp; Light Direction</div>
+            <label class="toggle-item">
+              <input type="checkbox" data-rule="m10DepthFocus" checked />
+              <span class="toggle-copy">
+                <strong>M10 · Subject depth focus</strong>
+                <small>Optical shallow-DoF background softening on portraits</small>
+              </span>
+            </label>
+            <label class="toggle-item">
+              <input type="checkbox" data-rule="m7SubjectLifted" checked />
+              <span class="toggle-copy">
+                <strong>M7 · Subject spotlight</strong>
+                <small>Subject-anchored Dodge &amp; Burn figure-ground lift</small>
+              </span>
+            </label>
+
+            <div class="rule-subhead">Color, Tone &amp; Detail</div>
             <label class="toggle-item">
               <input type="checkbox" data-rule="m1TrueColor" checked />
               <span class="toggle-copy">
@@ -191,20 +235,6 @@
               <span class="toggle-copy">
                 <strong>M5 · Crisp detail</strong>
                 <small>2-scale halo-free bilateral clarity</small>
-              </span>
-            </label>
-            <label class="toggle-item">
-              <input type="checkbox" data-rule="m6HorizonLevel" checked />
-              <span class="toggle-copy">
-                <strong>M6 · Horizon leveled</strong>
-                <small>Hough tilt detection (0.5°–4.5°) &amp; crop</small>
-              </span>
-            </label>
-            <label class="toggle-item">
-              <input type="checkbox" data-rule="m7SubjectLifted" checked />
-              <span class="toggle-copy">
-                <strong>M7 · Subject lifted</strong>
-                <small>Subtle optical edge separation</small>
               </span>
             </label>
           </div>

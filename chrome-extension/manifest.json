@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "ClickPro — True Color Photo Tester",
   "short_name": "ClickPro Tester",
-  "version": "1.1.1",
-  "description": "Test ClickPro's non-generative Gemini Helium AI Photo Director & linear-light 7-rule color engine (crop, straighten, lighting, hue) on any web or local photo.",
+  "version": "1.2.0",
+  "description": "Test ClickPro's non-generative Gemini Helium 5-pillar Photo Director & 10-rule photography engine (Rule of Thirds, Looking Room, perspective, depth focus, spotlight & true color).",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",

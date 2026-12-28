@@ -227,9 +227,15 @@ export const ZERO_CONTROLS = Object.freeze({
   blueTone: 0,
   hueShiftDeg: 0,
   pop: 0,
+  dehaze: 0,
+  subjectLift: 0,
+  bgBlur: 0,
   straightenDeg: 0,
+  verticalKeystone: 0,
+  horizontalKeystone: 0,
 });
 
+// Base Android Kotlin parity toggles (M1-M7); M8-M10 default false here so verify-parity.mjs stays bit-exact.
 export const DEFAULT_RULE_TOGGLES = Object.freeze({
   m1TrueColor: true,
   m2DeepBlacks: true,
@@ -238,6 +244,23 @@ export const DEFAULT_RULE_TOGGLES = Object.freeze({
   m5CrispDetail: true,
   m6HorizonLevel: true,
   m7SubjectLifted: true,
+  m8AutoCompose: false,
+  m9Perspective: false,
+  m10DepthFocus: false,
+});
+
+// Full 10-rule photography suite enabled by default in ClickPro Studio (Composition, Geometry, Depth, Light & Color).
+export const STUDIO_RULE_TOGGLES = Object.freeze({
+  m1TrueColor: true,
+  m2DeepBlacks: true,
+  m3NaturalLight: true,
+  m4SkinProtected: true,
+  m5CrispDetail: true,
+  m6HorizonLevel: true,
+  m7SubjectLifted: true,
+  m8AutoCompose: true,
+  m9Perspective: true,
+  m10DepthFocus: true,
 });
 
 function clampControls(c) {
@@ -257,7 +280,12 @@ function clampControls(c) {
     blueTone: clamp(Math.round(src.blueTone || 0), -100, 100),
     hueShiftDeg: clamp(Number(src.hueShiftDeg || 0), -15, 15),
     pop: clamp(Math.round(src.pop || 0), 0, 100),
+    dehaze: clamp(Math.round(src.dehaze || 0), -20, 60),
+    subjectLift: clamp(Math.round(src.subjectLift || 0), 0, 40),
+    bgBlur: clamp(Math.round(src.bgBlur || 0), 0, 60),
     straightenDeg: clamp(Number(src.straightenDeg || 0), -15, 15),
+    verticalKeystone: clamp(Math.round(src.verticalKeystone || 0), -25, 25),
+    horizontalKeystone: clamp(Math.round(src.horizontalKeystone || 0), -25, 25),
   };
 }
 
@@ -278,7 +306,12 @@ export function isControlsZero(c) {
     (c.blueTone || 0) === 0 &&
     Math.abs(c.hueShiftDeg || 0) < 0.05 &&
     (c.pop || 0) === 0 &&
-    Math.abs(c.straightenDeg || 0) < 0.05
+    (c.dehaze || 0) === 0 &&
+    (c.subjectLift || 0) === 0 &&
+    (c.bgBlur || 0) === 0 &&
+    Math.abs(c.straightenDeg || 0) < 0.05 &&
+    (c.verticalKeystone || 0) === 0 &&
+    (c.horizontalKeystone || 0) === 0
   );
 }
 
@@ -709,6 +742,10 @@ export function analyzeScene(rgba, srcW, srcH, maxProxyDim = 160) {
   let borderCount = 0;
   let centerEnergy = 0.0;
   let centerCount = 0;
+  let borderLeftE = 0.0, borderLeftN = 0;
+  let borderRightE = 0.0, borderRightN = 0;
+  let borderTopE = 0.0, borderTopN = 0;
+  let borderBottomE = 0.0, borderBottomN = 0;
   if (pw >= 8 && ph >= 8) {
     const bxLo = (pw * 0.10) | 0;
     const bxHi = (pw * 0.90) | 0;
@@ -716,12 +753,20 @@ export function analyzeScene(rgba, srcW, srcH, maxProxyDim = 160) {
     const byHi = (ph * 0.90) | 0;
     for (let y = 1; y < ph - 1; y++) {
       const r = y * pw;
-      const isBorderY = y < byLo || y >= byHi;
+      const isTop = y < byLo;
+      const isBot = y >= byHi;
+      const isBorderY = isTop || isBot;
       for (let x = 1; x < pw - 1; x++) {
         const gx = Math.abs(proxyL[r + x + 1] - proxyL[r + x - 1]);
         const gy = Math.abs(proxyL[r + pw + x] - proxyL[r - pw + x]);
         const grad = gx + gy;
-        if (isBorderY || x < bxLo || x >= bxHi) {
+        const isLeft = x < bxLo;
+        const isRight = x >= bxHi;
+        if (isLeft) { borderLeftE += grad; borderLeftN++; }
+        if (isRight) { borderRightE += grad; borderRightN++; }
+        if (isTop) { borderTopE += grad; borderTopN++; }
+        if (isBot) { borderBottomE += grad; borderBottomN++; }
+        if (isBorderY || isLeft || isRight) {
           borderEnergy += grad;
           borderCount++;
         } else {
@@ -739,6 +784,12 @@ export function analyzeScene(rgba, srcW, srcH, maxProxyDim = 160) {
     0.0,
     1.0
   );
+  const borderSides = {
+    left: borderLeftN > 0 ? borderLeftE / borderLeftN : 0.0,
+    right: borderRightN > 0 ? borderRightE / borderRightN : 0.0,
+    top: borderTopN > 0 ? borderTopE / borderTopN : 0.0,
+    bottom: borderBottomN > 0 ? borderBottomE / borderBottomN : 0.0,
+  };
 
   lValues.sort();
   const p1 = percentileSorted(lValues, 0.01);
@@ -818,6 +869,7 @@ export function analyzeScene(rgba, srcW, srcH, maxProxyDim = 160) {
     subjectConfidence: subjConf,
     skinField,
     edgeClutterScore,
+    borderSides,
     gazeBiasX,
   };
 }
@@ -1849,7 +1901,7 @@ export function detectHorizon(rgba, srcW, srcH, maxProxyDim = 384) {
   }
 
   if (peaks.length === 0) {
-    return { detectedAngleDeg: 0, support: 0, spanFraction: 0, spreadDeg: 0, shouldAutoLevel: false };
+    return { detectedAngleDeg: 0, support: 0, spanFraction: 0, spreadDeg: 0, shouldAutoLevel: false, horizonNormY: -1 };
   }
 
   const p1 = peaks[0];
@@ -1880,6 +1932,9 @@ export function detectHorizon(rgba, srcW, srcH, maxProxyDim = 384) {
   const isConfident = supportH >= 0.18 && dominanceRatio >= 1.35 && spanFraction >= 0.24;
   const absTheta = Math.abs(refinedTheta);
   const shouldAutoLevel = isConfident && absTheta >= 0.5 && absTheta <= 4.5;
+  const rhoPx = (p1.rBin - rhoOffset) * 1.5;
+  const cosRef = Math.max(0.5, Math.cos(refinedTheta * DEG_TO_RAD));
+  const horizonNormY = isConfident ? clamp((cyH + rhoPx / cosRef) / h, 0.08, 0.92) : -1;
 
   return {
     detectedAngleDeg: isConfident ? refinedTheta : 0.0,
@@ -1887,6 +1942,7 @@ export function detectHorizon(rgba, srcW, srcH, maxProxyDim = 384) {
     spanFraction,
     spreadDeg: spread,
     shouldAutoLevel,
+    horizonNormY,
   };
 }
 
@@ -1977,6 +2033,577 @@ export function rotateAndInscribedCropRgba(rgba, srcW, srcH, detectedThetaDeg) {
     }
   }
   return { data: dst, width: outW, height: outH };
+}
+
+// ---------------------------------------------------------------------------
+// Stage 9 (M9): Architectural Vertical / Horizontal Perspective & Keystone
+// ---------------------------------------------------------------------------
+
+/**
+ * Detects converging vertical lines (camera tilted up/down on buildings, walls, doorways).
+ * Returns a suggested `verticalKeystone` in [-18, +18] when strong opposite-side convergence is found.
+ */
+export function detectVerticalKeystone(rgba, srcW, srcH, maxProxyDim = 240) {
+  if (srcW < 32 || srcH < 32) {
+    return { verticalKeystone: 0, confidence: 0, leftSlope: 0, rightSlope: 0 };
+  }
+  const maxDim = Math.max(srcW, srcH);
+  const scale = maxDim > maxProxyDim ? maxProxyDim / maxDim : 1.0;
+  const w = Math.max(24, Math.round(srcW * scale));
+  const h = Math.max(24, Math.round(srcH * scale));
+  const luma = new Float32Array(w * h);
+
+  for (let py = 0; py < h; py++) {
+    const sy = clamp((((py + 0.5) * srcH) / h) | 0, 0, srcH - 1);
+    const row = sy * srcW;
+    for (let px = 0; px < w; px++) {
+      const sx = clamp((((px + 0.5) * srcW) / w) | 0, 0, srcW - 1);
+      const o = (row + sx) << 2;
+      luma[py * w + px] = 0.2126 * rgba[o] + 0.7152 * rgba[o + 1] + 0.0722 * rgba[o + 2];
+    }
+  }
+
+  // 2 passes of separable [1, 2, 1]/4 binomial smoothing remove pixel-staircase aliasing before Sobel
+  const tmpSmooth = new Float32Array(w * h);
+  for (let pass = 0; pass < 2; pass++) {
+    for (let y = 0; y < h; y++) {
+      const r = y * w;
+      for (let x = 0; x < w; x++) {
+        tmpSmooth[r + x] =
+          0.25 * (luma[r + Math.max(0, x - 1)] + 2.0 * luma[r + x] + luma[r + Math.min(w - 1, x + 1)]);
+      }
+    }
+    for (let y = 0; y < h; y++) {
+      const rm = Math.max(0, y - 1) * w;
+      const r0 = y * w;
+      const rp = Math.min(h - 1, y + 1) * w;
+      for (let x = 0; x < w; x++) {
+        luma[r0 + x] = 0.25 * (tmpSmooth[rm + x] + 2.0 * tmpSmooth[r0 + x] + tmpSmooth[rp + x]);
+      }
+    }
+  }
+
+  // Separate left-side and right-side strong near-vertical edges
+  let leftSumM = 0.0, leftW = 0.0, leftCount = 0;
+  let rightSumM = 0.0, rightW = 0.0, rightCount = 0;
+  const xLeftMax = (w * 0.42) | 0;
+  const xRightMin = (w * 0.58) | 0;
+  const yMin = Math.max(2, (h * 0.06) | 0);
+  const yMax = Math.min(h - 2, (h * 0.90) | 0);
+
+  for (let y = yMin; y < yMax; y++) {
+    const rp = (y - 1) * w;
+    const rc = y * w;
+    const rn = (y + 1) * w;
+    for (let x = 2; x < w - 2; x++) {
+      if (x > xLeftMax && x < xRightMin) continue;
+      const gx =
+        luma[rp + x + 1] + 2.0 * luma[rc + x + 1] + luma[rn + x + 1] -
+        (luma[rp + x - 1] + 2.0 * luma[rc + x - 1] + luma[rn + x - 1]);
+      const gy =
+        luma[rn + x - 1] + 2.0 * luma[rn + x] + luma[rn + x + 1] -
+        (luma[rp + x - 1] + 2.0 * luma[rp + x] + luma[rp + x + 1]);
+      const mag = Math.sqrt(gx * gx + gy * gy);
+      if (mag < 64.0) continue;
+      if (Math.abs(gx) <= 2.5 * Math.abs(gy)) continue;
+      // Tangent slope m = dx / dy = -gy / gx
+      const m = -gy / gx;
+      if (Math.abs(m) > 0.35) continue;
+      const wt = mag;
+      if (x <= xLeftMax) {
+        leftSumM += m * wt;
+        leftW += wt;
+        leftCount++;
+      } else {
+        rightSumM += m * wt;
+        rightW += wt;
+        rightCount++;
+      }
+    }
+  }
+
+  const minEdges = Math.max(18, Math.round(h * 0.16));
+  if (leftCount < minEdges || rightCount < minEdges || leftW <= 1e-4 || rightW <= 1e-4) {
+    return { verticalKeystone: 0, confidence: 0, leftSlope: 0, rightSlope: 0 };
+  }
+
+  const leftSlope = leftSumM / leftW;
+  const rightSlope = rightSumM / rightW;
+  // Require true opposite-side convergence (left leaning inward right, right leaning inward left, or vice versa)
+  const oppositeLean = leftSlope * rightSlope < -0.0004;
+  if (!oppositeLean) {
+    return { verticalKeystone: 0, confidence: 0, leftSlope: round3(leftSlope), rightSlope: round3(rightSlope) };
+  }
+
+  const convergence = 0.5 * (rightSlope - leftSlope);
+  // Convert dx/dy convergence into normalized projective parameter p = (verticalKeystone / 100) * 0.65
+  // Note: edges sit around |u| ~ 0.65 rather than 1.0, so p_est ~ convergence * (h / w) / 0.65
+  const pEst = (convergence * (h / Math.max(1, w))) / 0.65;
+  // Damp to 75% for natural architectural feel (pure 100% can look subtly top-heavy)
+  const rawKv = (pEst / 0.65) * 100.0 * 0.75;
+  const kv = Math.round(clamp(rawKv, -18, 18));
+  const confidence = clamp(
+    smoothstep(minEdges, minEdges * 3, Math.min(leftCount, rightCount)) *
+      smoothstep(0.018, 0.08, Math.abs(convergence)),
+    0.0,
+    1.0
+  );
+
+  if (Math.abs(kv) < 3 || confidence < 0.35) {
+    return { verticalKeystone: 0, confidence: round3(confidence), leftSlope: round3(leftSlope), rightSlope: round3(rightSlope) };
+  }
+  return {
+    verticalKeystone: kv,
+    confidence: round3(confidence),
+    leftSlope: round3(leftSlope),
+    rightSlope: round3(rightSlope),
+  };
+}
+
+/**
+ * Applies exact 2D projective homography (vertical & horizontal keystone straightening)
+ * with exact inscribed scale (zero black corners) and Catmull-Rom bicubic sampling.
+ *
+ * - `verticalKeystone > 0`: widens top (fixes tilted-up "falling buildings" convergence).
+ * - `verticalKeystone < 0`: widens bottom (fixes tilted-down convergence).
+ * - `horizontalKeystone > 0`: widens right edge (fixes angled facade from left).
+ */
+export function applyPerspectiveRgba(rgba, srcW, srcH, verticalKeystone = 0, horizontalKeystone = 0) {
+  const kv = clamp(Number(verticalKeystone || 0), -25, 25);
+  const kh = clamp(Number(horizontalKeystone || 0), -25, 25);
+  if (Math.abs(kv) < 0.25 && Math.abs(kh) < 0.25) {
+    return { data: new Uint8ClampedArray(rgba), width: srcW, height: srcH };
+  }
+
+  const p = (kv / 100.0) * 0.65;
+  const q = (kh / 100.0) * 0.65;
+  // Exact inscribed scale s guarantees |u_src| <= 1 and |v_src| <= 1 at all 4 output corners
+  const s = 1.0 / (1.0 + Math.abs(p) + Math.abs(q));
+
+  const outW = srcW;
+  const outH = srcH;
+  const dst = new Uint8ClampedArray(outW * outH * 4);
+  const halfSrcW = (srcW - 1) * 0.5;
+  const halfSrcH = (srcH - 1) * 0.5;
+  const invOutW = outW > 1 ? 2.0 / (outW - 1) : 0.0;
+  const invOutH = outH > 1 ? 2.0 / (outH - 1) : 0.0;
+
+  let outOff = 0;
+  for (let oy = 0; oy < outH; oy++) {
+    const v = oy * invOutH - 1.0;
+    const sv = s * v;
+    const baseDenom = 1.0 - p * sv;
+    for (let ox = 0; ox < outW; ox++) {
+      const u = ox * invOutW - 1.0;
+      const su = s * u;
+      const denom = baseDenom - q * su;
+      const invD = 1.0 / Math.max(0.2, denom);
+      const uSrc = su * invD;
+      const vSrc = sv * invD;
+
+      const fx = (uSrc + 1.0) * halfSrcW;
+      const fy = (vSrc + 1.0) * halfSrcH;
+      const ix = Math.floor(fx);
+      const iy = Math.floor(fy);
+      const tx = fx - ix;
+      const ty = fy - iy;
+
+      const wx0 = catmullRom(-1.0 - tx);
+      const wx1 = catmullRom(-tx);
+      const wx2 = catmullRom(1.0 - tx);
+      const wx3 = catmullRom(2.0 - tx);
+      const wy0 = catmullRom(-1.0 - ty);
+      const wy1 = catmullRom(-ty);
+      const wy2 = catmullRom(1.0 - ty);
+      const wy3 = catmullRom(2.0 - ty);
+
+      const x0 = clamp(ix - 1, 0, srcW - 1);
+      const x1 = clamp(ix, 0, srcW - 1);
+      const x2 = clamp(ix + 1, 0, srcW - 1);
+      const x3 = clamp(ix + 2, 0, srcW - 1);
+
+      let sumR = 0.0;
+      let sumG = 0.0;
+      let sumB = 0.0;
+
+      for (let ky = 0; ky <= 3; ky++) {
+        const wy = ky === 0 ? wy0 : ky === 1 ? wy1 : ky === 2 ? wy2 : wy3;
+        const row = clamp(iy - 1 + ky, 0, srcH - 1) * srcW;
+        const o0 = (row + x0) << 2;
+        const o1 = (row + x1) << 2;
+        const o2 = (row + x2) << 2;
+        const o3 = (row + x3) << 2;
+
+        sumR += wy * (wx0 * rgba[o0] + wx1 * rgba[o1] + wx2 * rgba[o2] + wx3 * rgba[o3]);
+        sumG += wy * (wx0 * rgba[o0 + 1] + wx1 * rgba[o1 + 1] + wx2 * rgba[o2 + 1] + wx3 * rgba[o3 + 1]);
+        sumB += wy * (wx0 * rgba[o0 + 2] + wx1 * rgba[o1 + 2] + wx2 * rgba[o2 + 2] + wx3 * rgba[o3 + 2]);
+      }
+
+      const alphaIdx = (clamp(iy, 0, srcH - 1) * srcW + clamp(ix, 0, srcW - 1)) << 2;
+      dst[outOff++] = clamp((sumR + 0.5) | 0, 0, 255);
+      dst[outOff++] = clamp((sumG + 0.5) | 0, 0, 255);
+      dst[outOff++] = clamp((sumB + 0.5) | 0, 0, 255);
+      dst[outOff++] = rgba[alphaIdx + 3];
+    }
+  }
+  return { data: dst, width: outW, height: outH };
+}
+
+// ---------------------------------------------------------------------------
+// Stage 10: Subject-Anchored Directional Light Sculpting (Dodge & Burn)
+// ---------------------------------------------------------------------------
+
+/**
+ * Applies studio-style Figure-Ground separation anchored on the actual subject focal zone:
+ * - Dodges (gently brightens midtones) inside the subject ellipse (`subjectLift` in 0..40)
+ * - Burns (gently dims & slightly quiets chroma) outside the focal zone (`backgroundDim` in 0..45)
+ */
+export function applySubjectSpotlightRgba(rgba, width, height, spotlight, inPlace = false) {
+  if (!spotlight || !spotlight.enabled) {
+    return { data: inPlace ? rgba : new Uint8ClampedArray(rgba), width, height };
+  }
+  const lift = clamp(Number(spotlight.subjectLift || 0), 0, 40) / 100.0;
+  const dim = clamp(Number(spotlight.backgroundDim || 0), 0, 45) / 100.0;
+  if (lift < 0.005 && dim < 0.005) {
+    return { data: inPlace ? rgba : new Uint8ClampedArray(rgba), width, height };
+  }
+
+  const fx = clamp(Number(spotlight.x ?? 0.5), 0.12, 0.88);
+  const fy = clamp(Number(spotlight.y ?? 0.44), 0.12, 0.88);
+  const rx = clamp(Number(spotlight.radiusX ?? 0.30), 0.14, 0.65);
+  const ry = clamp(Number(spotlight.radiusY ?? 0.36), 0.14, 0.65);
+  const invRx = 1.0 / rx;
+  const invRy = 1.0 / ry;
+
+  const dst = inPlace ? rgba : new Uint8ClampedArray(rgba.length);
+  const invW = 1.0 / width;
+  const invH = 1.0 / height;
+
+  let idx = 0;
+  for (let y = 0; y < height; y++) {
+    const ny = (y + 0.5) * invH;
+    const dy = (ny - fy) * invRy;
+    const dy2 = dy * dy;
+    for (let x = 0; x < width; x++) {
+      const o = idx << 2;
+      const nx = (x + 0.5) * invW;
+      const dx = (nx - fx) * invRx;
+      const d = Math.sqrt(dx * dx + dy2);
+
+      // Smooth subject dodge inside d < 1.15, smooth background burn outside d > 0.95
+      const wIn = 1.0 - smoothstep(0.25, 1.18, d);
+      const wOut = smoothstep(0.92, 2.25, d);
+
+      const rLin = SRGB8_TO_LINEAR[rgba[o]];
+      const gLin = SRGB8_TO_LINEAR[rgba[o + 1]];
+      const bLin = SRGB8_TO_LINEAR[rgba[o + 2]];
+      linearSrgbToOklabInto(rLin, gLin, bLin, _lab);
+
+      let lOut = _lab.l;
+      let aOut = _lab.a;
+      let bOut = _lab.b;
+
+      if (lift > 0.0 && wIn > 1e-4) {
+        // Midtone-centered dodge protects specular highlights from blowing out
+        const midMask = smoothstep(0.06, 0.24, lOut) * (1.0 - smoothstep(0.78, 0.96, lOut));
+        lOut = clamp(lOut + lift * 0.24 * wIn * midMask, 0.005, 0.996);
+      }
+
+      if (dim > 0.0 && wOut > 1e-4) {
+        lOut = clamp(lOut * (1.0 - dim * 0.52 * wOut), 0.005, 0.996);
+        // Slightly quiet peripheral chroma so the illuminated hero commands attention
+        const cQuiet = 1.0 - dim * 0.22 * wOut;
+        aOut *= cQuiet;
+        bOut *= cQuiet;
+      }
+
+      gamutMapOklabToLinearSrgbInto(lOut, aOut, bOut, _rgb, 5);
+      dst[o] = linearToSrgb8(_rgb.r);
+      dst[o + 1] = linearToSrgb8(_rgb.g);
+      dst[o + 2] = linearToSrgb8(_rgb.b);
+      dst[o + 3] = rgba[o + 3];
+      idx++;
+    }
+  }
+  return { data: dst, width, height };
+}
+
+// ---------------------------------------------------------------------------
+// Stage 11 (M10): Optical Shallow Depth-of-Field / Background Softening
+// ---------------------------------------------------------------------------
+
+function separableBoxBlurRgba(src, width, height, radius) {
+  const r = clamp(Math.round(radius), 1, 24);
+  const n = width * height;
+  const tmp = new Uint8ClampedArray(n * 4);
+  const dst = new Uint8ClampedArray(n * 4);
+  const win = 2 * r + 1;
+  const invWin = 1.0 / win;
+
+  // Horizontal pass (O(1) sliding window)
+  for (let y = 0; y < height; y++) {
+    const rowOff = y * width;
+    let sumR = 0, sumG = 0, sumB = 0;
+    for (let k = -r; k <= r; k++) {
+      const sx = clamp(k, 0, width - 1);
+      const o = (rowOff + sx) << 2;
+      sumR += src[o];
+      sumG += src[o + 1];
+      sumB += src[o + 2];
+    }
+    for (let x = 0; x < width; x++) {
+      const o = (rowOff + x) << 2;
+      tmp[o] = (sumR * invWin + 0.5) | 0;
+      tmp[o + 1] = (sumG * invWin + 0.5) | 0;
+      tmp[o + 2] = (sumB * invWin + 0.5) | 0;
+      tmp[o + 3] = src[o + 3];
+
+      const xRem = clamp(x - r, 0, width - 1);
+      const xAdd = clamp(x + r + 1, 0, width - 1);
+      const oRem = (rowOff + xRem) << 2;
+      const oAdd = (rowOff + xAdd) << 2;
+      sumR += src[oAdd] - src[oRem];
+      sumG += src[oAdd + 1] - src[oRem + 1];
+      sumB += src[oAdd + 2] - src[oRem + 2];
+    }
+  }
+
+  // Vertical pass (O(1) sliding window)
+  for (let x = 0; x < width; x++) {
+    let sumR = 0, sumG = 0, sumB = 0;
+    for (let k = -r; k <= r; k++) {
+      const sy = clamp(k, 0, height - 1);
+      const o = (sy * width + x) << 2;
+      sumR += tmp[o];
+      sumG += tmp[o + 1];
+      sumB += tmp[o + 2];
+    }
+    for (let y = 0; y < height; y++) {
+      const o = (y * width + x) << 2;
+      dst[o] = (sumR * invWin + 0.5) | 0;
+      dst[o + 1] = (sumG * invWin + 0.5) | 0;
+      dst[o + 2] = (sumB * invWin + 0.5) | 0;
+      dst[o + 3] = tmp[o + 3];
+
+      const yRem = clamp(y - r, 0, height - 1);
+      const yAdd = clamp(y + r + 1, 0, height - 1);
+      const oRem = (yRem * width + x) << 2;
+      const oAdd = (yAdd * width + x) << 2;
+      sumR += tmp[oAdd] - tmp[oRem];
+      sumG += tmp[oAdd + 1] - tmp[oRem + 1];
+      sumB += tmp[oAdd + 2] - tmp[oRem + 2];
+    }
+  }
+  return dst;
+}
+
+/**
+ * Optical Shallow Depth-of-Field falloff: keeps the subject elliptical focal plane 100% tack-sharp
+ * while smoothly softening distracting background clutter with a 2-pass optical Gaussian blur.
+ */
+export function applyDepthOfFieldRgba(rgba, width, height, dofSpec, skinField = null) {
+  if (!dofSpec || !dofSpec.enabled || width < 16 || height < 16) {
+    return { data: new Uint8ClampedArray(rgba), width, height };
+  }
+  const strength = clamp(Number(dofSpec.blurStrength || 0), 0, 60);
+  if (strength < 2) {
+    return { data: new Uint8ClampedArray(rgba), width, height };
+  }
+
+  const fx = clamp(Number(dofSpec.focusX ?? 0.5), 0.12, 0.88);
+  const fy = clamp(Number(dofSpec.focusY ?? 0.44), 0.12, 0.88);
+  const rx = clamp(Number(dofSpec.radiusX ?? 0.24), 0.12, 0.55);
+  const ry = clamp(Number(dofSpec.radiusY ?? 0.34), 0.14, 0.62);
+  const invRx = 1.0 / rx;
+  const invRy = 1.0 / ry;
+
+  // Scale blur radius proportionally to image size so preview & full-res export match visually
+  const maxDim = Math.max(width, height);
+  const blurRadius = clamp(Math.round(maxDim * 0.0075 * (strength / 30.0)), 2, 18);
+  // 2 passes of separable box blur give a smooth tent/Gaussian optical bokeh falloff
+  let blurred = separableBoxBlurRgba(rgba, width, height, blurRadius);
+  blurred = separableBoxBlurRgba(blurred, width, height, Math.max(1, Math.round(blurRadius * 0.75)));
+
+  const dst = new Uint8ClampedArray(rgba.length);
+  const invW = 1.0 / width;
+  const invH = 1.0 / height;
+  const maxBlend = clamp(0.45 + (strength / 60.0) * 0.55, 0.0, 1.0);
+  const protectSkin = Boolean(dofSpec.protectSkin && skinField && skinField.coverageFraction >= 0.015);
+
+  let idx = 0;
+  for (let y = 0; y < height; y++) {
+    const ny = (y + 0.5) * invH;
+    const dy = (ny - fy) * invRy;
+    const dy2 = dy * dy;
+    for (let x = 0; x < width; x++) {
+      const o = idx << 2;
+      const nx = (x + 0.5) * invW;
+      const dx = (nx - fx) * invRx;
+      const d = Math.sqrt(dx * dx + dy2);
+
+      let wBlur = smoothstep(0.82, 1.85, d) * maxBlend;
+      if (protectSkin && wBlur > 0.0) {
+        const sp = skinField.sample(nx, ny);
+        wBlur *= 1.0 - smoothstep(0.14, 0.42, sp);
+      }
+
+      if (wBlur <= 1e-4) {
+        dst[o] = rgba[o];
+        dst[o + 1] = rgba[o + 1];
+        dst[o + 2] = rgba[o + 2];
+        dst[o + 3] = rgba[o + 3];
+      } else {
+        const invB = 1.0 - wBlur;
+        dst[o] = (rgba[o] * invB + blurred[o] * wBlur + 0.5) | 0;
+        dst[o + 1] = (rgba[o + 1] * invB + blurred[o + 1] * wBlur + 0.5) | 0;
+        dst[o + 2] = (rgba[o + 2] * invB + blurred[o + 2] * wBlur + 0.5) | 0;
+        dst[o + 3] = rgba[o + 3];
+      }
+      idx++;
+    }
+  }
+  return { data: dst, width, height };
+}
+
+// ---------------------------------------------------------------------------
+// Stage 12 (M8): Deterministic Composition Crop (Rule of Thirds / Looking Room / Clutter)
+// ---------------------------------------------------------------------------
+
+/**
+ * Computes a safe, aspect-preserving photography composition crop using deterministic scene signals:
+ *  1. Looking Room / Lead Room when a portrait subject faces left or right (`|gazeBiasX| >= 0.16`)
+ *  2. Rule of Thirds power-point alignment when a clear subject sits awkwardly centered or edge-crowded
+ *  3. Horizon Thirds when a detected horizon cuts near the dead center (`0.43..0.57`)
+ *  4. Edge Clutter Cleanup when busy border distractions dominate the outer 10% margin
+ */
+export function computeAutoCompositionCrop(stats, horizonEst, srcW, srcH) {
+  const noCrop = {
+    enabled: false,
+    x: 0,
+    y: 0,
+    width: 1,
+    height: 1,
+    ruleApplied: "Framing Preserved",
+    reason: "Original composition already balances subject and borders cleanly.",
+  };
+  if (!stats || srcW < 32 || srcH < 32) return noCrop;
+
+  const sx = stats.subjectCenterX;
+  const sy = stats.subjectCenterY;
+  const conf = stats.subjectConfidence;
+  const gaze = stats.gazeBiasX || 0;
+  const hasFace = (stats.skinField?.coverageFraction || 0) >= 0.020;
+  const sides = stats.borderSides || { left: 0, right: 0, top: 0, bottom: 0 };
+
+  // Helper: solve largest aspect-preserving crop of scale s placing (sx, sy) near (tx, ty)
+  const solveForTarget = (tx, ty, targetScale) => {
+    const sc = clamp(targetScale, 0.72, 0.90);
+    let x = clamp(sx - tx * sc, 0.0, 1.0 - sc);
+    let y = clamp(sy - ty * sc, 0.0, 1.0 - sc);
+    // Safety margin: never slice near the subject/head center
+    const minPadX = 0.10 * sc;
+    const minPadTop = hasFace ? 0.14 * sc : 0.10 * sc;
+    const minPadBot = 0.10 * sc;
+    if (sx - x < minPadX) x = clamp(sx - minPadX, 0.0, 1.0 - sc);
+    if (x + sc - sx < minPadX) x = clamp(sx + minPadX - sc, 0.0, 1.0 - sc);
+    if (sy - y < minPadTop) y = clamp(sy - minPadTop, 0.0, 1.0 - sc);
+    if (y + sc - sy < minPadBot) y = clamp(sy + minPadBot - sc, 0.0, 1.0 - sc);
+    return { x: round3(x), y: round3(y), width: round3(sc), height: round3(sc) };
+  };
+
+  // 1. Looking Room / Lead Room for portraits with clear facing direction
+  if (hasFace && Math.abs(gaze) >= 0.16) {
+    const lookingRight = gaze > 0;
+    const targetX = lookingRight ? 0.35 : 0.65;
+    const targetY = 0.36;
+    const rect = solveForTarget(targetX, targetY, 0.82);
+    const newSx = (sx - rect.x) / rect.width;
+    const oldDist = Math.abs(sx - targetX);
+    const newDist = Math.abs(newSx - targetX);
+    if (newDist + 0.025 < oldDist || stats.edgeClutterScore >= 0.22) {
+      return {
+        enabled: true,
+        ...rect,
+        ruleApplied: "Looking Room & Rule of Thirds",
+        reason: lookingRight
+          ? "Shifts subject toward the left third so open breathing space sits ahead of their right-facing gaze."
+          : "Shifts subject toward the right third so open breathing space sits ahead of their left-facing gaze.",
+      };
+    }
+  }
+
+  // 2. Horizon Thirds when a confident horizon splits the frame near dead-center (50/50)
+  const hY = horizonEst?.horizonNormY ?? -1;
+  if (hY > 0.43 && hY < 0.57) {
+    const trimTopMore = sides.top >= sides.bottom && hY >= 0.49;
+    const targetH = 0.84;
+    const targetW = 0.90;
+    const x = round3(sides.left > sides.right ? 0.07 : 0.03);
+    const y = round3(trimTopMore ? 0.14 : 0.02);
+    return {
+      enabled: true,
+      x,
+      y,
+      width: targetW,
+      height: targetH,
+      ruleApplied: "Horizon Thirds Framing",
+      reason: trimTopMore
+        ? "Moves the centered horizon toward the upper third to emphasize foreground depth."
+        : "Moves the centered horizon toward the lower third to open up the sky.",
+    };
+  }
+
+  // 3. Rule of Thirds Subject Placement when subject is confident & dead-center or edge-crowded
+  if (conf >= 0.36) {
+    const distLeftThird = Math.abs(sx - 0.333);
+    const distRightThird = Math.abs(sx - 0.667);
+    const nearCenterX = sx > 0.42 && sx < 0.58;
+    // If centered, push away from busier border; else align cleanly to nearest third
+    let targetX;
+    if (nearCenterX) {
+      targetX = sides.left > sides.right ? 0.36 : 0.64;
+    } else {
+      targetX = distLeftThird <= distRightThird ? 0.34 : 0.66;
+    }
+    const targetY = hasFace || sy < 0.54 ? 0.36 : 0.64;
+    const oldErr = Math.hypot(sx - targetX, sy - targetY);
+    if (oldErr >= 0.085) {
+      const rect = solveForTarget(targetX, targetY, 0.84);
+      const newSx = (sx - rect.x) / rect.width;
+      const newSy = (sy - rect.y) / rect.height;
+      const newErr = Math.hypot(newSx - targetX, newSy - targetY);
+      if (newErr + 0.02 < oldErr) {
+        return {
+          enabled: true,
+          ...rect,
+          ruleApplied: "Rule of Thirds Framing",
+          reason: "Reframes the primary subject closer to a Rule-of-Thirds power point while trimming outer dead space.",
+        };
+      }
+    }
+  }
+
+  // 4. Edge Clutter Cleanup when borders have distracting detail
+  if (stats.edgeClutterScore >= 0.25) {
+    const trim = clamp(0.06 + stats.edgeClutterScore * 0.08, 0.06, 0.13);
+    const w = round3(1.0 - trim);
+    const h = round3(1.0 - trim);
+    const lrSum = Math.max(1e-4, sides.left + sides.right);
+    const tbSum = Math.max(1e-4, sides.top + sides.bottom);
+    const x = round3(clamp((sides.left / lrSum) * trim, 0.0, trim));
+    const y = round3(clamp((sides.top / tbSum) * trim, 0.0, trim));
+    return {
+      enabled: true,
+      x,
+      y,
+      width: w,
+      height: h,
+      ruleApplied: "Edge Clutter Cleanup",
+      reason: "Trims distracting high-contrast border clutter so the viewer's eye stays locked on the main scene.",
+    };
+  }
+
+  return noCrop;
 }
 
 // ---------------------------------------------------------------------------
@@ -2111,136 +2738,158 @@ export function applyControlDeltaRgba(rgba, width, height, delta, inPlace = fals
   const sk = d.skinTone / 100.0;
   const bl = d.blueTone / 100.0;
   const hueDeg = d.hueShiftDeg;
+  const dh = d.dehaze / 100.0;
 
   const needVig = d.vignette !== 0;
   const needSat = d.saturation !== 0;
   const needSkin = d.skinTone !== 0;
   const needBlue = d.blueTone !== 0;
   const needHue = Math.abs(hueDeg) >= 0.05;
-  const needSkinMask = usePop || needSkin || needHue;
+  const needDehaze = d.dehaze !== 0;
+  const needSkinMask = usePop || needSkin || needHue || needDehaze;
 
-  let clarityCtx = null;
-  if (usePop) {
-    const l16 = new Uint16Array(n);
-    for (let i = 0; i < n; i++) {
-      const o = i << 2;
-      let rLin = SRGB8_TO_LINEAR[rgba[o]];
-      let gLin = SRGB8_TO_LINEAR[rgba[o + 1]];
-      let bLin = SRGB8_TO_LINEAR[rgba[o + 2]];
-      if (needWb) {
-        rLin *= wbR;
-        gLin *= wbG;
-        bLin *= wbB;
-      }
-      const lIn = linearSrgbToOklabL(rLin, gLin, bLin);
-      const lMapped = lLut ? evalLightingLut(lLut, lIn) : lIn;
-      l16[i] = encodeL16(lMapped);
-    }
-    clarityCtx = prepareStreamingClarity(width, height, l16);
-  }
+  const hasPixelOps =
+    hasLightingCurve || needWb || usePop || needVig || needSat || needSkin || needBlue || needHue || needDehaze;
 
-  let idx = 0;
-  for (let y = 0; y < height; y++) {
-    if (clarityCtx) clarityCtx.prepareRow(y);
-    const ny = (y + 0.5) / height - 0.5;
-    const ny2 = ny * ny;
-    for (let x = 0; x < width; x++) {
-      const o = idx << 2;
-      let rLin = SRGB8_TO_LINEAR[rgba[o]];
-      let gLin = SRGB8_TO_LINEAR[rgba[o + 1]];
-      let bLin = SRGB8_TO_LINEAR[rgba[o + 2]];
-      if (needWb) {
-        rLin *= wbR;
-        gLin *= wbG;
-        bLin *= wbB;
-      }
-      linearSrgbToOklabInto(rLin, gLin, bLin, _lab);
-      const lMapped = lLut ? evalLightingLut(lLut, _lab.l) : _lab.l;
-      let aOut = _lab.a;
-      let bOut = _lab.b;
-
-      let wSk = 0.0;
-      if (needSkinMask) {
-        const c = Math.sqrt(aOut * aOut + bOut * bOut);
-        if (c >= 0.015 && c <= 0.080 && _lab.l >= 0.22 && _lab.l <= 0.90) {
-          wSk = skinLikelihood(_lab.l, c, hueFromAB(aOut, bOut, c));
+  if (hasPixelOps) {
+    let clarityCtx = null;
+    if (usePop) {
+      const l16 = new Uint16Array(n);
+      for (let i = 0; i < n; i++) {
+        const o = i << 2;
+        let rLin = SRGB8_TO_LINEAR[rgba[o]];
+        let gLin = SRGB8_TO_LINEAR[rgba[o + 1]];
+        let bLin = SRGB8_TO_LINEAR[rgba[o + 2]];
+        if (needWb) {
+          rLin *= wbR;
+          gLin *= wbG;
+          bLin *= wbB;
         }
+        const lIn = linearSrgbToOklabL(rLin, gLin, bLin);
+        const lMapped = lLut ? evalLightingLut(lLut, lIn) : lIn;
+        l16[i] = encodeL16(lMapped);
       }
+      clarityCtx = prepareStreamingClarity(width, height, l16);
+    }
 
-      let lOut = clarityCtx
-        ? clarityCtx.clarifyPixel(x, y, lMapped, lMapped, wSk, popStrength)
-        : lMapped;
-      lOut = clamp(lOut, 0.005, 0.996);
+    let idx = 0;
+    for (let y = 0; y < height; y++) {
+      if (clarityCtx) clarityCtx.prepareRow(y);
+      const ny = (y + 0.5) / height - 0.5;
+      const ny2 = ny * ny;
+      for (let x = 0; x < width; x++) {
+        const o = idx << 2;
+        let rLin = SRGB8_TO_LINEAR[rgba[o]];
+        let gLin = SRGB8_TO_LINEAR[rgba[o + 1]];
+        let bLin = SRGB8_TO_LINEAR[rgba[o + 2]];
+        if (needWb) {
+          rLin *= wbR;
+          gLin *= wbG;
+          bLin *= wbB;
+        }
+        linearSrgbToOklabInto(rLin, gLin, bLin, _lab);
+        const lMapped = lLut ? evalLightingLut(lLut, _lab.l) : _lab.l;
+        let aOut = _lab.a;
+        let bOut = _lab.b;
 
-      if (needVig) {
-        const nx = (x + 0.5) / width - 0.5;
-        const wVig = smoothstep(0.08, 0.48, nx * nx + ny2);
-        lOut = clamp(lOut * (1.0 - 0.34 * vg * wVig), 0.005, 0.996);
-      }
-
-      if (needSat) {
-        aOut *= satScale;
-        bOut *= satScale;
-      }
-
-      if (needHue) {
-        // Gentle global OKLab hue harmony rotation, attenuated 78% on skin tones so faces stay natural
-        const effDeg = hueDeg * (1.0 - 0.78 * wSk);
-        const rad = effDeg * DEG_TO_RAD;
-        const cs = Math.cos(rad);
-        const sn = Math.sin(rad);
-        const ar = aOut * cs - bOut * sn;
-        const br = aOut * sn + bOut * cs;
-        aOut = ar;
-        bOut = br;
-      }
-
-      if (needSkin && wSk > 1e-4) {
-        const rotRad = sk * 8.5 * wSk * DEG_TO_RAD;
-        const cs = Math.cos(rotRad);
-        const sn = Math.sin(rotRad);
-        const cScale = 1.0 + (sk >= 0.0 ? 0.28 : 0.22) * sk * wSk;
-        const ar = (aOut * cs - bOut * sn) * cScale;
-        const br = (aOut * sn + bOut * cs) * cScale;
-        aOut = ar;
-        bOut = br;
-      }
-
-      if (needBlue) {
-        const cNow = Math.sqrt(aOut * aOut + bOut * bOut);
-        if (cNow > 0.004) {
-          const hDeg = hueFromAB(aOut, bOut, cNow);
-          const wBl =
-            (1.0 - smoothstep(22.0, 44.0, angleDiffDeg(hDeg, 238.0))) * smoothstep(0.005, 0.020, cNow);
-          if (wBl > 1e-4) {
-            lOut = clamp(lOut - 0.080 * bl * wBl * smoothstep(0.22, 0.50, lOut), 0.005, 0.996);
-            const cScale = 1.0 + 0.55 * bl * wBl;
-            const targetH = hDeg + bl * 6.0 * wBl * (hDeg < 248.0 ? 1.0 : -0.4);
-            const rad = targetH * DEG_TO_RAD;
-            const cNew = clamp(cNow * cScale, 0.0, 0.27);
-            aOut = cNew * Math.cos(rad);
-            bOut = cNew * Math.sin(rad);
+        let wSk = 0.0;
+        if (needSkinMask) {
+          const c = Math.sqrt(aOut * aOut + bOut * bOut);
+          if (c >= 0.015 && c <= 0.080 && _lab.l >= 0.22 && _lab.l <= 0.90) {
+            wSk = skinLikelihood(_lab.l, c, hueFromAB(aOut, bOut, c));
           }
         }
-      }
 
-      const cFinal = Math.sqrt(aOut * aOut + bOut * bOut);
-      if (cFinal > 0.28) {
-        const sc = 0.28 / cFinal;
-        aOut *= sc;
-        bOut *= sc;
-      }
+        let lOut = clarityCtx
+          ? clarityCtx.clarifyPixel(x, y, lMapped, lMapped, wSk, popStrength)
+          : lMapped;
+        lOut = clamp(lOut, 0.005, 0.996);
 
-      gamutMapOklabToLinearSrgbInto(lOut, aOut, bOut, _rgb, 6);
-      dst[o] = linearToSrgb8(_rgb.r);
-      dst[o + 1] = linearToSrgb8(_rgb.g);
-      dst[o + 2] = linearToSrgb8(_rgb.b);
-      dst[o + 3] = rgba[o + 3];
-      idx++;
+        if (needDehaze) {
+          const cHere = Math.sqrt(aOut * aOut + bOut * bOut);
+          const wHaze = (1.0 - smoothstep(0.03, 0.14, cHere)) * smoothstep(0.16, 0.55, lOut);
+          const veilPull = dh * 0.18 * wHaze;
+          lOut = clamp((lOut - veilPull * 0.65) * (1.0 + dh * 0.16 * (lOut - 0.45)), 0.005, 0.996);
+          const satBoost = 1.0 + dh * 0.34 * (1.0 - 0.72 * wSk);
+          aOut *= satBoost;
+          bOut *= satBoost;
+        }
+
+        if (needVig) {
+          const nx = (x + 0.5) / width - 0.5;
+          const wVig = smoothstep(0.08, 0.48, nx * nx + ny2);
+          lOut = clamp(lOut * (1.0 - 0.34 * vg * wVig), 0.005, 0.996);
+        }
+
+        if (needSat) {
+          aOut *= satScale;
+          bOut *= satScale;
+        }
+
+        if (needHue) {
+          // Gentle global OKLab hue harmony rotation, attenuated 78% on skin tones so faces stay natural
+          const effDeg = hueDeg * (1.0 - 0.78 * wSk);
+          const rad = effDeg * DEG_TO_RAD;
+          const cs = Math.cos(rad);
+          const sn = Math.sin(rad);
+          const ar = aOut * cs - bOut * sn;
+          const br = aOut * sn + bOut * cs;
+          aOut = ar;
+          bOut = br;
+        }
+
+        if (needSkin && wSk > 1e-4) {
+          const rotRad = sk * 8.5 * wSk * DEG_TO_RAD;
+          const cs = Math.cos(rotRad);
+          const sn = Math.sin(rotRad);
+          const cScale = 1.0 + (sk >= 0.0 ? 0.28 : 0.22) * sk * wSk;
+          const ar = (aOut * cs - bOut * sn) * cScale;
+          const br = (aOut * sn + bOut * cs) * cScale;
+          aOut = ar;
+          bOut = br;
+        }
+
+        if (needBlue) {
+          const cNow = Math.sqrt(aOut * aOut + bOut * bOut);
+          if (cNow > 0.004) {
+            const hDeg = hueFromAB(aOut, bOut, cNow);
+            const wBl =
+              (1.0 - smoothstep(22.0, 44.0, angleDiffDeg(hDeg, 238.0))) * smoothstep(0.005, 0.020, cNow);
+            if (wBl > 1e-4) {
+              lOut = clamp(lOut - 0.080 * bl * wBl * smoothstep(0.22, 0.50, lOut), 0.005, 0.996);
+              const cScale = 1.0 + 0.55 * bl * wBl;
+              const targetH = hDeg + bl * 6.0 * wBl * (hDeg < 248.0 ? 1.0 : -0.4);
+              const rad = targetH * DEG_TO_RAD;
+              const cNew = clamp(cNow * cScale, 0.0, 0.27);
+              aOut = cNew * Math.cos(rad);
+              bOut = cNew * Math.sin(rad);
+            }
+          }
+        }
+
+        const cFinal = Math.sqrt(aOut * aOut + bOut * bOut);
+        if (cFinal > 0.28) {
+          const sc = 0.28 / cFinal;
+          aOut *= sc;
+          bOut *= sc;
+        }
+
+        gamutMapOklabToLinearSrgbInto(lOut, aOut, bOut, _rgb, 6);
+        dst[o] = linearToSrgb8(_rgb.r);
+        dst[o + 1] = linearToSrgb8(_rgb.g);
+        dst[o + 2] = linearToSrgb8(_rgb.b);
+        dst[o + 3] = rgba[o + 3];
+        idx++;
+      }
     }
+  } else if (!inPlace) {
+    dst.set(rgba);
   }
 
   let out = { data: dst, width, height };
+  if (Math.abs(d.verticalKeystone) >= 1 || Math.abs(d.horizontalKeystone) >= 1) {
+    out = applyPerspectiveRgba(out.data, out.width, out.height, d.verticalKeystone, d.horizontalKeystone);
+  }
   if (Math.abs(d.straightenDeg) >= 0.05) {
     out = rotateAndInscribedCropRgba(out.data, out.width, out.height, -d.straightenDeg);
   }
@@ -2252,17 +2901,11 @@ export function applyControlDeltaRgba(rgba, width, height, delta, inPlace = fals
 // ---------------------------------------------------------------------------
 
 /**
- * Runs the full ClickPro 7-rule computational photography pipeline on an RGBA Uint8ClampedArray.
- *
- * @param {Uint8ClampedArray} rgba Input RGBA8 pixels (length = width * height * 4)
- * @param {number} width
- * @param {number} height
- * @param {object} [options]
- * @param {"TRUE_BRIGHT"|"GOLDEN"|"CRISP"} [options.look="TRUE_BRIGHT"]
- * @param {number} [options.brilliance=0]
- * @param {boolean} [options.autoLevelHorizon=true]
- * @param {object} [options.ruleToggles] Individual rule switches (all true by default)
- * @param {object} [options.delta] Optional Google Photos user delta controls
+ * Runs the full ClickPro 10-rule computational photography pipeline on an RGBA Uint8ClampedArray:
+ *  - Color & Tone: M1 True color, M2 Deep blacks, M3 Natural light, M4 Skin protected, M5 Crisp detail
+ *  - Geometry: M6 Horizon leveled, M9 Architectural perspective / vertical keystone
+ *  - Light & Depth: M7 Subject spotlight (dodge & burn), M10 Optical shallow depth-of-field
+ *  - Composition: M8 Auto-Compose (Looking Room, Rule of Thirds, Horizon Thirds, Edge Clutter) or AI Crop
  */
 export function processRgba(rgba, width, height, options = {}) {
   const lookKey = options.look && LOOKS[options.look] ? options.look : "TRUE_BRIGHT";
@@ -2273,16 +2916,25 @@ export function processRgba(rgba, width, height, options = {}) {
 
   const tStart = performance.now();
 
-  // Stage 0: Scene analysis (160px proxy + 48x48 spatial skin coherence field)
+  // Stage 0: Scene analysis (160px proxy + 48x48 spatial skin coherence field + Looking Room gaze)
   const stats = analyzeScene(rgba, width, height);
 
   // Stage 8 detect: Horizon estimation before pixel mutation
   let detectedHorizonDeg = 0.0;
   let shouldAutoLevelHorizon = false;
-  if (autoLevelHorizon) {
-    const est = detectHorizon(rgba, width, height);
-    detectedHorizonDeg = est.detectedAngleDeg;
-    shouldAutoLevelHorizon = est.shouldAutoLevel;
+  let horizonEst = { detectedAngleDeg: 0, support: 0, spanFraction: 0, spreadDeg: 0, shouldAutoLevel: false, horizonNormY: -1 };
+  if (autoLevelHorizon || toggles.m8AutoCompose) {
+    horizonEst = detectHorizon(rgba, width, height);
+    if (autoLevelHorizon) {
+      detectedHorizonDeg = horizonEst.detectedAngleDeg;
+      shouldAutoLevelHorizon = horizonEst.shouldAutoLevel;
+    }
+  }
+
+  // Stage 9 detect: Architectural vertical convergence (only when M9 toggle is active)
+  let detectedKeystone = { verticalKeystone: 0, confidence: 0, leftSlope: 0, rightSlope: 0 };
+  if (toggles.m9Perspective) {
+    detectedKeystone = detectVerticalKeystone(rgba, width, height);
   }
 
   // Stage 1 (M3): Atmospheric WB
@@ -2403,24 +3055,144 @@ export function processRgba(rgba, width, height, options = {}) {
   }
 
   let out = { data: dst, width, height };
+
+  // Stage 10: Subject-Anchored Dodge & Burn Spotlight (before crop so coordinates match original scene!)
+  const clampedDelta = clampControls(options.delta);
+  let appliedSpotlight = null;
+  if (options.spotlight && options.spotlight.enabled) {
+    const sp = {
+      enabled: true,
+      x: options.spotlight.x ?? subCx,
+      y: options.spotlight.y ?? subCy,
+      radiusX: options.spotlight.radiusX ?? 0.28,
+      radiusY: options.spotlight.radiusY ?? 0.34,
+      subjectLift: clamp((options.spotlight.subjectLift || 0) + clampedDelta.subjectLift, 0, 40),
+      backgroundDim: clamp(options.spotlight.backgroundDim || 0, 0, 45),
+    };
+    if (sp.subjectLift >= 2 || sp.backgroundDim >= 2) {
+      out = applySubjectSpotlightRgba(out.data, out.width, out.height, sp, true);
+      appliedSpotlight = sp;
+    }
+  } else if (
+    clampedDelta.subjectLift >= 2 ||
+    (toggles.m7SubjectLifted && (toggles.m8AutoCompose || toggles.m10DepthFocus) && stats.subjectConfidence >= 0.45)
+  ) {
+    const autoLift = toggles.m7SubjectLifted && stats.subjectConfidence >= 0.45 ? Math.round(10 + stats.subjectConfidence * 8) : 0;
+    const autoDim = toggles.m7SubjectLifted && stats.subjectConfidence >= 0.45 ? Math.round(10 + stats.subjectConfidence * 10) : 0;
+    const sp = {
+      enabled: true,
+      x: subCx,
+      y: subCy,
+      radiusX: 0.28,
+      radiusY: 0.35,
+      subjectLift: clamp(autoLift + clampedDelta.subjectLift, 0, 40),
+      backgroundDim: autoDim,
+    };
+    if (sp.subjectLift >= 2 || sp.backgroundDim >= 2) {
+      out = applySubjectSpotlightRgba(out.data, out.width, out.height, sp, true);
+      appliedSpotlight = sp;
+    }
+  }
+
+  // Stage 11 (M10): Optical Shallow Depth-of-Field / Background Softening (before crop/rotation)
+  let appliedDof = null;
+  const hasFaceCluster = skinField.coverageFraction >= 0.025;
+  if (options.depthOfField && options.depthOfField.enabled) {
+    const blurAmt = clamp((options.depthOfField.blurStrength || 0) + clampedDelta.bgBlur, 0, 60);
+    if (blurAmt >= 2) {
+      const dofSpec = {
+        enabled: true,
+        focusX: options.depthOfField.focusX ?? subCx,
+        focusY: options.depthOfField.focusY ?? subCy,
+        radiusX: options.depthOfField.radiusX ?? 0.24,
+        radiusY: options.depthOfField.radiusY ?? 0.34,
+        blurStrength: blurAmt,
+        protectSkin: options.depthOfField.protectSkin ?? hasFaceCluster,
+      };
+      out = applyDepthOfFieldRgba(out.data, out.width, out.height, dofSpec, skinField);
+      appliedDof = dofSpec;
+    }
+  } else if (clampedDelta.bgBlur >= 2) {
+    const dofSpec = {
+      enabled: true,
+      focusX: subCx,
+      focusY: subCy,
+      radiusX: 0.25,
+      radiusY: 0.34,
+      blurStrength: clampedDelta.bgBlur,
+      protectSkin: hasFaceCluster,
+    };
+    out = applyDepthOfFieldRgba(out.data, out.width, out.height, dofSpec, skinField);
+    appliedDof = dofSpec;
+  } else if (toggles.m10DepthFocus && hasFaceCluster && stats.subjectConfidence >= 0.55 && stats.nightWeight < 0.45) {
+    // Auto shallow DoF ONLY on daylight/indoor portrait scenes — never auto-blur night street scenes or landscapes
+    const dofSpec = {
+      enabled: true,
+      focusX: subCx,
+      focusY: subCy,
+      radiusX: 0.26,
+      radiusY: 0.36,
+      blurStrength: 22,
+      protectSkin: true,
+    };
+    out = applyDepthOfFieldRgba(out.data, out.width, out.height, dofSpec, skinField);
+    appliedDof = dofSpec;
+  }
+
+  // Stage 8 (M6): Auto Horizon Leveling
   let appliedHorizonDeg = 0.0;
   if (autoLevelHorizon && shouldAutoLevelHorizon) {
     out = rotateAndInscribedCropRgba(out.data, out.width, out.height, detectedHorizonDeg);
     appliedHorizonDeg = -detectedHorizonDeg;
   }
 
-  // Optional user / AI Director Google Photos & hue adjustments
-  const clampedDelta = clampControls(options.delta);
+  // Stage 9 (M9): Auto Perspective / Keystone Straightening (skipped if AI/user already provides manual keystone)
+  let appliedAutoKeystoneV = 0;
+  if (toggles.m9Perspective && detectedKeystone.verticalKeystone !== 0 && clampedDelta.verticalKeystone === 0) {
+    out = applyPerspectiveRgba(out.data, out.width, out.height, detectedKeystone.verticalKeystone, 0);
+    appliedAutoKeystoneV = detectedKeystone.verticalKeystone;
+  }
+
+  // Optional user / AI Director optical lighting, color, hue, dehaze, perspective & manual straighten
   if (!isControlsZero(clampedDelta)) {
     out = applyControlDeltaRgba(out.data, out.width, out.height, clampedDelta, true);
   }
 
-  // Optional non-generative semantic crop (Rule of Thirds / Looking Room / edge cleanup)
+  const totalKeystoneV = appliedAutoKeystoneV + clampedDelta.verticalKeystone;
+  const totalKeystoneH = clampedDelta.horizontalKeystone;
+
+  // Stage 12 (M8): Non-generative Composition Crop (AI Director semantic crop OR deterministic M8 Auto-Compose)
   let appliedCrop = null;
+  let cropMeta = null;
   if (options.crop && options.crop.enabled) {
     const cropped = cropRgba(out.data, out.width, out.height, options.crop);
-    out = { data: cropped.data, width: cropped.width, height: cropped.height };
-    appliedCrop = cropped.rect;
+    if (cropped.width < out.width || cropped.height < out.height) {
+      out = { data: cropped.data, width: cropped.width, height: cropped.height };
+      appliedCrop = cropped.rect;
+      cropMeta = {
+        ...cropped.rect,
+        enabled: true,
+        source: "ai",
+        ruleApplied: options.crop.ruleApplied || "AI Composition Crop",
+        reason: options.crop.reason || "Semantic photography framing crop.",
+      };
+    }
+  } else if (toggles.m8AutoCompose && (!options.crop || options.crop.allowAutoFallback)) {
+    const autoCrop = computeAutoCompositionCrop(stats, horizonEst, out.width, out.height);
+    if (autoCrop.enabled) {
+      const cropped = cropRgba(out.data, out.width, out.height, autoCrop);
+      if (cropped.width < out.width || cropped.height < out.height) {
+        out = { data: cropped.data, width: cropped.width, height: cropped.height };
+        appliedCrop = cropped.rect;
+        cropMeta = {
+          ...cropped.rect,
+          enabled: true,
+          source: "auto",
+          ruleApplied: autoCrop.ruleApplied,
+          reason: autoCrop.reason,
+        };
+      }
+    }
   }
 
   const skinCoverage = protectedSkinPixels / n;
@@ -2435,45 +3207,90 @@ export function processRgba(rgba, width, height, options = {}) {
     appliedHorizonDeg
   );
 
-  // Build plain-English Applied Rules report
+  // Build plain-English categorized Applied Rules report (non-color rules surfaced first!)
   const rules = [];
+  if (cropMeta) {
+    const trimFrac = 1.0 - cropMeta.width * cropMeta.height;
+    rules.push({
+      id: cropMeta.source === "ai" ? "AI" : "M8",
+      category: "Composition",
+      label: cropMeta.ruleApplied,
+      detail: `${Math.round(cropMeta.width * 100)}% × ${Math.round(cropMeta.height * 100)}%`,
+      strength: round3(clamp(trimFrac / 0.32, 0.30, 1.0)),
+    });
+  }
+  const totalLevelDeg = appliedHorizonDeg + clampedDelta.straightenDeg;
+  if (Math.abs(totalLevelDeg) >= 0.4) {
+    rules.push({
+      id: "M6",
+      category: "Geometry",
+      label: "Horizon leveled",
+      detail: `${totalLevelDeg > 0 ? "+" : ""}${totalLevelDeg.toFixed(1)}°`,
+      strength: round3(clamp(Math.abs(totalLevelDeg) / 4.5, 0.25, 1.0)),
+    });
+  }
+  if (Math.abs(totalKeystoneV) >= 2 || Math.abs(totalKeystoneH) >= 2) {
+    rules.push({
+      id: "M9",
+      category: "Geometry",
+      label: "Perspective straightened",
+      detail: `V${totalKeystoneV >= 0 ? "+" : ""}${totalKeystoneV} / H${totalKeystoneH >= 0 ? "+" : ""}${totalKeystoneH}`,
+      strength: round3(clamp((Math.abs(totalKeystoneV) + Math.abs(totalKeystoneH)) / 20.0, 0.25, 1.0)),
+    });
+  }
+  if (appliedDof) {
+    rules.push({
+      id: "M10",
+      category: "Depth",
+      label: "Shallow depth focus",
+      detail: `Softness ${Math.round(appliedDof.blurStrength)}`,
+      strength: round3(clamp(appliedDof.blurStrength / 45.0, 0.25, 1.0)),
+    });
+  }
+  if (appliedSpotlight) {
+    rules.push({
+      id: "M7",
+      category: "Lighting",
+      label: "Subject spotlight (Dodge & Burn)",
+      detail: `Lift +${Math.round(appliedSpotlight.subjectLift)}, Dim -${Math.round(appliedSpotlight.backgroundDim)}`,
+      strength: round3(clamp((appliedSpotlight.subjectLift + appliedSpotlight.backgroundDim) / 50.0, 0.30, 1.0)),
+    });
+  } else if (toggles.m7SubjectLifted && stats.subjectConfidence >= 0.45) {
+    rules.push({
+      id: "M7",
+      category: "Lighting",
+      label: "Subject lifted",
+      strength: round3(clamp(stats.subjectConfidence, 0.30, 1.0)),
+    });
+  }
+  if (Math.abs(clampedDelta.dehaze) >= 4) {
+    rules.push({
+      id: "DH",
+      category: "Depth",
+      label: "Atmospheric dehaze",
+      detail: `${clampedDelta.dehaze > 0 ? "+" : ""}${clampedDelta.dehaze}`,
+      strength: round3(clamp(Math.abs(clampedDelta.dehaze) / 40.0, 0.25, 1.0)),
+    });
+  }
   if (toggles.m1TrueColor) {
     const str = clamp(
       0.55 * (lookParams.vibranceStrength / 0.65) + 0.45 * Math.min(1.0, Math.abs(toneParams.midLift) / 0.08),
       0.20,
       1.0
     );
-    rules.push({ id: "M1", label: "True color", strength: round3(str) });
+    rules.push({ id: "M1", category: "Color", label: "True color", strength: round3(str) });
   }
   if (toggles.m2DeepBlacks && toneParams.blackAnchorStrength >= 0.05) {
-    rules.push({ id: "M2", label: "Deep blacks", strength: round3(toneParams.blackAnchorStrength) });
+    rules.push({ id: "M2", category: "Tone", label: "Deep blacks", strength: round3(toneParams.blackAnchorStrength) });
   }
   if (toggles.m3NaturalLight && wb.firingStrength >= 0.04) {
-    rules.push({ id: "M3", label: "Natural light", strength: round3(wb.firingStrength) });
+    rules.push({ id: "M3", category: "Color", label: "Natural light", strength: round3(wb.firingStrength) });
   }
   if (toggles.m4SkinProtected && skinCoverage >= 0.015) {
-    rules.push({ id: "M4", label: "Skin protected", strength: round3(clamp(skinCoverage / 0.12, 0.25, 1.0)) });
+    rules.push({ id: "M4", category: "Color", label: "Skin protected", strength: round3(clamp(skinCoverage / 0.12, 0.25, 1.0)) });
   }
   if (useClarity) {
-    rules.push({ id: "M5", label: "Crisp detail", strength: round3(clamp(lookParams.clarityStrength / 0.40, 0.20, 1.0)) });
-  }
-  if (toggles.m7SubjectLifted && stats.subjectConfidence >= 0.45) {
-    rules.push({ id: "M7", label: "Subject lifted", strength: round3(clamp(stats.subjectConfidence, 0.30, 1.0)) });
-  }
-  if (Math.abs(appliedHorizonDeg) >= 0.5) {
-    rules.push({
-      id: "M6",
-      label: "Horizon leveled",
-      strength: round3(clamp(Math.abs(appliedHorizonDeg) / 4.5, 0.15, 1.0)),
-    });
-  }
-  if (appliedCrop) {
-    const trimFrac = 1.0 - appliedCrop.width * appliedCrop.height;
-    rules.push({
-      id: "AI",
-      label: options.crop.ruleApplied || "Composition crop",
-      strength: round3(clamp(trimFrac / 0.35, 0.25, 1.0)),
-    });
+    rules.push({ id: "M5", category: "Detail", label: "Crisp detail", strength: round3(clamp(lookParams.clarityStrength / 0.40, 0.20, 1.0)) });
   }
 
   const elapsedMs = Math.round(performance.now() - tStart);
@@ -2486,8 +3303,22 @@ export function processRgba(rgba, width, height, options = {}) {
     report: {
       rules,
       horizonAngleDeg: Math.abs(appliedHorizonDeg) >= 0.5 ? detectedHorizonDeg : 0.0,
-      appliedHorizonDeg,
+      appliedHorizonDeg: round3(totalLevelDeg),
+      appliedKeystone: { vertical: totalKeystoneV, horizontal: totalKeystoneH },
       appliedCrop,
+      cropMeta,
+      appliedSpotlight,
+      appliedDof,
+      guides: {
+        subjectX: round3(appliedSpotlight?.x ?? appliedDof?.focusX ?? stats.subjectCenterX),
+        subjectY: round3(appliedSpotlight?.y ?? appliedDof?.focusY ?? stats.subjectCenterY),
+        subjectConfidence: round3(stats.subjectConfidence),
+        gazeBiasX: round3(stats.gazeBiasX),
+        horizonNormY: round3(horizonEst.horizonNormY),
+        cropRect: cropMeta,
+        spotlight: appliedSpotlight,
+        dof: appliedDof,
+      },
       elapsedMs,
       sceneSummary: {
         p1_L: round3(stats.p1L),
@@ -2503,8 +3334,12 @@ export function processRgba(rgba, width, height, options = {}) {
         subject_x: round3(stats.subjectCenterX),
         subject_y: round3(stats.subjectCenterY),
         gaze_bias_x: round3(stats.gazeBiasX),
+        edge_clutter: round3(stats.edgeClutterScore),
         detected_horizon_deg: round3(detectedHorizonDeg),
-        applied_horizon_deg: round3(appliedHorizonDeg),
+        applied_horizon_deg: round3(totalLevelDeg),
+        horizon_y: round3(horizonEst.horizonNormY),
+        detected_keystone_v: detectedKeystone.verticalKeystone,
+        applied_keystone_v: totalKeystoneV,
         wb_gains: [round3(wb.r), round3(wb.g), round3(wb.b)],
       },
     },

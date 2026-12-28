@@ -1,4 +1,10 @@
-import { DEFAULT_RULE_TOGGLES, ZERO_CONTROLS, cropRgba, processRgba } from "./engine/clickpro-engine.js";
+import {
+  STUDIO_RULE_TOGGLES,
+  ZERO_CONTROLS,
+  cropRgba,
+  processRgba,
+} from "./engine/clickpro-engine.js";
+import { drawOriginalGuides, drawProcessedGuides } from "./engine/guides-overlay.js";
 import {
   DEFAULT_GEMINI_MODEL,
   requestAiPhotoRecipe,
@@ -12,6 +18,17 @@ const STORAGE_KEY_MODEL = "clickproGeminiModel";
 
 const ADJUST_GROUPS = [
   {
+    title: "Geometry & Depth",
+    controls: [
+      { key: "straightenDeg", label: "Straighten (°)", min: -15, max: 15, step: 0.2 },
+      { key: "verticalKeystone", label: "Vertical perspective", min: -25, max: 25, step: 1 },
+      { key: "horizontalKeystone", label: "Horizontal perspective", min: -25, max: 25, step: 1 },
+      { key: "subjectLift", label: "Subject spotlight lift", min: 0, max: 40, step: 1 },
+      { key: "bgBlur", label: "Background soften (DoF)", min: 0, max: 60, step: 1 },
+      { key: "dehaze", label: "Atmospheric dehaze", min: -20, max: 60, step: 1 },
+    ],
+  },
+  {
     title: "Lighting",
     controls: [
       { key: "brightness", label: "Brightness", min: -100, max: 100, step: 1 },
@@ -24,7 +41,7 @@ const ADJUST_GROUPS = [
     ],
   },
   {
-    title: "Color & Hue",
+    title: "Color, Hue & Detail",
     controls: [
       { key: "saturation", label: "Saturation", min: -100, max: 100, step: 1 },
       { key: "warmth", label: "Warmth", min: -100, max: 100, step: 1 },
@@ -32,13 +49,7 @@ const ADJUST_GROUPS = [
       { key: "hueShiftDeg", label: "Hue shift (°)", min: -15, max: 15, step: 0.5 },
       { key: "skinTone", label: "Skin tone", min: -100, max: 100, step: 1 },
       { key: "blueTone", label: "Blue tone", min: -100, max: 100, step: 1 },
-    ],
-  },
-  {
-    title: "Detail & Framing",
-    controls: [
-      { key: "pop", label: "Pop", min: 0, max: 100, step: 1 },
-      { key: "straightenDeg", label: "Straighten (°)", min: -15, max: 15, step: 0.2 },
+      { key: "pop", label: "Pop (clarity)", min: 0, max: 100, step: 1 },
     ],
   },
 ];
@@ -59,6 +70,7 @@ const fileNamePill = document.getElementById("fileNamePill");
 const dimsPill = document.getElementById("dimsPill");
 const timingPill = document.getElementById("timingPill");
 const cropActivePill = document.getElementById("cropActivePill");
+const guidesToggleBtn = document.getElementById("guidesToggleBtn");
 const statusSpinner = document.getElementById("statusSpinner");
 
 const viewport = document.getElementById("viewport");
@@ -115,6 +127,9 @@ const aiCropRuleLabel = document.getElementById("aiCropRuleLabel");
 const aiCropDimsLabel = document.getElementById("aiCropDimsLabel");
 const aiCropReason = document.getElementById("aiCropReason");
 const applyAiCropChk = document.getElementById("applyAiCropChk");
+const applyAiPerspectiveChk = document.getElementById("applyAiPerspectiveChk");
+const applyAiSpotlightChk = document.getElementById("applyAiSpotlightChk");
+const applyAiDofChk = document.getElementById("applyAiDofChk");
 const showCropBoxChk = document.getElementById("showCropBoxChk");
 const aiAppliedRulesList = document.getElementById("aiAppliedRulesList");
 const revertAiBtn = document.getElementById("revertAiBtn");
@@ -136,12 +151,13 @@ const state = {
   lastProcHeight: 0,
   lastAutoControls: { ...ZERO_CONTROLS },
   lastReport: null,
-  viewMode: "wipe",
+  viewMode: "split",
   wipeFraction: 0.5,
   peekingOriginal: false,
+  showGuides: true,
   look: "TRUE_BRIGHT",
   brilliance: 0.0,
-  ruleToggles: { ...DEFAULT_RULE_TOGGLES },
+  ruleToggles: { ...STUDIO_RULE_TOGGLES },
   delta: { ...ZERO_CONTROLS },
   // AI Director state
   geminiApiKey: "",
@@ -149,6 +165,9 @@ const state = {
   aiBusy: false,
   aiRecipe: null,
   applyAiCrop: true,
+  applyAiPerspective: true,
+  applyAiSpotlight: true,
+  applyAiDof: true,
   showCropBox: true,
   preAiSnapshot: null,
   // Webcam & worker state
@@ -450,54 +469,97 @@ function buildSampleDemoRecipe() {
   const isNight = (s.night_weight || 0) >= 0.35;
   const isPortrait = (s.skin_coverage || 0) >= 0.02;
   const tilt = s.detected_horizon_deg || 0;
+  const sx = s.subject_x ?? 0.5;
+  const sy = s.subject_y ?? 0.42;
 
   if (isPortrait) {
+    const gazeDir = (s.gaze_bias_x || 0) < -0.05 ? "left" : "right";
+    const cropX = gazeDir === "right" ? 0.10 : 0.04;
     return sanitizeAiRecipe({
       look: "GOLDEN",
-      brilliance: 0.12,
+      brilliance: 0.10,
       summary:
-        "Tightened framing with a gentle Rule-of-Thirds & headroom crop to trim distracting left/bottom clutter, lifted shadows to clear the grey veil, added +3.5° foliage hue harmony, and kept skin luminous and natural.",
+        "Reframed using Looking Room & Rule of Thirds (eyes on the upper power line with open space ahead of gaze), sculpted a directional subject spotlight (Dodge & Burn), added subtle shallow depth-of-field background softening, and lifted the grey veil with skin-safe color harmony.",
+      composition: {
+        sceneType: "portrait",
+        subjectX: sx,
+        subjectY: sy,
+        gazeDirection: gazeDir,
+        horizonY: -1,
+      },
       crop: {
         enabled: true,
-        x: 0.08,
+        x: cropX,
         y: 0.04,
         width: 0.84,
-        height: 0.88,
-        ruleApplied: "Rule of Thirds & Edge Cleanup",
-        reason: "Places the subject's eyes near the upper third while trimming empty left-edge distractions.",
+        height: 0.86,
+        ruleApplied: "Looking Room & Rule of Thirds",
+        reason: "Places the subject's eyes on the upper third while opening clean breathing space in front of their gaze.",
+      },
+      spotlight: {
+        enabled: true,
+        x: sx,
+        y: sy,
+        radiusX: 0.28,
+        radiusY: 0.36,
+        subjectLift: 18,
+        backgroundDim: 22,
+        reason: "Dodges subject face & upper torso while gently quieting cluttered edges.",
+      },
+      depthOfField: {
+        enabled: true,
+        focusX: sx,
+        focusY: sy,
+        radiusX: 0.25,
+        radiusY: 0.35,
+        blurStrength: 28,
+        protectSkin: true,
+        reason: "Keeps face & eyes tack-sharp while smoothly softening busy background texture.",
       },
       controls: {
-        brightness: 8,
+        brightness: 6,
         contrast: 8,
         blackPoint: 6,
         whitePoint: 4,
         highlights: -6,
         shadows: 14,
-        vignette: 12,
+        vignette: 8,
         saturation: 8,
         warmth: 10,
         tint: 0,
         skinTone: 10,
         blueTone: 0,
-        hueShiftDeg: 3.5,
-        pop: 12,
+        hueShiftDeg: 3.0,
+        pop: 10,
+        dehaze: 8,
         straightenDeg: 0,
+        verticalKeystone: 0,
+        horizontalKeystone: 0,
       },
       appliedRules: [
         {
-          rule: "Rule of Thirds Crop",
-          action: "Crop 84% × 88%",
-          reason: "Removes peripheral clutter and places eyes neatly on the upper power line.",
+          category: "Composition",
+          rule: "Looking Room & Rule of Thirds",
+          action: "Crop 84% × 86%",
+          reason: "Places eyes on the upper power line and trims distracting border space behind the subject.",
         },
         {
-          rule: "Anti-Grey Shadow Lift",
-          action: "Shadows +14, Brightness +8, Blacks +6",
-          reason: "Opens shadowed folds while preserving crisp deep blacks.",
+          category: "Depth",
+          rule: "Optical Shallow Depth of Field",
+          action: "Background Soften 28 (skin-protected)",
+          reason: "Separates the portrait from background clutter with natural lens falloff.",
         },
         {
-          rule: "Color & Hue Harmony",
-          action: "Golden Look, Warmth +10, Hue +3.5°, Skin +10",
-          reason: "Richer greens and sunlit warmth with skin-protected hue attenuation.",
+          category: "Lighting",
+          rule: "Subject Spotlight (Dodge & Burn)",
+          action: "Subject Lift +18, Background Dim -22",
+          reason: "Draws the eye straight to the subject's expression with authentic darkroom light sculpting.",
+        },
+        {
+          category: "Color",
+          rule: "True Skin & Foliage Harmony",
+          action: "Golden Look, Shadows +14, Hue +3.0°, Skin +10",
+          reason: "Clears grey haze while protecting natural Fitzpatrick skin tone.",
         },
       ],
     });
@@ -508,48 +570,87 @@ function buildSampleDemoRecipe() {
       look: "CRISP",
       brilliance: 0.06,
       summary:
-        "Deepened twilight blacks and cool sky blues while preserving warm lantern highlights, added crisp micro-contrast on wet cobblestones, and trimmed excess top sky to lead the eye down the alley.",
+        "Straightened converging street architecture with vertical keystone perspective (+10), trimmed excess upper sky to focus on glowing leading lines, placed a subject spotlight down the lit corridor, and restored deep twilight contrast.",
+      composition: {
+        sceneType: "night",
+        subjectX: 0.5,
+        subjectY: 0.56,
+        gazeDirection: "none",
+        horizonY: -1,
+      },
       crop: {
         enabled: true,
         x: 0.04,
         y: 0.08,
-        width: 0.92,
-        height: 0.86,
+        width: 0.90,
+        height: 0.84,
         ruleApplied: "Leading Lines Focus",
-        reason: "Trims empty upper sky so the glowing lanterns and wet street leading lines dominate the frame.",
+        reason: "Trims empty dark sky so illuminated storefronts and street lines pull the viewer inward.",
+      },
+      spotlight: {
+        enabled: true,
+        x: 0.50,
+        y: 0.54,
+        radiusX: 0.30,
+        radiusY: 0.34,
+        subjectLift: 16,
+        backgroundDim: 20,
+        reason: "Accents the glowing alley vanishing point while framing dark outer edges.",
+      },
+      depthOfField: {
+        enabled: false,
+        focusX: 0.5,
+        focusY: 0.5,
+        radiusX: 0.3,
+        radiusY: 0.3,
+        blurStrength: 0,
+        protectSkin: false,
+        reason: "Wide street architecture kept sharp front-to-back.",
       },
       controls: {
         brightness: 4,
-        contrast: 12,
+        contrast: 10,
         blackPoint: 10,
         whitePoint: 6,
         highlights: -10,
         shadows: 10,
-        vignette: 14,
-        saturation: 12,
+        vignette: 10,
+        saturation: 10,
         warmth: 6,
         tint: -2,
         skinTone: 6,
         blueTone: 18,
         hueShiftDeg: -2.0,
-        pop: 18,
-        straightenDeg: 0,
+        pop: 16,
+        dehaze: 14,
+        straightenDeg: 0.5,
+        verticalKeystone: 10,
+        horizontalKeystone: 0,
       },
       appliedRules: [
         {
+          category: "Geometry",
+          rule: "Vertical Perspective Straightening",
+          action: "Vertical Keystone +10, Level +0.5°",
+          reason: "Corrects upward-tilted converging building walls so street facades stand vertically upright.",
+        },
+        {
+          category: "Composition",
           rule: "Leading Lines Crop",
-          action: "Crop 92% × 86%",
+          action: "Crop 90% × 84%",
           reason: "Concentrates visual energy along the illuminated street corridor.",
         },
         {
-          rule: "Highlight Protection",
-          action: "Highlights -10, Black point +10",
-          reason: "Keeps bright paper lanterns textured while deepening night shadows.",
+          category: "Lighting",
+          rule: "Vanishing-Point Spotlight",
+          action: "Subject Lift +16, Background Dim -20",
+          reason: "Guides the eye straight down the glowing street while preserving lantern highlight detail.",
         },
         {
-          rule: "Blue-Hour Contrast",
-          action: "Blue tone +18, Pop +18, Hue -2.0°",
-          reason: "Deepens twilight indigo against warm amber street reflections.",
+          category: "Depth",
+          rule: "Atmospheric Night Dehaze",
+          action: "Dehaze +14, Blue Tone +18, Pop +16",
+          reason: "Cuts urban glare and deepens twilight blues against warm amber reflections.",
         },
       ],
     });
@@ -558,50 +659,89 @@ function buildSampleDemoRecipe() {
   // Landscape / coastal / general
   return sanitizeAiRecipe({
     look: "GOLDEN",
-    brilliance: 0.10,
+    brilliance: 0.08,
     summary:
-      "Placed the horizon cleanly on the lower third with a balanced panoramic trim, warmed sunset clouds while deepening coastal blues, and added crisp rock/water micro-contrast without halos.",
+      "Leveled the horizon and reframed it cleanly onto a Rule-of-Thirds line, cut coastal sea mist with atmospheric dehaze (+20) to reveal foreground-to-sky depth, sculpted light toward the sunlit coast, and kept every rock & wave tack-sharp front-to-back.",
+    composition: {
+      sceneType: "landscape",
+      subjectX: 0.52,
+      subjectY: 0.58,
+      gazeDirection: "none",
+      horizonY: s.horizon_y > 0.1 ? s.horizon_y : 0.48,
+    },
     crop: {
       enabled: true,
       x: 0.05,
       y: 0.06,
       width: 0.90,
-      height: 0.86,
+      height: 0.84,
       ruleApplied: "Horizon Thirds Framing",
-      reason: "Balances dramatic sky layers against dark foreground coastline.",
+      reason: "Moves the coastline cleanly onto a Rule-of-Thirds proportion separating sky from foreground.",
+    },
+    spotlight: {
+      enabled: true,
+      x: 0.52,
+      y: 0.56,
+      radiusX: 0.38,
+      radiusY: 0.30,
+      subjectLift: 12,
+      backgroundDim: 16,
+      reason: "Subtly illuminates sunlit focal coast while gently grounding the frame edges.",
+    },
+    depthOfField: {
+      enabled: false,
+      focusX: 0.5,
+      focusY: 0.5,
+      radiusX: 0.4,
+      radiusY: 0.4,
+      blurStrength: 0,
+      protectSkin: false,
+      reason: "Landscapes stay crisp from foreground rocks to distant clouds.",
     },
     controls: {
       brightness: 6,
-      contrast: 12,
+      contrast: 10,
       blackPoint: 8,
-      whitePoint: 8,
+      whitePoint: 6,
       highlights: -8,
       shadows: 12,
-      vignette: 8,
-      saturation: 14,
-      warmth: 12,
+      vignette: 6,
+      saturation: 12,
+      warmth: 10,
       tint: 0,
       skinTone: 0,
       blueTone: 16,
       hueShiftDeg: 2.5,
-      pop: 16,
-      straightenDeg: Math.abs(tilt) >= 0.5 ? 0 : 0.6,
+      pop: 14,
+      dehaze: 20,
+      straightenDeg: Math.abs(tilt) >= 0.5 ? 0 : 0.8,
+      verticalKeystone: 0,
+      horizontalKeystone: 0,
     },
     appliedRules: [
       {
-        rule: "Horizon Thirds Crop",
-        action: "Crop 90% × 86%",
+        category: "Composition",
+        rule: "Horizon Thirds Framing",
+        action: "Crop 90% × 84%",
         reason: "Aligns coastline and dramatic sky along classic Rule-of-Thirds proportions.",
       },
       {
-        rule: "Atmospheric Depth",
-        action: "Contrast +12, Blue tone +16, Warmth +12",
-        reason: "Clears coastal mist while separating warm sunlit clouds from ocean blues.",
+        category: "Geometry",
+        rule: "Optical Horizon Leveling",
+        action: Math.abs(tilt) >= 0.5 ? `Auto-leveled ${tilt.toFixed(1)}°` : "Level +0.8°",
+        reason: "Ensures a mathematically level water/sky horizon line.",
       },
       {
-        rule: "Optical Micro-Contrast",
-        action: "Pop +16, Hue +2.5°",
-        reason: "Restores crisp rock and wave texture with zero generated artifacts.",
+        category: "Depth",
+        rule: "Atmospheric Depth & Dehaze",
+        action: "Dehaze +20, Pop +14",
+        reason: "Clears coastal veiling haze to separate foreground, ocean midground, and sky layers.",
+      },
+      {
+        category: "Color",
+        rule: "Golden-Hour Balance",
+        action: "Blue Tone +16, Warmth +10, Hue +2.5°",
+        reason: "Separates warm sunlit clouds from deep natural ocean blues.",
       },
     ],
   });
@@ -622,8 +762,27 @@ function applyAiRecipeToState(recipe, metaLabel) {
   state.ruleToggles = { ...recipe.ruleToggles };
   state.delta = { ...recipe.delta };
   state.applyAiCrop = Boolean(recipe.crop?.enabled);
+  state.applyAiPerspective =
+    Math.abs(recipe.delta?.verticalKeystone || 0) >= 1 || Math.abs(recipe.delta?.horizontalKeystone || 0) >= 1;
+  state.applyAiSpotlight = Boolean(recipe.spotlight?.enabled);
+  state.applyAiDof = Boolean(recipe.depthOfField?.enabled);
+
   applyAiCropChk.checked = state.applyAiCrop;
-  showCropBoxChk.checked = state.showCropBox;
+  applyAiCropChk.disabled = !recipe.crop?.enabled;
+  applyAiPerspectiveChk.checked = state.applyAiPerspective;
+  applyAiPerspectiveChk.disabled = !(
+    Math.abs(recipe.delta?.verticalKeystone || 0) >= 1 || Math.abs(recipe.delta?.horizontalKeystone || 0) >= 1
+  );
+  applyAiSpotlightChk.checked = state.applyAiSpotlight;
+  applyAiSpotlightChk.disabled = !recipe.spotlight?.enabled;
+  applyAiDofChk.checked = state.applyAiDof;
+  applyAiDofChk.disabled = !recipe.depthOfField?.enabled;
+  showCropBoxChk.checked = state.showGuides;
+
+  // Automatically reveal Side-by-Side when any framing/geometry rule fires so user sees the real before vs after!
+  if ((state.applyAiCrop || state.applyAiPerspective) && state.viewMode === "wipe") {
+    setViewMode("split");
+  }
 
   syncControlsUiFromState();
   renderAiRecipeCard(recipe, metaLabel);
@@ -633,31 +792,34 @@ function applyAiRecipeToState(recipe, metaLabel) {
 function renderAiRecipeCard(recipe, metaLabel) {
   if (!recipe) {
     aiResultSection.classList.add("hidden");
-    cropActivePill.classList.add("hidden");
     return;
   }
   aiResultSection.classList.remove("hidden");
   aiMetaBadge.textContent = metaLabel || "";
   aiSummaryBox.textContent = recipe.summary;
 
-  if (recipe.crop && recipe.crop.enabled) {
-    aiCropControls.classList.remove("hidden");
-    aiCropRuleLabel.textContent = recipe.crop.ruleApplied || "Composition Crop";
-    aiCropDimsLabel.textContent = `${Math.round(recipe.crop.width * 100)}% × ${Math.round(recipe.crop.height * 100)}%`;
-    aiCropReason.textContent = recipe.crop.reason || "Semantic composition trim preserving full optical detail.";
-    cropActivePill.classList.toggle("hidden", !state.applyAiCrop);
-  } else {
-    aiCropControls.classList.add("hidden");
-    cropActivePill.classList.add("hidden");
-  }
+  const hasCrop = Boolean(recipe.crop?.enabled);
+  aiCropControls.classList.remove("hidden");
+  aiCropRuleLabel.textContent = hasCrop
+    ? recipe.crop.ruleApplied || "Composition Crop"
+    : "Non-Color Optical Controls";
+  aiCropDimsLabel.textContent = hasCrop
+    ? `${Math.round(recipe.crop.width * 100)}% × ${Math.round(recipe.crop.height * 100)}%`
+    : recipe.composition?.sceneType || "active";
+  aiCropReason.textContent =
+    (hasCrop && recipe.crop.reason) ||
+    recipe.spotlight?.reason ||
+    recipe.depthOfField?.reason ||
+    "Toggle each non-color photography rule independently to inspect its exact effect.";
 
   aiAppliedRulesList.innerHTML = "";
   for (const r of recipe.appliedRules || []) {
+    const cat = (r.category || "Color").toLowerCase();
     const card = document.createElement("div");
     card.className = "ai-rule-card";
     card.innerHTML = `
       <div class="ai-rule-top">
-        <strong>${escapeHtml(r.rule)}</strong>
+        <span><span class="cat-badge cat-${escapeHtml(cat)}">${escapeHtml(r.category || "Rule")}</span><strong>${escapeHtml(r.rule)}</strong></span>
         <span class="ai-rule-action">${escapeHtml(r.action)}</span>
       </div>
       ${r.reason ? `<p class="ai-rule-reason">${escapeHtml(r.reason)}</p>` : ""}
@@ -666,10 +828,13 @@ function renderAiRecipeCard(recipe, metaLabel) {
   }
 
   const displayJson = {
-    mode: "non-generative-optical-recipe",
+    mode: "non-generative-5-pillar-recipe",
     look: recipe.look,
     brilliance: recipe.brilliance,
+    composition: recipe.composition,
     crop: recipe.crop,
+    spotlight: recipe.spotlight,
+    depthOfField: recipe.depthOfField,
     controls: recipe.delta,
   };
   aiRawJsonPre.textContent = JSON.stringify(displayJson, null, 2);
@@ -692,6 +857,9 @@ function clearAiRecipe(restorePrevious = false) {
   state.aiRecipe = null;
   state.preAiSnapshot = null;
   state.applyAiCrop = false;
+  state.applyAiPerspective = false;
+  state.applyAiSpotlight = false;
+  state.applyAiDof = false;
   renderAiRecipeCard(null, "");
   syncControlsUiFromState();
 }
@@ -713,14 +881,14 @@ async function triggerLiveGeminiDirect() {
     apiKeyEditor.classList.remove("hidden");
     apiKeyCompact.classList.add("hidden");
     geminiKeyInput.focus();
-    showToast("Paste your Gemini API key first (or click 'Preview Sample AI Recipe').");
+    showToast("Paste your Gemini API key first (or click 'Preview 5-Pillar AI Recipe').");
     return;
   }
 
   state.aiBusy = true;
   runAiBtn.disabled = true;
   topAiDirectBtn.disabled = true;
-  runAiBtn.textContent = "Analyzing with Gemini…";
+  runAiBtn.textContent = "Analyzing 5 pillars with Gemini…";
   statusSpinner.classList.remove("hidden");
 
   try {
@@ -734,7 +902,7 @@ async function triggerLiveGeminiDirect() {
       imageHeight: state.fullHeight,
     });
     applyAiRecipeToState(recipe, `${recipe.model} · ${(recipe.aiElapsedMs / 1000).toFixed(1)}s`);
-    showToast("AI Director recipe applied — 100% optical pixels, zero AI generation!");
+    showToast("5-pillar AI Director recipe applied — 100% real pixels, zero AI generation!");
   } catch (err) {
     showToast(err.message || String(err));
   } finally {
@@ -752,20 +920,44 @@ topAiDirectBtn.addEventListener("click", triggerLiveGeminiDirect);
 demoAiBtn.addEventListener("click", () => {
   if (!state.sourceBitmap) return;
   const demo = buildSampleDemoRecipe();
-  applyAiRecipeToState(demo, "Sample Recipe");
-  showToast("Applied Sample Non-Generative AI Recipe (crop + hue + lighting)!");
+  applyAiRecipeToState(demo, "5-Pillar Sample");
+  showToast("Applied 5-pillar sample recipe (Composition + Geometry + Depth + Spotlight + Color)!");
 });
 
 applyAiCropChk.addEventListener("change", () => {
   state.applyAiCrop = applyAiCropChk.checked;
-  cropActivePill.classList.toggle("hidden", !(state.aiRecipe?.crop?.enabled && state.applyAiCrop));
   scheduleRender(0);
 });
 
-showCropBoxChk.addEventListener("change", () => {
-  state.showCropBox = showCropBoxChk.checked;
-  redrawOriginalCanvases();
+applyAiPerspectiveChk.addEventListener("change", () => {
+  state.applyAiPerspective = applyAiPerspectiveChk.checked;
+  scheduleRender(0);
 });
+
+applyAiSpotlightChk.addEventListener("change", () => {
+  state.applyAiSpotlight = applyAiSpotlightChk.checked;
+  scheduleRender(0);
+});
+
+applyAiDofChk.addEventListener("change", () => {
+  state.applyAiDof = applyAiDofChk.checked;
+  scheduleRender(0);
+});
+
+function setShowGuides(enabled) {
+  state.showGuides = Boolean(enabled);
+  state.showCropBox = state.showGuides;
+  if (showCropBoxChk) showCropBoxChk.checked = state.showGuides;
+  if (guidesToggleBtn) {
+    guidesToggleBtn.classList.toggle("active", state.showGuides);
+    guidesToggleBtn.textContent = state.showGuides ? "Rule Guides: On" : "Rule Guides: Off";
+  }
+  redrawOriginalCanvases();
+  redrawProcessedSplitCanvas();
+}
+
+showCropBoxChk.addEventListener("change", () => setShowGuides(showCropBoxChk.checked));
+guidesToggleBtn.addEventListener("click", () => setShowGuides(!state.showGuides));
 
 revertAiBtn.addEventListener("click", () => {
   clearAiRecipe(true);
@@ -848,16 +1040,30 @@ function renderFilmstrip() {
   }
 }
 
+function activeGuidesPayload() {
+  const g = state.lastReport?.guides || null;
+  if (!g) return null;
+  const aiComp = state.aiRecipe?.composition;
+  return {
+    ...g,
+    gazeDirection: aiComp?.gazeDirection && aiComp.gazeDirection !== "none" ? aiComp.gazeDirection : undefined,
+    horizonNormY:
+      aiComp && typeof aiComp.horizonY === "number" && aiComp.horizonY >= 0.05
+        ? aiComp.horizonY
+        : g.horizonNormY,
+  };
+}
+
 function redrawOriginalCanvases() {
   if (!state.previewOrigRgba) return;
   const pw = state.previewWidth;
   const ph = state.previewHeight;
-  const cropRect = state.aiRecipe?.crop;
-  const cropApplied = Boolean(cropRect?.enabled && state.applyAiCrop);
+  const guides = activeGuidesPayload();
+  const appliedCrop = guides?.cropRect?.enabled ? guides.cropRect : null;
 
-  // 1. Wipe-stage original canvas: match cropped region when AI crop is active so wipe aligns 1:1!
-  if (cropApplied) {
-    const croppedOrig = cropRgba(state.previewOrigRgba, pw, ph, cropRect);
+  // 1. Wipe-stage original canvas: align to cropped region if cropped so 60fps wipe aligns 1:1
+  if (appliedCrop) {
+    const croppedOrig = cropRgba(state.previewOrigRgba, pw, ph, appliedCrop);
     originalCanvas.width = croppedOrig.width;
     originalCanvas.height = croppedOrig.height;
     originalCanvas
@@ -871,46 +1077,21 @@ function redrawOriginalCanvases() {
       .putImageData(new ImageData(new Uint8ClampedArray(state.previewOrigRgba), pw, ph), 0, 0);
   }
 
-  // 2. Side-by-Side original canvas: show FULL original + golden Rule-of-Thirds AI crop overlay!
+  // 2. Side-by-Side original canvas: ALWAYS full uncropped original + live Rule Guides overlay!
   splitOrigCanvas.width = pw;
   splitOrigCanvas.height = ph;
   const sctx = splitOrigCanvas.getContext("2d");
   sctx.putImageData(new ImageData(new Uint8ClampedArray(state.previewOrigRgba), pw, ph), 0, 0);
+  drawOriginalGuides(sctx, pw, ph, guides, state.showGuides);
+}
 
-  if (cropRect?.enabled && state.showCropBox) {
-    const rx = Math.round(cropRect.x * pw);
-    const ry = Math.round(cropRect.y * ph);
-    const rw = Math.round(cropRect.width * pw);
-    const rh = Math.round(cropRect.height * ph);
-
-    // Dim trimmed outer regions
-    sctx.save();
-    sctx.fillStyle = "rgba(8, 10, 15, 0.56)";
-    sctx.fillRect(0, 0, pw, ry);
-    sctx.fillRect(0, ry + rh, pw, ph - (ry + rh));
-    sctx.fillRect(0, ry, rx, rh);
-    sctx.fillRect(rx + rw, ry, pw - (rx + rw), rh);
-
-    // Subtle Rule-of-Thirds interior grid
-    sctx.strokeStyle = "rgba(242, 208, 128, 0.38)";
-    sctx.lineWidth = Math.max(1, pw / 600);
-    for (let i = 1; i <= 2; i++) {
-      const gx = rx + (rw * i) / 3;
-      const gy = ry + (rh * i) / 3;
-      sctx.beginPath();
-      sctx.moveTo(gx, ry);
-      sctx.lineTo(gx, ry + rh);
-      sctx.moveTo(rx, gy);
-      sctx.lineTo(rx + rw, gy);
-      sctx.stroke();
-    }
-
-    // Crisp warm-gold crop frame border
-    sctx.strokeStyle = "#f2d080";
-    sctx.lineWidth = Math.max(2, pw / 320);
-    sctx.strokeRect(rx + 1, ry + 1, rw - 2, rh - 2);
-    sctx.restore();
-  }
+function redrawProcessedSplitCanvas() {
+  if (!processedCanvas.width || !processedCanvas.height) return;
+  splitProcCanvas.width = processedCanvas.width;
+  splitProcCanvas.height = processedCanvas.height;
+  const pctx = splitProcCanvas.getContext("2d");
+  pctx.drawImage(processedCanvas, 0, 0);
+  drawProcessedGuides(pctx, splitProcCanvas.width, splitProcCanvas.height, activeGuidesPayload(), state.showGuides);
 }
 
 async function activateImageFromUrl(url, name, reelId = null) {
@@ -920,6 +1101,7 @@ async function activateImageFromUrl(url, name, reelId = null) {
     clearAiRecipe(false);
     state.delta = { ...ZERO_CONTROLS };
     state.brilliance = 0;
+    state.ruleToggles = { ...STUDIO_RULE_TOGGLES };
     syncControlsUiFromState();
 
     const img = await loadImageElement(url);
@@ -973,14 +1155,14 @@ async function loadPendingFromExtensionStorage() {
   if (state.webcamStream) stopWebcam();
   if (pending.dataUrl) {
     await activateImageFromUrl(pending.dataUrl, pending.name || "web-photo.jpg");
-    showToast("Loaded photo from Chrome — drag divider or click ✨ AI Direct!");
+    showToast("Loaded photo from Chrome — compare Side-by-Side or click ✨ AI Direct!");
     return true;
   }
   if (pending.srcUrl) {
     try {
       const localUrl = await fetchImageAsObjectUrl(pending.srcUrl, pending.sourceTabId);
       await activateImageFromUrl(localUrl, pending.name || "web-photo.jpg");
-      showToast("Loaded photo from Chrome — drag divider or click ✨ AI Direct!");
+      showToast("Loaded photo from Chrome — compare Side-by-Side or click ✨ AI Direct!");
       return true;
     } catch (err) {
       showToast(`Couldn't fetch web image (${err.message}). Try dragging it directly into Studio.`);
@@ -995,15 +1177,34 @@ async function loadPendingFromExtensionStorage() {
 // ---------------------------------------------------------------------------
 
 function currentOptions() {
-  const activeCrop =
-    state.aiRecipe?.crop?.enabled && state.applyAiCrop ? { ...state.aiRecipe.crop, enabled: true } : null;
+  const delta = { ...state.delta };
+  if (state.aiRecipe && !state.applyAiPerspective) {
+    delta.verticalKeystone = 0;
+    delta.horizontalKeystone = 0;
+  }
+  const activeCrop = state.aiRecipe
+    ? state.aiRecipe.crop?.enabled && state.applyAiCrop
+      ? { ...state.aiRecipe.crop, enabled: true }
+      : { enabled: false, allowAutoFallback: false }
+    : null;
+  const activeSpotlight =
+    state.aiRecipe?.spotlight?.enabled && state.applyAiSpotlight
+      ? { ...state.aiRecipe.spotlight, enabled: true }
+      : null;
+  const activeDof =
+    state.aiRecipe?.depthOfField?.enabled && state.applyAiDof
+      ? { ...state.aiRecipe.depthOfField, enabled: true }
+      : null;
+
   return {
     look: state.look,
     brilliance: state.brilliance,
     autoLevelHorizon: state.ruleToggles.m6HorizonLevel,
     ruleToggles: { ...state.ruleToggles },
-    delta: { ...state.delta },
+    delta,
     crop: activeCrop,
+    spotlight: activeSpotlight,
+    depthOfField: activeDof,
   };
 }
 
@@ -1020,7 +1221,6 @@ async function renderProcessedPreview() {
   if (!state.previewOrigRgba) return;
   const reqId = state.jobSeq + 1;
   statusSpinner.classList.remove("hidden");
-  redrawOriginalCanvases();
 
   try {
     const res = await runEngineInWorker(
@@ -1039,13 +1239,35 @@ async function renderProcessedPreview() {
     state.lastAutoControls = res.autoControls;
     state.lastReport = res.report;
 
+    // 1. Clean processed canvas (guide-free for Wipe & exports)
     processedCanvas.width = res.width;
     processedCanvas.height = res.height;
     processedCanvas.getContext("2d").putImageData(new ImageData(procRgba, res.width, res.height), 0, 0);
 
-    splitProcCanvas.width = res.width;
-    splitProcCanvas.height = res.height;
-    splitProcCanvas.getContext("2d").drawImage(processedCanvas, 0, 0);
+    // 2. Redraw both Side-by-Side canvases with live photography Rule Guides
+    redrawOriginalCanvases();
+    redrawProcessedSplitCanvas();
+
+    // 3. Summarize active non-color rules in toolbar pill
+    const nonColorTags = [];
+    if (res.report.cropMeta?.enabled) {
+      nonColorTags.push(res.report.cropMeta.ruleApplied || "Crop");
+    }
+    if (Math.abs(res.report.appliedKeystone?.vertical || 0) >= 2) {
+      nonColorTags.push(`Perspective V${res.report.appliedKeystone.vertical > 0 ? "+" : ""}${res.report.appliedKeystone.vertical}`);
+    }
+    if (Math.abs(res.report.appliedHorizonDeg || 0) >= 0.4) {
+      nonColorTags.push(`Level ${res.report.appliedHorizonDeg > 0 ? "+" : ""}${res.report.appliedHorizonDeg.toFixed(1)}°`);
+    }
+    if (res.report.appliedDof) {
+      nonColorTags.push("Depth Focus");
+    }
+    if (nonColorTags.length > 0) {
+      cropActivePill.textContent = nonColorTags.slice(0, 2).join(" · ");
+      cropActivePill.classList.remove("hidden");
+    } else {
+      cropActivePill.classList.add("hidden");
+    }
 
     timingPill.textContent = `${res.report.elapsedMs} ms`;
     syncAutoControlBadges(res.autoControls);
@@ -1068,12 +1290,14 @@ function renderInspectPanel(report, origHist, procHist) {
   } else {
     for (const r of rules) {
       const pct = Math.round((r.strength || 0) * 100);
+      const cat = (r.category || "Color").toLowerCase();
+      const rightLabel = r.detail ? `${r.detail}` : `${pct}%`;
       const div = document.createElement("div");
       div.className = "rule-bar-item";
       div.innerHTML = `
         <div class="rule-bar-head">
-          <span><strong>${escapeHtml(r.id)}</strong> · ${escapeHtml(r.label)}</span>
-          <span class="mono-val">${pct}%</span>
+          <span><span class="cat-badge cat-${escapeHtml(cat)}">${escapeHtml(r.category || "Rule")}</span><strong>${escapeHtml(r.id)}</strong> · ${escapeHtml(r.label)}</span>
+          <span class="mono-val">${escapeHtml(rightLabel)}</span>
         </div>
         <div class="rule-bar-track"><div class="rule-bar-fill" style="width:${pct}%"></div></div>
       `;
@@ -1088,17 +1312,17 @@ function renderInspectPanel(report, origHist, procHist) {
   const s = report?.sceneSummary;
   if (!s) return;
   const rows = [
+    ["Subject pos.", `(${s.subject_x}, ${s.subject_y})`],
+    ["Looking gaze X", s.gaze_bias_x],
+    ["Edge clutter", `${Math.round((s.edge_clutter || 0) * 100)}%`],
+    ["Horizon tilt", `${s.detected_horizon_deg}° → ${s.applied_horizon_deg}°`],
+    ["Perspective V", `${s.detected_keystone_v || 0} → ${s.applied_keystone_v || 0}`],
+    ["Subject conf.", `${Math.round(s.subject_confidence * 100)}%`],
     ["Black floor (p1 L)", s.p1_L],
     ["Midtone (p50 L)", s.p50_L],
     ["Highlight (p99 L)", s.p99_L],
-    ["Mean Chroma", s.mean_C],
     ["Illuminant CCT", `${s.cct_kelvin} K`],
-    ["Planckian Duv", s.duv],
-    ["Night weight", `${Math.round(s.night_weight * 100)}%`],
     ["Skin coverage", `${(s.skin_coverage * 100).toFixed(1)}%`],
-    ["Subject conf.", `${Math.round(s.subject_confidence * 100)}%`],
-    ["Looking gaze X", s.gaze_bias_x],
-    ["Horizon tilt", `${s.detected_horizon_deg}° → ${s.applied_horizon_deg}°`],
     ["WB gains (R/G/B)", s.wb_gains.join(" / ")],
   ];
   telemetryGrid.innerHTML = rows
@@ -1287,7 +1511,7 @@ document.querySelectorAll("#ruleToggles input[type='checkbox']").forEach((cb) =>
 });
 
 allRulesOnBtn.addEventListener("click", () => {
-  state.ruleToggles = { ...DEFAULT_RULE_TOGGLES };
+  state.ruleToggles = { ...STUDIO_RULE_TOGGLES };
   syncControlsUiFromState();
   scheduleRender(0);
 });
@@ -1384,11 +1608,18 @@ async function startWebcam() {
           const octx = camOffscreen.getContext("2d", { willReadFrequently: true });
           octx.drawImage(webcamVideo, 0, 0, cw, ch);
           const rgba = octx.getImageData(0, 0, cw, ch).data;
+          const baseOpts = currentOptions();
           const res = await runEngineInWorker(
             rgba,
             cw,
             ch,
-            { ...currentOptions(), autoLevelHorizon: false, crop: null },
+            {
+              ...baseOpts,
+              autoLevelHorizon: false,
+              crop: null,
+              depthOfField: null,
+              ruleToggles: { ...baseOpts.ruleToggles, m8AutoCompose: false, m9Perspective: false, m10DepthFocus: false },
+            },
             false
           );
           if (state.webcamStream) {
@@ -1442,7 +1673,7 @@ snapWebcamBtn.addEventListener("click", () => {
   stopWebcam();
   const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(11, 19);
   activateImageFromUrl(dataUrl, `webcam_${ts}.jpg`);
-  showToast("Captured webcam frame — drag divider or click ✨ AI Direct!");
+  showToast("Captured webcam frame — compare Side-by-Side or click ✨ AI Direct!");
 });
 
 // ---------------------------------------------------------------------------
@@ -1493,8 +1724,8 @@ exportJpgBtn.addEventListener("click", async () => {
 
 exportCompareBtn.addEventListener("click", () => {
   if (!state.lastProcRgba || !state.previewOrigRgba) return;
-  const ow = splitOrigCanvas.width;
-  const oh = splitOrigCanvas.height;
+  const ow = state.previewWidth;
+  const oh = state.previewHeight;
   const pw = processedCanvas.width;
   const ph = processedCanvas.height;
   const targetH = Math.max(oh, ph);
@@ -1503,6 +1734,12 @@ exportCompareBtn.addEventListener("click", () => {
   const gap = 14;
   const pad = 16;
 
+  // Render clean un-annotated original for export
+  const cleanOrig = document.createElement("canvas");
+  cleanOrig.width = ow;
+  cleanOrig.height = oh;
+  cleanOrig.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(state.previewOrigRgba), ow, oh), 0, 0);
+
   const comp = document.createElement("canvas");
   comp.width = oDrawW + pDrawW + gap + pad * 2;
   comp.height = targetH + pad * 2 + 34;
@@ -1510,14 +1747,14 @@ exportCompareBtn.addEventListener("click", () => {
   ctx.fillStyle = "#0b0d12";
   ctx.fillRect(0, 0, comp.width, comp.height);
 
-  ctx.drawImage(splitOrigCanvas, pad, pad + 30, oDrawW, targetH);
+  ctx.drawImage(cleanOrig, pad, pad + 30, oDrawW, targetH);
   ctx.drawImage(processedCanvas, pad + oDrawW + gap, pad + 30, pDrawW, targetH);
 
   ctx.font = "600 16px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
   ctx.fillStyle = "#aeb7c7";
   ctx.fillText("Original", pad, pad + 20);
   ctx.fillStyle = "#f2d080";
-  const label = state.aiRecipe ? `ClickPro AI Director (${state.look.replace("_", " ")})` : `ClickPro (${state.look.replace("_", " ")})`;
+  const label = state.aiRecipe ? `ClickPro AI Director (${state.look.replace("_", " ")})` : `ClickPro 10-Rule (${state.look.replace("_", " ")})`;
   ctx.fillText(label, pad + oDrawW + gap, pad + 20);
 
   const base = state.sourceName.replace(/\.[^.]+$/, "");
