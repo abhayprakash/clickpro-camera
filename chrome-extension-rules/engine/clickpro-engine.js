@@ -2870,7 +2870,16 @@ export function applyDepthOfFieldRgba(rgba, width, height, dofSpec, skinField = 
  *  - D4: 3-plane depth foreground anchor (-0.08 EV whisper grounding on landscapes/streets)
  *  - D6: Sharp eyes / hero micro-acutance (eye-line band / hero focus; preserves P4 skin & L8/P6 speculars)
  */
-export function applyRules57OpticalPassRgba(rgba, width, height, stats, signals, rule57, inPlace = false) {
+export function applyRules57OpticalPassRgba(
+  rgba,
+  width,
+  height,
+  stats,
+  signals,
+  rule57,
+  inPlace = false,
+  darkroomSummary = null
+) {
   const ops = {
     skyDensityApplied: false,
     nightSkyDeepened: false,
@@ -2884,23 +2893,31 @@ export function applyRules57OpticalPassRgba(rgba, width, height, stats, signals,
     return { data: inPlace ? rgba : new Uint8ClampedArray(rgba), width, height, ops };
   }
 
+  // Overlap detection so AI Darkroom masks and deterministic 57-rule optical passes complement rather than double-stack
+  const drLin = Array.isArray(darkroomSummary?.linearMasks) ? darkroomSummary.linearMasks : [];
+  const drRad = Array.isArray(darkroomSummary?.radialMasks) ? darkroomSummary.radialMasks : [];
+  const aiHasTopSkyNd = drLin.some((m) => m.sy < 0.25 && (m.exp < -0.02 || m.hi < -0.04));
+  const aiHasBottomAnchor = drLin.some((m) => m.sy > 0.75 && m.exp < -0.02);
+  const aiHasFaceDodge = drRad.some((m) => (m.exp || 0) > 0.02 || (m.sh || 0) > 0.04);
+
   const isOn = (id) => rule57[id] !== false;
   const skinField = stats.skinField;
   const hasSkinField = Boolean(skinField && skinField.coverageFraction >= 0.015);
   const subCx = stats.subjectCenterX;
   const subCy = stats.subjectCenterY;
 
-  const doT6Sky = isOn("T6") && signals.hasSky && stats.nightWeight < 0.45;
-  const doL7Night = isOn("L7") && stats.nightWeight >= 0.40 && signals.upperBandL > 0.39;
+  const doT6Sky = isOn("T6") && !aiHasTopSkyNd && signals.hasSky && stats.nightWeight < 0.45;
+  const doL7Night = isOn("L7") && !aiHasTopSkyNd && stats.nightWeight >= 0.40 && signals.upperBandL > 0.39;
   const blobs = signals.edgeBrightBlobs || { top: 0, bottom: 0, left: 0, right: 0, maxFrac: 0 };
   const doC7Edge = isOn("C7") && blobs.maxFrac > 0.04;
   const doL6Face =
     (isOn("L6") || isOn("P8")) &&
+    !aiHasFaceDodge &&
     signals.hasPortrait &&
     Boolean(signals.faceBox) &&
     signals.faceLumaDeficitEv >= 0.65;
   const doD3BgQuiet = isOn("D3") && stats.subjectConfidence >= 0.45;
-  const doD4Depth = isOn("D4") && !signals.hasPortrait && (signals.depthLayers?.spread || 0) >= 0.08;
+  const doD4Depth = isOn("D4") && !aiHasBottomAnchor && !signals.hasPortrait && (signals.depthLayers?.spread || 0) >= 0.08;
   const doD6Sharp = isOn("D6") && stats.subjectConfidence >= 0.45;
   const guardSpeculars = isOn("L8") || isOn("P6");
 
@@ -3851,11 +3868,20 @@ export function processRgba(rgba, width, height, options = {}) {
     appliedDarkroom = drRes.summary;
   }
 
-  // Stage 10C: Deterministic 57-Rule Optical Pass (T6 Sky ND, L7 Night Sky, C7 Edge Patrol, L6/P8 Face Bounce, D3/D4/D6)
-  // Skipped if AI Darkroom already supplied custom sky/local masks to avoid double-stacking.
+  // Stage 10C: Deterministic 57-Rule Optical Pass (C7 Edge Patrol, D3 Bg Quiet, D6 Sharp Eyes + non-overlapping T6/L7/L6/D4)
+  // Overlap-aware with AI Darkroom so AI masks & 57-rule optical physics complement without double-stacking.
   let applied57Ops = null;
-  if (enable57 && signals57 && !appliedDarkroom) {
-    const r57Res = applyRules57OpticalPassRgba(out.data, out.width, out.height, stats, signals57, rule57, true);
+  if (enable57 && signals57) {
+    const r57Res = applyRules57OpticalPassRgba(
+      out.data,
+      out.width,
+      out.height,
+      stats,
+      signals57,
+      rule57,
+      true,
+      appliedDarkroom
+    );
     out = { data: r57Res.data, width: r57Res.width, height: r57Res.height };
     applied57Ops = r57Res.ops;
   }
@@ -3931,7 +3957,26 @@ export function processRgba(rgba, width, height, options = {}) {
   let appliedCrop = null;
   let cropMeta = null;
   if (options.crop && options.crop.enabled) {
-    const cropped = cropRgba(out.data, out.width, out.height, options.crop);
+    // Rule C8 Don't Amputate safety guard on AI crops: never slice a detected portrait face/head
+    const safeCrop = { ...options.crop };
+    if (enable57 && rule57?.C8 !== false && signals57?.faceBox) {
+      const fb = signals57.faceBox;
+      const cw = clamp(Number(safeCrop.width || 1), 0.50, 1.0);
+      const ch = clamp(Number(safeCrop.height || 1), 0.50, 1.0);
+      let cx = clamp(Number(safeCrop.x || 0), 0.0, 1.0 - cw);
+      let cy = clamp(Number(safeCrop.y || 0), 0.0, 1.0 - ch);
+      const safeTop = Math.max(0.0, fb.headTopY - 0.04);
+      const safeBot = Math.min(1.0, fb.maxY + 0.03);
+      const safeLeft = Math.max(0.0, fb.minX - 0.03);
+      const safeRight = Math.min(1.0, fb.maxX + 0.03);
+      if (cy > safeTop) cy = clamp(safeTop, 0.0, 1.0 - ch);
+      if (cy + ch < safeBot) cy = clamp(safeBot - ch, 0.0, 1.0 - ch);
+      if (cx > safeLeft) cx = clamp(safeLeft, 0.0, 1.0 - cw);
+      if (cx + cw < safeRight) cx = clamp(safeRight - cw, 0.0, 1.0 - cw);
+      safeCrop.x = round3(cx);
+      safeCrop.y = round3(cy);
+    }
+    const cropped = cropRgba(out.data, out.width, out.height, safeCrop);
     if (cropped.width < out.width || cropped.height < out.height) {
       out = { data: cropped.data, width: cropped.width, height: cropped.height };
       appliedCrop = cropped.rect;
@@ -4166,6 +4211,8 @@ export function processRgba(rgba, width, height, options = {}) {
       totalKeystoneH,
       cropMeta,
       appliedSpotlight,
+      appliedDarkroom,
+      aiAppliedRules: options.aiAppliedRules || null,
       appliedDof,
       applied57Ops,
       wb,

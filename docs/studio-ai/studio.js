@@ -172,6 +172,7 @@ const state = {
   geminiModel: DEFAULT_GEMINI_MODEL,
   aiBusy: false,
   aiRecipe: null,
+  aiMetaBaseLabel: "",
   aiStrength: 1.0,
   applyAiCrop: true,
   applyAiMasks: true,
@@ -620,28 +621,53 @@ function buildSampleDemoRecipe() {
       },
       appliedRules: [
         {
-          category: "Lighting",
-          rule: "Local Darkroom Masks (ND + Bounce)",
-          action: "Face Bounce +5 / Hi -12, Canopy ND -15, Edge Burn -16",
-          reason: "Sculpts soft natural window light onto her face while preserving skin texture and taming bright canopy distractions.",
-        },
-        {
+          ruleId: "C12",
           category: "Composition",
           rule: "Looking Room & Rule of Thirds",
-          action: "Crop 84% × 86%",
-          reason: "Places eyes on the upper third with clean natural headroom.",
+          action: "Crop 84% × 86% (gaze space open)",
+          reason: "Opens natural breathing space in the direction she is looking while placing her near a golden power point.",
         },
         {
+          ruleId: "C4",
+          category: "Composition",
+          rule: "Eyes on Upper Third · C8 Headroom Safe",
+          action: "Eye-line framed 34% · headroom ≥8%",
+          reason: "Removes dead canopy overhead while strictly protecting her head & shoulders (Rule C8).",
+        },
+        {
+          ruleId: "L6",
+          category: "Lighting",
+          rule: "Soft Face Bounce Catchlight (P8)",
+          action: "Face Bounce +5 / Sh +8 / Hi -12",
+          reason: "Sculpts delicate window bounce onto her face while holding skin highlights creamy and textured.",
+        },
+        {
+          ruleId: "C7",
+          category: "Composition",
+          rule: "Edge Patrol & Bright Canopy ND",
+          action: "Canopy ND -15, Left Café Burn -16",
+          reason: "Quiets bright background leaves and café edge highlights so her eyes command attention first.",
+        },
+        {
+          ruleId: "W3",
           category: "Color",
-          rule: "8-Band HSL & Portra Split-Tone",
-          action: "Greens +10° / Lum -14, Skin Protected, Slate/Amber Grade",
-          reason: "Turns bright smartphone leaves into rich emerald while keeping skin luminous and 100% authentic.",
+          rule: "Memory Colors & Skin Truth (P1–P3)",
+          action: "Greens +10° / Lum -14, Skin Hue Locked",
+          reason: "Transforms harsh smartphone green foliage into lush Leica emerald with zero skin-hue drift.",
         },
         {
+          ruleId: "D5",
           category: "Depth",
           rule: "Optical Shallow Depth of Field",
           action: "Background Soften 24 (skin-protected)",
-          reason: "Separates subject naturally from busy background café furniture.",
+          reason: "Separates her naturally from busy café tables while keeping eyelashes and hair razor-sharp (D6).",
+        },
+        {
+          ruleId: "S4",
+          category: "Story",
+          rule: "Portra Warm/Cool Film Split-Tone",
+          action: "Shadows 222° · Highlights 58°",
+          reason: "Adds understated editorial color harmony without any Instagram filter heaviness (S6).",
         },
       ],
     });
@@ -652,7 +678,7 @@ function buildSampleDemoRecipe() {
       look: "CRISP",
       brilliance: 0.05,
       summary:
-        "I straightened the converging alley walls (+10 keystone), pulled down the empty twilight sky with a Graduated ND filter, brushed warm micro-clarity along the wet glowing cobblestones, and graded deep indigo shadows against amber lantern highlights.",
+        "I straightened the converging alley walls (+10 keystone, C2), honored the 1-point corridor symmetry (C5/C6), pulled down the empty twilight sky with a Graduated ND filter (L7), brushed warm clarity onto wet cobblestones, and balanced neon warmth against deep indigo shadows (W6/S4).",
       composition: {
         sceneType: "night",
         subjectX: 0.5,
@@ -662,12 +688,12 @@ function buildSampleDemoRecipe() {
       },
       crop: {
         enabled: true,
-        x: 0.04,
+        x: 0.05,
         y: 0.08,
         width: 0.90,
         height: 0.84,
-        ruleApplied: "Leading Lines Focus",
-        reason: "Trims empty dark sky so the illuminated storefronts and wet cobblestone reflections lead the eye inward.",
+        ruleApplied: "C5/C6 Centered Leading Lines",
+        reason: "Preserves centered 1-point alley symmetry while trimming empty dark sky so storefronts & reflections lead the eye inward.",
       },
       darkroom: {
         linearMasks: [
@@ -766,28 +792,46 @@ function buildSampleDemoRecipe() {
       },
       appliedRules: [
         {
+          ruleId: "C2",
           category: "Geometry",
-          rule: "Vertical Perspective Straightening",
+          rule: "Architectural Vertical Rectification",
           action: "Vertical Keystone +10, Level +0.4°",
-          reason: "Corrects upward-tilted converging building facades so street walls stand upright.",
+          reason: "Corrects upward-tilted converging facades so alley walls stand upright and authoritative.",
         },
         {
-          category: "Lighting",
-          rule: "Darkroom Sky ND & Alley Glow",
-          action: "Twilight Sky ND -16, Lantern Glow +10 / Clarity +16",
-          reason: "Keeps upper night sky deep while illuminating wet cobblestone reflections.",
-        },
-        {
+          ruleId: "C5",
           category: "Composition",
-          rule: "Leading Lines Crop",
-          action: "Crop 90% × 84%",
-          reason: "Concentrates visual energy along the illuminated street corridor.",
+          rule: "Symmetry & 1-Point Corridor Protected",
+          action: "Centered 90% × 84% framing",
+          reason: "Honors centered street perspective rather than forcing an off-center thirds crop.",
         },
         {
+          ruleId: "C6",
+          category: "Composition",
+          rule: "Leading Lines Focus",
+          action: "Alley Glow +10 / Clarity +16",
+          reason: "Concentrates visual energy along the illuminated storefronts and wet cobblestone reflections.",
+        },
+        {
+          ruleId: "L7",
+          category: "Lighting",
+          rule: "Night Twilight Sky Depth",
+          action: "Twilight Sky ND -16 / Dehaze +14",
+          reason: "Keeps upper night sky deep velvety indigo — never muddy grey daytime exposure.",
+        },
+        {
+          ruleId: "W6",
           category: "Color",
-          rule: "HSL Neon Harmony & Indigo/Amber Grade",
-          action: "Blues Lum -14 / Sat +18, Split-Tone 232°/48°",
-          reason: "Balances twilight indigo against warm paper lanterns without clipping highlights.",
+          rule: "Mixed Neon & Blue-Hour Harmony",
+          action: "Blues Lum -14 / Sat +18, Cyans -10",
+          reason: "Separates cool blue twilight from glowing amber signs without blowing specular highlights (L3).",
+        },
+        {
+          ruleId: "S4",
+          category: "Story",
+          rule: "Indigo & Amber Dual-Light Story",
+          action: "Split-Tone Shadows 232° / Hi 48°",
+          reason: "Preserves crisp front-to-back street depth (D5 restrained) with rich cinema atmosphere.",
         },
       ],
     });
@@ -798,7 +842,7 @@ function buildSampleDemoRecipe() {
     look: "GOLDEN",
     brilliance: 0.06,
     summary:
-      "I leveled the tilted coastline and framed it cleanly onto the lower third, dropped a classic Graduated ND filter across the bright sky to pull rich golden cloud texture out of the haze without darkening the cliff, and sculpted ocean blues & sunlit grass in HSL.",
+      "I leveled the tilted coastline (C1) and framed it cleanly onto the Rule-of-Thirds proportion (C3), dropped a Graduated Sky ND filter across the bright clouds (T6), anchored the foreground headland for 3-plane depth (D4), and sculpted azure ocean & emerald grass in HSL (W3/S4).",
     composition: {
       sceneType: "landscape",
       subjectX: 0.52,
@@ -927,28 +971,46 @@ function buildSampleDemoRecipe() {
     },
     appliedRules: [
       {
-        category: "Lighting",
-        rule: "Graduated Sky ND & Cliff Dodge",
-        action: "Sky ND -18 / Dehaze +22, Sunlit Cliff Shadows +16",
-        reason: "Recovers rich sunset clouds without darkening the rugged coastal headland.",
-      },
-      {
-        category: "Composition",
-        rule: "Horizon Thirds Framing",
-        action: "Crop 90% × 84%",
-        reason: "Places the shoreline cleanly along classic Rule-of-Thirds proportions.",
-      },
-      {
+        ruleId: "C1",
         category: "Geometry",
         rule: "Optical Horizon Leveling",
         action: Math.abs(tilt) >= 0.5 ? `Auto-leveled ${tilt.toFixed(1)}°` : "Level +0.8°",
         reason: "Levels the ocean horizon mathematically with zero black borders.",
       },
       {
+        ruleId: "C3",
+        category: "Composition",
+        rule: "Horizon Thirds Framing",
+        action: "Crop 90% × 84%",
+        reason: "Places the shoreline cleanly along classic Rule-of-Thirds proportions.",
+      },
+      {
+        ruleId: "T6",
+        category: "Tone",
+        rule: "Graduated Sky ND & Cloud Texture",
+        action: "Sky ND -18 / Hi -20 / Dehaze +22",
+        reason: "Recovers dramatic sunset clouds without darkening the coastal cliff below.",
+      },
+      {
+        ruleId: "D4",
+        category: "Depth",
+        rule: "3-Plane Foreground / Midground / Sky Depth",
+        action: "FG Anchor -10, Sunlit Cliff Sh +16",
+        reason: "Anchors the bottom edge and reveals sunlit headland micro-detail while keeping landscape sharp (D5 off).",
+      },
+      {
+        ruleId: "W3",
         category: "Color",
-        rule: "Coastal HSL & Golden Split-Tone",
-        action: "Blues Lum -18, Greens +10°, Champagne/Slate Grade",
-        reason: "Deepens ocean azure and tames coastal foliage while keeping sunset clouds warm and luminous.",
+        rule: "Coastal Azure & Foliage HSL",
+        action: "Blues Lum -18, Greens +10° / Lum -12",
+        reason: "Deepens ocean azure and tames neon coastal grass into true natural emerald.",
+      },
+      {
+        ruleId: "S4",
+        category: "Story",
+        rule: "Champagne & Slate Golden Split-Tone",
+        action: "Shadows 218° · Highlights 54°",
+        reason: "Elevates warm golden light against cool ocean shadows with authentic daylight restraint (S6).",
       },
     ],
   });
@@ -969,6 +1031,7 @@ function applyAiRecipeToState(recipe, metaLabel) {
     };
   }
   state.aiRecipe = recipe;
+  state.aiMetaBaseLabel = metaLabel || "Human Darkroom";
   state.aiStrength = 1.0;
   if (aiStrengthSlider) aiStrengthSlider.value = "100";
   if (aiStrengthVal) aiStrengthVal.textContent = "100%";
@@ -1011,7 +1074,7 @@ function applyAiRecipeToState(recipe, metaLabel) {
   }
 
   syncControlsUiFromState();
-  renderAiRecipeCard(recipe, metaLabel);
+  renderAiRecipeCard(recipe, state.aiMetaBaseLabel);
   scheduleRender(0);
 }
 
@@ -1045,11 +1108,12 @@ function renderAiRecipeCard(recipe, metaLabel) {
   aiAppliedRulesList.innerHTML = "";
   for (const r of recipe.appliedRules || []) {
     const cat = (r.category || "Color").toLowerCase();
+    const idPill = r.ruleId ? `<span class="r57-id-tag">${escapeHtml(r.ruleId)}</span>` : "";
     const card = document.createElement("div");
     card.className = "ai-rule-card";
     card.innerHTML = `
       <div class="ai-rule-top">
-        <span><span class="cat-badge cat-${escapeHtml(cat)}">${escapeHtml(r.category || "Rule")}</span><strong>${escapeHtml(r.rule)}</strong></span>
+        <span>${idPill}<span class="cat-badge cat-${escapeHtml(cat)}">${escapeHtml(r.category || "Rule")}</span><strong>${escapeHtml(r.rule)}</strong></span>
         <span class="ai-rule-action">${escapeHtml(r.action)}</span>
       </div>
       ${r.reason ? `<p class="ai-rule-reason">${escapeHtml(r.reason)}</p>` : ""}
@@ -1058,7 +1122,7 @@ function renderAiRecipeCard(recipe, metaLabel) {
   }
 
   const displayJson = {
-    mode: "human-darkroom-non-generative",
+    mode: "human-darkroom-57-rules-non-generative",
     look: recipe.look,
     brilliance: recipe.brilliance,
     composition: recipe.composition,
@@ -1067,6 +1131,7 @@ function renderAiRecipeCard(recipe, metaLabel) {
     spotlight: recipe.spotlight,
     depthOfField: recipe.depthOfField,
     controls: recipe.delta,
+    appliedRules: recipe.appliedRules,
   };
   aiRawJsonPre.textContent = JSON.stringify(displayJson, null, 2);
 }
@@ -1086,6 +1151,7 @@ function clearAiRecipe(restorePrevious = false) {
     state.delta = { ...state.preAiSnapshot.delta };
   }
   state.aiRecipe = null;
+  state.aiMetaBaseLabel = "";
   state.preAiSnapshot = null;
   state.aiStrength = 1.0;
   state.applyAiCrop = false;
@@ -1122,7 +1188,7 @@ async function triggerLiveGeminiDirect() {
   state.aiBusy = true;
   runAiBtn.disabled = true;
   topAiDirectBtn.disabled = true;
-  runAiBtn.textContent = "Crafting human darkroom edit…";
+  runAiBtn.textContent = "Checking all 57 rules & crafting edit…";
   statusSpinner.classList.remove("hidden");
 
   try {
@@ -1132,11 +1198,12 @@ async function triggerLiveGeminiDirect() {
       model: state.geminiModel,
       jpegBase64,
       sceneSummary: state.lastReport?.sceneSummary || null,
+      signals57: state.lastReport?.signals57 || null,
       imageWidth: state.fullWidth,
       imageHeight: state.fullHeight,
     });
     applyAiRecipeToState(recipe, `${recipe.model} · ${(recipe.aiElapsedMs / 1000).toFixed(1)}s`);
-    showToast("Human Darkroom edit applied — local masks, HSL & framing with 100% original pixels!");
+    showToast("Human Darkroom AI applied relevant rules from the 57-Rule Book — 100% original pixels!");
   } catch (err) {
     showToast(err.message || String(err));
   } finally {
@@ -1155,7 +1222,7 @@ demoAiBtn.addEventListener("click", () => {
   if (!state.sourceBitmap) return;
   const demo = buildSampleDemoRecipe();
   applyAiRecipeToState(demo, "Human Darkroom");
-  showToast("Applied Human Darkroom edit (Graduated ND + Local Brushes + 8-Band HSL + Split-Tone)!");
+  showToast("Applied 57-Rule Book + Human Darkroom AI edit (ND, Brushes, 8-Band HSL, Split-Tone)!");
 });
 
 aiStrengthSlider.addEventListener("input", () => {
@@ -1436,6 +1503,7 @@ async function loadPendingFromExtensionStorage() {
 function currentOptions() {
   const s = state.aiRecipe ? state.aiStrength : 1.0;
   const delta = { ...state.delta };
+  const ruleToggles = { ...state.ruleToggles };
   if (state.aiRecipe) {
     // Scale tonal/color/dehaze controls smoothly with Edit Strength slider while keeping geometry crisp
     for (const k of [
@@ -1458,9 +1526,15 @@ function currentOptions() {
     ]) {
       delta[k] = (delta[k] || 0) * s;
     }
+    const aiHasPersp =
+      Math.abs(state.aiRecipe.delta?.verticalKeystone || 0) >= 1 ||
+      Math.abs(state.aiRecipe.delta?.horizontalKeystone || 0) >= 1;
     if (!state.applyAiPerspective) {
       delta.verticalKeystone = 0;
       delta.horizontalKeystone = 0;
+      if (aiHasPersp) {
+        ruleToggles.m9Perspective = false;
+      }
     }
   }
   const activeCrop = state.aiRecipe
@@ -1497,16 +1571,27 @@ function currentOptions() {
     };
   }
 
+  let activeAiAppliedRules = null;
+  if (state.aiRecipe?.appliedRules && s >= 0.02) {
+    activeAiAppliedRules = state.aiRecipe.appliedRules.filter((r) => {
+      if (!state.applyAiCrop && (r.ruleId === "C3" || r.ruleId === "C4" || r.ruleId === "C9" || r.ruleId === "C12")) {
+        return false;
+      }
+      return true;
+    });
+  }
+
   return {
     look: state.look,
     brilliance: state.aiRecipe ? state.brilliance * s : state.brilliance,
-    autoLevelHorizon: state.ruleToggles.m6HorizonLevel && state.rule57.C1 !== false,
-    ruleToggles: { ...state.ruleToggles },
+    autoLevelHorizon: ruleToggles.m6HorizonLevel && state.rule57.C1 !== false,
+    ruleToggles,
     enable57Rules: true,
     rule57: { ...state.rule57 },
     delta,
     crop: activeCrop,
     darkroom: activeDarkroom,
+    aiAppliedRules: activeAiAppliedRules,
     spotlight: activeSpotlight,
     depthOfField: activeDof,
   };
@@ -1556,6 +1641,11 @@ async function renderProcessedPreview() {
 
     if (rules57Explorer) {
       rules57Explorer.updateReport(res.report.rules57, res.report.summary57);
+    }
+
+    if (state.aiRecipe && res.report.summary57) {
+      const base = state.aiMetaBaseLabel || "Human Darkroom";
+      aiMetaBadge.textContent = `${base} · ${res.report.summary57.appliedCount}/57 Rules · Gasp ${res.report.summary57.gaspScore}`;
     }
 
     // 3. Summarize active non-color & darkroom rules in toolbar pill

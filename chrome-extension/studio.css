@@ -987,6 +987,27 @@ input[type="range"] {
   border: 1px solid rgba(167, 139, 250, 0.35);
 }
 
+.cat-portrait {
+  background: rgba(251, 146, 160, 0.16);
+  color: #fda4af;
+  border: 1px solid rgba(251, 146, 160, 0.42);
+}
+
+.cat-story {
+  background: rgba(196, 181, 253, 0.16);
+  color: #ddd6fe;
+  border: 1px solid rgba(196, 181, 253, 0.42);
+}
+
+.ai-rule-top .r57-id-tag {
+  background: rgba(242, 208, 128, 0.14);
+  border: 1px solid rgba(242, 208, 128, 0.35);
+  border-radius: 4px;
+  padding: 1px 5px;
+  margin-right: 5px;
+  vertical-align: middle;
+}
+
 /* Google Photos Adjust Sliders */
 .adjust-section-label {
   font-size: 11px;

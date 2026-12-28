@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "ClickPro — True Color Photo Tester",
   "short_name": "ClickPro Tester",
-  "version": "1.3.0",
-  "description": "Human Darkroom Gemini Helium AI Editor & all 57 deterministic photography rules across 7 disciplines — 100% original pixels.",
+  "version": "1.3.1",
+  "description": "Human Darkroom Gemini Helium AI evaluating all 57 rules from the Photography Rule Book + deterministic 57-rule engine — 100% original pixels.",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",

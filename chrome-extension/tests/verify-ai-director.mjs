@@ -371,10 +371,11 @@ import { requestAiPhotoRecipe, sanitizeAiRecipe } from "../engine/ai-director.js
                       horizontalKeystone: 0,
                     },
                     appliedRules: [
-                      { category: "Darkroom", rule: "Sky Graduated ND", action: "Top ND -14", reason: "Recovers sky texture gently." },
-                      { category: "Composition", rule: "Looking Room", action: "Crop 84% × 86%", reason: "Breathing room ahead of gaze." },
-                      { category: "Geometry", rule: "Vertical Perspective", action: "Keystone +8", reason: "Straightens vertical edges." },
-                      { category: "Depth", rule: "Shallow Depth Focus", action: "Softness 26", reason: "Isolates portrait hero." },
+                      { ruleId: "T6", category: "Tone", rule: "Sky Graduated ND", action: "Top ND -14", reason: "Recovers sky texture gently." },
+                      { ruleId: "C12", category: "Composition", rule: "Looking Room", action: "Crop 84% × 86%", reason: "Breathing room ahead of gaze." },
+                      { ruleId: "C2", category: "Geometry", rule: "Vertical Perspective", action: "Keystone +8", reason: "Straightens vertical edges." },
+                      { ruleId: "D5", category: "Depth", rule: "Shallow Depth Focus", action: "Softness 26", reason: "Isolates portrait hero." },
+                      { ruleId: "S4", category: "Story", rule: "Warm/Cool Film Split-Tone", action: "Sh 225° / Hi 58°", reason: "Editorial color contrast." },
                     ],
                   }),
                 },
@@ -389,6 +390,33 @@ import { requestAiPhotoRecipe, sanitizeAiRecipe } from "../engine/ai-director.js
   const recipe = await requestAiPhotoRecipe({
     apiKey: "test-key-123",
     jpegBase64: "AAAA",
+    sceneSummary: {
+      p1_L: 0.14,
+      p50_L: 0.52,
+      p99_L: 0.92,
+      cct_kelvin: 5600,
+      skin_coverage: 0.08,
+      subject_x: 0.46,
+      subject_y: 0.42,
+      gaze_bias_x: 0.14,
+      edge_clutter: 0.18,
+      detected_horizon_deg: 0.4,
+      detected_keystone_v: 6,
+    },
+    signals57: {
+      symmetryScore: 0.42,
+      hasSymmetryOverride: false,
+      hasOnePointPerspective: false,
+      leadingLines: [],
+      eyeLineY: 0.36,
+      headroomFrac: 0.16,
+      faceLumaDeficitEv: 0.5,
+      edgeBrightBlobs: { maxFrac: 0.08 },
+      hasSky: true,
+      skyCoverage: 0.28,
+      warmCoolBalance: 0.35,
+      paletteNotes: [{ name: "Green", pct: 40 }, { name: "Orange", pct: 32 }],
+    },
     imageWidth: 160,
     imageHeight: 120,
     fetchImpl: mockFetch,
@@ -398,6 +426,12 @@ import { requestAiPhotoRecipe, sanitizeAiRecipe } from "../engine/ai-director.js
   assert.equal(capturedHeaders["x-goog-api-key"], "test-key-123");
   assert.equal(capturedBody.generationConfig.temperature, undefined);
   assert.deepEqual(capturedBody.generationConfig.thinkingConfig, { thinkingLevel: "LOW" });
+  const sysText = capturedBody.systemInstruction.parts[0].text;
+  for (const code of ["C1", "C5", "C8", "C12", "L1", "L7", "W1", "W8", "T1", "T6", "D1", "D6", "P1", "P8", "S1", "S6"]) {
+    assert.ok(sysText.includes(code), `Expected 57-Rule Book code ${code} in Gemini Helium system prompt`);
+  }
+  const userText = capturedBody.contents[0].parts.find((p) => typeof p.text === "string")?.text || "";
+  assert.ok(userText.includes("57-Rule CV telemetry"), "Expected 57-Rule CV telemetry in user prompt");
   assert.equal(recipe.model, "gemini-helium");
   assert.equal(recipe.spotlight.enabled, true);
   assert.equal(recipe.depthOfField.enabled, true);
@@ -405,16 +439,32 @@ import { requestAiPhotoRecipe, sanitizeAiRecipe } from "../engine/ai-director.js
   assert.equal(recipe.darkroom.linearMasks.length, 1);
   assert.equal(recipe.darkroom.radialMasks.length, 1);
   assert.equal(recipe.darkroom.colorGrade.enabled, true);
+  assert.equal(recipe.appliedRules[0].ruleId, "T6");
+  assert.equal(recipe.appliedRules[1].ruleId, "C12");
+  assert.equal(recipe.appliedRules[4].category, "Story");
 
-  const img = new Uint8ClampedArray(160 * 120 * 4).fill(140);
-  for (let i = 3; i < img.length; i += 4) img[i] = 255;
+  // Sky + land + portrait-like scene so T6 overlap-suppression & full 57-rule crediting are verified
+  const img = new Uint8ClampedArray(160 * 120 * 4);
+  for (let y = 0; y < 120; y++) {
+    for (let x = 0; x < 160; x++) {
+      const o = (y * 160 + x) * 4;
+      if (y < 46) {
+        img[o] = 185; img[o + 1] = 200; img[o + 2] = 222;
+      } else {
+        img[o] = 90; img[o + 1] = 115; img[o + 2] = 78;
+      }
+      img[o + 3] = 255;
+    }
+  }
   const out = processRgba(img, 160, 120, {
     look: recipe.look,
     brilliance: recipe.brilliance,
     ruleToggles: recipe.ruleToggles,
+    enable57Rules: true,
     delta: recipe.delta,
     crop: recipe.crop,
     darkroom: recipe.darkroom,
+    aiAppliedRules: recipe.appliedRules,
     spotlight: recipe.spotlight,
     depthOfField: recipe.depthOfField,
   });
@@ -427,7 +477,13 @@ import { requestAiPhotoRecipe, sanitizeAiRecipe } from "../engine/ai-director.js
   assert.ok(out.report.rules.some((r) => r.id === "HSL"), "Expected HSL Per-Color Sculptor rule");
   assert.ok(out.report.rules.some((r) => r.id === "CG"), "Expected CG Film Split-Tone rule");
   assert.ok(out.report.guides?.darkroom?.linearMasks?.length === 1, "Expected darkroom guides metadata");
-  console.log(`PASS 8: Mocked Gemini Helium Human Darkroom JSON -> processRgba (${out.width}x${out.height}, rules=${out.report.rules.map(r => r.id).join(",")})`);
+  assert.equal(out.report.rules57.length, 57, "Expected full 57-rule report alongside AI Darkroom");
+  assert.equal(out.report.summary57.offCount, 0, "Expected zero false OFF rules when AI Darkroom runs");
+  assert.equal(out.report.applied57Ops.skyDensityApplied, false, "Expected overlap-aware engine to skip duplicate T6 Sky ND when AI already applied top ND mask");
+  for (const id of ["C2", "C12", "T6", "W3", "D5", "S4"]) {
+    assert.equal(out.report.rules57.find((r) => r.id === id)?.status, "APPLIED", `Expected rule ${id} to be credited as APPLIED`);
+  }
+  console.log(`PASS 8: Mocked Gemini Helium 57-Rule Book + Human Darkroom -> processRgba (${out.width}x${out.height}, applied=${out.report.summary57.appliedCount}/57, off=0, overlap-safe)`);
 }
 
 // 9. Verify 401 auth-key activation hint is included
@@ -606,4 +662,46 @@ import { requestAiPhotoRecipe, sanitizeAiRecipe } from "../engine/ai-director.js
   );
 }
 
-console.log("\nALL 11 HUMAN DARKROOM, 57-RULE ENGINE & AI DIRECTOR TESTS PASSED!");
+// 12. Verify C8 Don't Amputate safety guard protects portrait head/face from an aggressive AI crop
+{
+  const w = 160;
+  const h = 120;
+  const portrait = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const o = (y * w + x) * 4;
+      // Portrait face block centered at y in [18..54] (0.15..0.45), x in [62..98]
+      const inFace = x >= 62 && x <= 98 && y >= 18 && y <= 54;
+      if (inFace) {
+        portrait[o] = 196; portrait[o + 1] = 154; portrait[o + 2] = 132;
+      } else {
+        portrait[o] = 48; portrait[o + 1] = 64; portrait[o + 2] = 56;
+      }
+      portrait[o + 3] = 255;
+    }
+  }
+  const out = processRgba(portrait, w, h, {
+    look: "GOLDEN",
+    ruleToggles: { ...STUDIO_RULE_TOGGLES, m8AutoCompose: false, m10DepthFocus: false },
+    enable57Rules: true,
+    crop: {
+      enabled: true,
+      x: 0.08,
+      y: 0.34, // Would chop right through the face without C8 guard!
+      width: 0.84,
+      height: 0.62,
+      ruleApplied: "Rule of Thirds",
+      reason: "Test aggressive crop",
+    },
+  });
+  assert.ok(out.report.signals57.faceBox, "Expected synthetic portrait faceBox detection");
+  assert.ok(
+    out.report.cropMeta.y <= out.report.signals57.faceBox.headTopY,
+    `Expected C8 guard to pull crop y (${out.report.cropMeta.y}) <= headTopY (${out.report.signals57.faceBox.headTopY})`
+  );
+  console.log(
+    `PASS 12: C8 Don't Amputate guard pulled aggressive AI crop y=0.34 -> ${out.report.cropMeta.y} (headTopY=${out.report.signals57.faceBox.headTopY})`
+  );
+}
+
+console.log("\nALL 12 HUMAN DARKROOM, 57-RULE ENGINE & AI DIRECTOR TESTS PASSED!");

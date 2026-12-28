@@ -692,6 +692,8 @@ export function evaluateAll57Rules(ctx) {
     totalKeystoneH,
     cropMeta,
     appliedSpotlight,
+    appliedDarkroom,
+    aiAppliedRules,
     appliedDof,
     applied57Ops,
     wb,
@@ -702,10 +704,26 @@ export function evaluateAll57Rules(ctx) {
 
   const isOn = (id) => rule57[id] !== false;
   const isNight = stats.nightWeight >= 0.40;
-  const hasPortrait = signals.hasPortrait || skinCoverage >= 0.02;
+  const hasPortrait = signals.hasPortrait || (!isNight && skinCoverage >= 0.02);
   const o = metrics.out;
   const orig = metrics.orig;
   const ops = applied57Ops || {};
+  const isAiCrop = cropMeta?.enabled && cropMeta.source === "ai";
+
+  // Inspect AI Darkroom local masks & explicit AI rulebook citations
+  const drLin = Array.isArray(appliedDarkroom?.linearMasks) ? appliedDarkroom.linearMasks : [];
+  const drRad = Array.isArray(appliedDarkroom?.radialMasks) ? appliedDarkroom.radialMasks : [];
+  const aiTopSkyMask = drLin.find((m) => m.sy < 0.25 && (m.exp < -0.02 || m.hi < -0.04)) || null;
+  const aiBottomAnchorMask = drLin.find((m) => m.sy > 0.75 && m.exp < -0.02) || null;
+  const aiFaceDodgeMask = drRad.find((m) => (m.exp || 0) > 0.02 || (m.sh || 0) > 0.04) || null;
+  const aiEdgeBurnMask = drRad.find((m) => (m.exp || 0) < -0.03) || null;
+  const aiRuleById = new Map();
+  if (Array.isArray(aiAppliedRules)) {
+    for (const item of aiAppliedRules) {
+      if (item?.ruleId) aiRuleById.set(item.ruleId, item);
+    }
+  }
+  const aiTag = (id) => aiRuleById.get(id) || null;
 
   const evalMap = {
     // 1. Composition & Geometry (C1–C12)
@@ -720,17 +738,19 @@ export function evaluateAll57Rules(ctx) {
       return { status: "VERIFIED", detail: `Horizon already level (${detectedHorizonDeg.toFixed(1)}° ≤ ±0.5°)` };
     },
     C2: () => {
-      if (!isOn("C2") || !toggles.m9Perspective) return { status: "OFF", detail: "Bypassed by user" };
+      if (!isOn("C2")) return { status: "OFF", detail: "Bypassed by user" };
       if (Math.abs(totalKeystoneV) >= 2 || Math.abs(totalKeystoneH) >= 2) {
         return { status: "APPLIED", detail: `Verticals rectified (V${totalKeystoneV >= 0 ? "+" : ""}${totalKeystoneV}, H${totalKeystoneH >= 0 ? "+" : ""}${totalKeystoneH})` };
       }
+      if (!toggles.m9Perspective) return { status: "OFF", detail: "Bypassed by user" };
       return { status: "VERIFIED", detail: "Vertical architectural lines already upright" };
     },
     C3: () => {
-      if (!isOn("C3") || !toggles.m8AutoCompose) return { status: "OFF", detail: "Bypassed by user" };
+      if (!isOn("C3")) return { status: "OFF", detail: "Bypassed by user" };
       if (cropMeta?.enabled && /Thirds|Phi|Horizon/i.test(cropMeta.ruleApplied || "")) {
-        return { status: "APPLIED", detail: `${cropMeta.ruleApplied} (${Math.round(cropMeta.width * 100)}%×${Math.round(cropMeta.height * 100)}%)` };
+        return { status: "APPLIED", detail: `${isAiCrop ? "AI · " : ""}${cropMeta.ruleApplied} (${Math.round(cropMeta.width * 100)}%×${Math.round(cropMeta.height * 100)}%)` };
       }
+      if (!toggles.m8AutoCompose && !isAiCrop) return { status: "STANDBY", detail: "AI preserved framing (no thirds crop needed)" };
       if (signals.hasSymmetryOverride && isOn("C5")) {
         return { status: "STANDBY", detail: "Yielded cleanly to C5 symmetry / 1-pt perspective" };
       }
@@ -738,16 +758,18 @@ export function evaluateAll57Rules(ctx) {
     },
     C4: () => {
       if (!isOn("C4")) return { status: "OFF", detail: "Bypassed by user" };
+      if (aiTag("C4")) return { status: "APPLIED", detail: `AI · ${aiTag("C4").action || aiTag("C4").rule}` };
       if (!hasPortrait || signals.eyeLineY < 0) return { status: "STANDBY", detail: "No portrait face eye-line in scene" };
       const pct = Math.round(signals.eyeLineY * 100);
-      if (cropMeta?.enabled && /Eye|Upper Third/i.test(cropMeta.ruleApplied || "")) {
-        return { status: "APPLIED", detail: `Eye-line shifted from ${pct}% into 30–42% band` };
+      if (cropMeta?.enabled && /Eye|Upper Third|Looking Room/i.test(cropMeta.ruleApplied || "")) {
+        return { status: "APPLIED", detail: `Eye-line framed cleanly into 30–42% upper-third band (orig ${pct}%)` };
       }
       if (pct >= 28 && pct <= 44) return { status: "VERIFIED", detail: `Portrait eye-line at ${pct}% (ideal 30–42%)` };
       return { status: "VERIFIED", detail: `Eye-line measured at ${pct}% (guided on overlay)` };
     },
     C5: () => {
       if (!isOn("C5")) return { status: "OFF", detail: "Bypassed by user" };
+      if (aiTag("C5")) return { status: "APPLIED", detail: `AI · ${aiTag("C5").action || aiTag("C5").rule}` };
       if (signals.hasSymmetryOverride) {
         return {
           status: "APPLIED",
@@ -760,6 +782,9 @@ export function evaluateAll57Rules(ctx) {
     },
     C6: () => {
       if (!isOn("C6")) return { status: "OFF", detail: "Bypassed by user" };
+      if (aiTag("C6") || (cropMeta?.enabled && /Leading Lines/i.test(cropMeta.ruleApplied || ""))) {
+        return { status: "APPLIED", detail: aiTag("C6") ? `AI · ${aiTag("C6").action || aiTag("C6").rule}` : `AI · ${cropMeta.ruleApplied}` };
+      }
       if (signals.leadingLines.length >= 2) {
         return { status: "APPLIED", detail: `${signals.leadingLines.length} converging leading lines plotted to (${signals.vanishingPoint.x}, ${signals.vanishingPoint.y})` };
       }
@@ -767,6 +792,9 @@ export function evaluateAll57Rules(ctx) {
     },
     C7: () => {
       if (!isOn("C7")) return { status: "OFF", detail: "Bypassed by user" };
+      if (aiEdgeBurnMask) {
+        return { status: "APPLIED", detail: `AI Edge Burn (${aiEdgeBurnMask.label}) + edge patrol active` };
+      }
       if (ops.edgePatrolBurned) {
         return { status: "APPLIED", detail: `Burned bright edge distraction (${Math.round(signals.edgeBrightBlobs.maxFrac * 100)}% strip, −0.18 EV)` };
       }
@@ -778,11 +806,12 @@ export function evaluateAll57Rules(ctx) {
     C8: () => {
       if (!isOn("C8")) return { status: "OFF", detail: "Bypassed by user" };
       if (!hasPortrait || !signals.faceBox) return { status: "STANDBY", detail: "No portrait subject to guard against joint/head crop" };
-      return { status: "VERIFIED", detail: `Face box untouched · headroom ${Math.round(signals.headroomFrac * 100)}% (≥5% guard active)` };
+      return { status: "VERIFIED", detail: `Face box untouched · headroom ${Math.round(signals.headroomFrac * 100)}% (≥5% guard enforced)` };
     },
     C9: () => {
-      if (!isOn("C9") || !toggles.m8AutoCompose) return { status: "OFF", detail: "Bypassed by user" };
-      if (cropMeta?.enabled && /Fill the Frame/i.test(cropMeta.ruleApplied || "")) {
+      if (!isOn("C9")) return { status: "OFF", detail: "Bypassed by user" };
+      if (aiTag("C9")) return { status: "APPLIED", detail: `AI · ${aiTag("C9").action || aiTag("C9").rule}` };
+      if (cropMeta?.enabled && /Fill the Frame|Tight/i.test(cropMeta.ruleApplied || "")) {
         return { status: "APPLIED", detail: `Tightened crop onto small subject (${Math.round(cropMeta.width * 100)}%×${Math.round(cropMeta.height * 100)}%)` };
       }
       return { status: "VERIFIED", detail: `Subject fills frame naturally (conf ${Math.round(stats.subjectConfidence * 100)}%)` };
@@ -793,17 +822,19 @@ export function evaluateAll57Rules(ctx) {
     },
     C11: () => {
       if (!isOn("C11")) return { status: "OFF", detail: "Bypassed by user" };
+      if (aiTag("C11")) return { status: "APPLIED", detail: `AI · ${aiTag("C11").action || aiTag("C11").rule}` };
       if (signals.triangleNodes.length === 3 && signals.triangleArea >= 0.08) {
         return { status: "VERIFIED", detail: `3-point visual triangle detected (span ${Math.round(signals.triangleArea * 100)}% frame)` };
       }
       return { status: "STANDBY", detail: "Single focal subject (no multi-element triangle)" };
     },
     C12: () => {
-      if (!isOn("C12") || !toggles.m8AutoCompose) return { status: "OFF", detail: "Bypassed by user" };
-      if (cropMeta?.enabled && /Looking Room/i.test(cropMeta.ruleApplied || "")) {
+      if (!isOn("C12")) return { status: "OFF", detail: "Bypassed by user" };
+      if (cropMeta?.enabled && /Looking Room|Lead Room/i.test(cropMeta.ruleApplied || "")) {
         const dir = stats.gazeBiasX >= 0 ? "right" : "left";
-        return { status: "APPLIED", detail: `Opened breathing space ahead of ${dir}-facing gaze` };
+        return { status: "APPLIED", detail: `${isAiCrop ? "AI · " : ""}Opened breathing space ahead of ${dir}-facing gaze` };
       }
+      if (aiTag("C12") && isAiCrop) return { status: "APPLIED", detail: `AI · ${aiTag("C12").action || aiTag("C12").rule}` };
       if (hasPortrait) return { status: "VERIFIED", detail: `Gaze bias ${round2(stats.gazeBiasX)} — comfortable looking room` };
       return { status: "STANDBY", detail: "Applies when a directional portrait gaze is detected" };
     },
@@ -838,6 +869,9 @@ export function evaluateAll57Rules(ctx) {
     },
     L6: () => {
       if (!isOn("L6")) return { status: "OFF", detail: "Bypassed by user" };
+      if (aiFaceDodgeMask && hasPortrait) {
+        return { status: "APPLIED", detail: `AI Bounce Brush (${aiFaceDodgeMask.label}) lifted subject light gently` };
+      }
       if (ops.backlitFaceRescued) {
         return { status: "APPLIED", detail: `Rescued under-lit face (−${signals.faceLumaDeficitEv} EV deficit → soft lift)` };
       }
@@ -848,8 +882,8 @@ export function evaluateAll57Rules(ctx) {
       if (!isOn("L7")) return { status: "OFF", detail: "Bypassed by user" };
       if (isNight) {
         return {
-          status: ops.nightSkyDeepened ? "APPLIED" : "VERIFIED",
-          detail: `Night mode (${Math.round(stats.nightWeight * 100)}%) · sky L=${o.topSkyL}, median Y=${o.p50Y}`,
+          status: ops.nightSkyDeepened || aiTopSkyMask ? "APPLIED" : "VERIFIED",
+          detail: `${aiTopSkyMask ? `AI ${aiTopSkyMask.label} · ` : ""}Night sky L=${o.topSkyL}, median Y=${o.p50Y}`,
         };
       }
       return { status: "STANDBY", detail: `Daylight scene (night weight ${Math.round(stats.nightWeight * 100)}%)` };
@@ -874,7 +908,10 @@ export function evaluateAll57Rules(ctx) {
     },
     W3: () => {
       if (!isOn("W3") || !toggles.m1TrueColor) return { status: "OFF", detail: "Bypassed by user" };
-      return { status: "APPLIED", detail: `Memory-color bands enforced (foliage max C=${o.foliageMaxC}, skin ${o.skinHueDeg}°)` };
+      const hslNote = appliedDarkroom?.hslBands?.length
+        ? ` + AI ${appliedDarkroom.hslBands.length}-band HSL (${appliedDarkroom.hslBands.slice(0, 3).join(", ")})`
+        : "";
+      return { status: "APPLIED", detail: `Memory colors balanced (foliage C=${o.foliageMaxC}, skin ${o.skinHueDeg}°)${hslNote}` };
     },
     W4: () => {
       if (!isOn("W4") || !toggles.m1TrueColor) return { status: "OFF", detail: "Bypassed by user" };
@@ -894,7 +931,10 @@ export function evaluateAll57Rules(ctx) {
     W7: () => {
       if (!isOn("W7")) return { status: "OFF", detail: "Bypassed by user" };
       const notes = signals.paletteNotes.map((p) => `${p.name} ${p.pct}%`).join(", ") || "Neutral";
-      return { status: "VERIFIED", detail: `Top notes: ${notes} (${signals.top3PaletteShare}% disciplined)` };
+      return {
+        status: appliedDarkroom?.hslBands?.length ? "APPLIED" : "VERIFIED",
+        detail: `Top notes: ${notes} (${signals.top3PaletteShare}% disciplined)`,
+      };
     },
     W8: () => {
       if (!isOn("W8") || !toggles.m3NaturalLight) return { status: "OFF", detail: "Bypassed by user" };
@@ -925,6 +965,9 @@ export function evaluateAll57Rules(ctx) {
     },
     T6: () => {
       if (!isOn("T6")) return { status: "OFF", detail: "Bypassed by user" };
+      if (aiTopSkyMask && !isNight) {
+        return { status: "APPLIED", detail: `AI Graduated ND (${aiTopSkyMask.label}) sculpted upper sky & clouds` };
+      }
       if (ops.skyDensityApplied) {
         return { status: "APPLIED", detail: `Graduated Sky ND −0.22 EV above y=${signals.skyHorizonY} (sky ${Math.round(signals.skyCoverage * 100)}%)` };
       }
@@ -960,13 +1003,16 @@ export function evaluateAll57Rules(ctx) {
     },
     D4: () => {
       if (!isOn("D4")) return { status: "OFF", detail: "Bypassed by user" };
+      if (aiBottomAnchorMask) {
+        return { status: "APPLIED", detail: `AI Foreground Anchor (${aiBottomAnchorMask.label}) enhanced 3-plane depth` };
+      }
       if (ops.foregroundAnchored) {
         return { status: "APPLIED", detail: `3-plane depth enhanced (foreground anchor −0.08 EV, spread ${signals.depthLayers.spread})` };
       }
       return { status: "VERIFIED", detail: `Foreground/mid/top L = ${signals.depthLayers.botL}/${signals.depthLayers.midL}/${signals.depthLayers.topL}` };
     },
     D5: () => {
-      if (!isOn("D5") || !toggles.m10DepthFocus) return { status: "OFF", detail: "Bypassed by user" };
+      if (!isOn("D5")) return { status: "OFF", detail: "Bypassed by user" };
       if (appliedDof) {
         return { status: "APPLIED", detail: `Skin-protected optical background softness ${Math.round(appliedDof.blurStrength)}` };
       }
@@ -1022,6 +1068,9 @@ export function evaluateAll57Rules(ctx) {
     P8: () => {
       if (!isOn("P8")) return { status: "OFF", detail: "Bypassed by user" };
       if (!hasPortrait) return { status: "STANDBY", detail: "No portrait face detected" };
+      if (aiFaceDodgeMask) {
+        return { status: "APPLIED", detail: `AI soft bounce catchlight (${aiFaceDodgeMask.label}) applied` };
+      }
       return {
         status: ops.backlitFaceRescued ? "APPLIED" : "VERIFIED",
         detail: ops.backlitFaceRescued ? "Soft face catchlight bounce applied" : "Front/side light balanced cleanly on face",
@@ -1035,10 +1084,18 @@ export function evaluateAll57Rules(ctx) {
       status: "VERIFIED",
       detail: `Subject acutance ${signals.subjectAcutance} (${signals.subjectAcutance >= signals.bgAcutance * 0.9 ? "crisp focus" : "wide depth"})`,
     }),
-    S4: () => ({
-      status: signals.warmCoolBalance >= 0.25 ? "APPLIED" : "VERIFIED",
-      detail: signals.warmCoolBalance >= 0.25 ? `Warm-vs-cool dual-light story intact (balance ${signals.warmCoolBalance})` : `Single-light mood (${Math.round(stats.cctKelvin)}K) preserved`,
-    }),
+    S4: () => {
+      if (appliedDarkroom?.colorGrade) {
+        return {
+          status: "APPLIED",
+          detail: `AI Split-Tone grade (Sh ${appliedDarkroom.colorGrade.shadowsStrength} / Hi ${appliedDarkroom.colorGrade.highlightsStrength}) + dual-light story`,
+        };
+      }
+      return {
+        status: signals.warmCoolBalance >= 0.25 ? "APPLIED" : "VERIFIED",
+        detail: signals.warmCoolBalance >= 0.25 ? `Warm-vs-cool dual-light story intact (balance ${signals.warmCoolBalance})` : `Single-light mood (${Math.round(stats.cctKelvin)}K) preserved`,
+      };
+    },
     S5: () => ({ status: "VERIFIED", detail: "Environmental context readable (background dim capped ≤0.25 EV)" }),
     S6: () => ({ status: "VERIFIED", detail: `Anti-Instagram caps enforced (uplift ${metrics.chromaUpliftPct}%, clip ${metrics.newClipPct}%)` }),
   };
