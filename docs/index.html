@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ClickPro — True Color Camera for Android</title>
+  <style>
+    :root { --bg: #0e1015; --surface: #171b24; --text: #eef1f6; --muted: #9aa3b2; --gold: #f2d080; --border: #262c3a; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+    main { max-width: 920px; margin: 0 auto; padding: 56px 24px 80px; }
+    .hero { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
+    .hero img { width: 96px; height: 96px; border-radius: 22px; }
+    h1 { font-size: 40px; margin: 0; }
+    .tag { color: var(--gold); font-size: 18px; margin: 6px 0 0; }
+    .banner { width: 100%; border-radius: 20px; margin: 32px 0; border: 1px solid var(--border); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin: 28px 0; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 20px; }
+    .card h3 { margin: 0 0 8px; color: var(--gold); font-size: 16px; }
+    .card p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.55; }
+    .links { margin-top: 32px; display: flex; gap: 16px; flex-wrap: wrap; }
+    .btn { display: inline-block; padding: 12px 22px; border-radius: 999px; font-weight: 600; text-decoration: none; }
+    .btn-primary { background: var(--gold); color: #111; }
+    .btn-secondary { border: 1px solid var(--border); color: var(--text); }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="hero">
+      <img src="play-store/assets/icon_512x512.png" alt="ClickPro icon" />
+      <div>
+        <h1>ClickPro</h1>
+        <p class="tag">True color, straight from the shutter. Zero editing.</p>
+      </div>
+    </div>
+    <img class="banner" src="play-store/assets/feature_graphic_1024x500.png" alt="ClickPro feature banner" />
+    <div class="grid">
+      <div class="card">
+        <h3>Kills the Grey HDR Veil</h3>
+        <p>Linear-light OKLab color science restores rich blacks, luminous highlights, and vivid natural color—never milky grey, never fake neon.</p>
+      </div>
+      <div class="card">
+        <h3>Built-In Photography Rules</h3>
+        <p>Auto-levels tilted horizons, protects all skin tones (Fitzpatrick I–VI), guides Looking Room and Rule of Thirds quietly, and keeps every detail crisp.</p>
+      </div>
+      <div class="card">
+        <h3>Seamless Google Photos Flow</h3>
+        <p>Saves straight into your camera roll (<code>DCIM/Camera</code>) with 1-tap <em>Edit in Photos</em>, optional auto-handoff, and instant Before/After comparison.</p>
+      </div>
+      <div class="card">
+        <h3>100% On-Device &amp; Private</h3>
+        <p>No ads, no accounts, no cloud tracking. Every pixel stays strictly on your phone.</p>
+      </div>
+    </div>
+    <div class="links">
+      <a class="btn btn-primary" href="privacy-policy.html">Privacy Policy</a>
+      <a class="btn btn-secondary" href="https://github.com/abhayprakash/clickpro-camera">GitHub Repository</a>
+    </div>
+  </main>
+</body>
+</html>

@@ -1,0 +1,34 @@
+{
+  "iteration": "iter6",
+  "gate": {
+    "maxAllowedMeanDeltaE00": 1.000,
+    "maxAllowedP99DeltaE00": 2.500,
+    "maxAllowedMeanDeltaEOk": 0.0060,
+    "observedAvgMeanDeltaE00": 0.4387,
+    "observedMaxMeanDeltaE00": 0.5739,
+    "observedMaxP99DeltaE00": 2.0899,
+    "observedAvgMeanDeltaEOk": 0.003307,
+    "observedMaxMeanDeltaEOk": 0.004719,
+    "passed": true
+  },
+  "pairs": [
+    {"photo": "01_portrait_cafe.jpg", "look": "True Bright", "meanDeltaE00": 0.4235, "p99DeltaE00": 1.4785, "maxDeltaE00": 4.4870, "meanDeltaEOk": 0.003239, "p99DeltaEOk": 0.014107, "pixels": 995328},
+    {"photo": "01_portrait_cafe.jpg", "look": "Golden", "meanDeltaE00": 0.3885, "p99DeltaE00": 1.2903, "maxDeltaE00": 3.7835, "meanDeltaEOk": 0.002838, "p99DeltaEOk": 0.011995, "pixels": 995328},
+    {"photo": "01_portrait_cafe.jpg", "look": "Crisp", "meanDeltaE00": 0.5197, "p99DeltaE00": 1.9376, "maxDeltaE00": 3.9605, "meanDeltaEOk": 0.004291, "p99DeltaEOk": 0.019087, "pixels": 995328},
+    {"photo": "02_coastal_sunset.jpg", "look": "True Bright", "meanDeltaE00": 0.3692, "p99DeltaE00": 1.3748, "maxDeltaE00": 2.8075, "meanDeltaEOk": 0.002426, "p99DeltaEOk": 0.013106, "pixels": 995328},
+    {"photo": "02_coastal_sunset.jpg", "look": "Golden", "meanDeltaE00": 0.3503, "p99DeltaE00": 1.2268, "maxDeltaE00": 2.4556, "meanDeltaEOk": 0.002156, "p99DeltaEOk": 0.011219, "pixels": 995328},
+    {"photo": "02_coastal_sunset.jpg", "look": "Crisp", "meanDeltaE00": 0.4405, "p99DeltaE00": 1.7672, "maxDeltaE00": 3.5755, "meanDeltaEOk": 0.003202, "p99DeltaEOk": 0.017501, "pixels": 995328},
+    {"photo": "03_street_alley.jpg", "look": "True Bright", "meanDeltaE00": 0.4304, "p99DeltaE00": 1.5274, "maxDeltaE00": 2.7781, "meanDeltaEOk": 0.003194, "p99DeltaEOk": 0.014374, "pixels": 995328},
+    {"photo": "03_street_alley.jpg", "look": "Golden", "meanDeltaE00": 0.3869, "p99DeltaE00": 1.3311, "maxDeltaE00": 4.4624, "meanDeltaEOk": 0.002744, "p99DeltaEOk": 0.012523, "pixels": 995328},
+    {"photo": "03_street_alley.jpg", "look": "Crisp", "meanDeltaE00": 0.5293, "p99DeltaE00": 1.9921, "maxDeltaE00": 5.5690, "meanDeltaEOk": 0.004237, "p99DeltaEOk": 0.019535, "pixels": 995328},
+    {"photo": "04_backlit_portrait.jpg", "look": "True Bright", "meanDeltaE00": 0.4671, "p99DeltaE00": 1.5636, "maxDeltaE00": 2.9753, "meanDeltaEOk": 0.003549, "p99DeltaEOk": 0.014584, "pixels": 995328},
+    {"photo": "04_backlit_portrait.jpg", "look": "Golden", "meanDeltaE00": 0.4255, "p99DeltaE00": 1.3812, "maxDeltaE00": 4.1720, "meanDeltaEOk": 0.003087, "p99DeltaEOk": 0.013020, "pixels": 995328},
+    {"photo": "04_backlit_portrait.jpg", "look": "Crisp", "meanDeltaE00": 0.5739, "p99DeltaE00": 2.0899, "maxDeltaE00": 3.8156, "meanDeltaEOk": 0.004719, "p99DeltaEOk": 0.019961, "pixels": 995328},
+    {"photo": "05_food_brunch.jpg", "look": "True Bright", "meanDeltaE00": 0.3907, "p99DeltaE00": 1.3557, "maxDeltaE00": 2.7248, "meanDeltaEOk": 0.002791, "p99DeltaEOk": 0.012940, "pixels": 995328},
+    {"photo": "05_food_brunch.jpg", "look": "Golden", "meanDeltaE00": 0.3615, "p99DeltaE00": 1.2018, "maxDeltaE00": 2.4400, "meanDeltaEOk": 0.002465, "p99DeltaEOk": 0.010863, "pixels": 995328},
+    {"photo": "05_food_brunch.jpg", "look": "Crisp", "meanDeltaE00": 0.4820, "p99DeltaE00": 1.7798, "maxDeltaE00": 3.5867, "meanDeltaEOk": 0.003699, "p99DeltaEOk": 0.017127, "pixels": 995328},
+    {"photo": "06_night_alley.jpg", "look": "True Bright", "meanDeltaE00": 0.4297, "p99DeltaE00": 1.4892, "maxDeltaE00": 5.9497, "meanDeltaEOk": 0.003395, "p99DeltaEOk": 0.014337, "pixels": 995328},
+    {"photo": "06_night_alley.jpg", "look": "Golden", "meanDeltaE00": 0.3977, "p99DeltaE00": 1.3050, "maxDeltaE00": 4.4835, "meanDeltaEOk": 0.002986, "p99DeltaEOk": 0.012342, "pixels": 995328},
+    {"photo": "06_night_alley.jpg", "look": "Crisp", "meanDeltaE00": 0.5295, "p99DeltaE00": 1.9563, "maxDeltaE00": 6.1870, "meanDeltaEOk": 0.004509, "p99DeltaEOk": 0.019440, "pixels": 995328}
+  ]
+}

@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ClickPro</string>
+
+    <!-- Camera Permission -->
+    <string name="permission_camera_message">ClickPro needs your camera to capture every moment in true, natural light.</string>
+    <string name="permission_camera_action">Allow camera</string>
+    <string name="permission_camera_settings">Open settings</string>
+
+    <!-- Minimal Viewfinder Controls -->
+    <string name="cd_shutter">Take photo</string>
+    <string name="cd_flip_camera">Switch camera</string>
+    <string name="cd_last_photo">View last photo</string>
+    <string name="cd_brilliance">Adjust brightness</string>
+    <string name="cd_workflow_toggle">Switch capture workflow</string>
+    <string name="cd_flash_off">Flash off</string>
+    <string name="cd_flash_auto">Flash auto</string>
+    <string name="cd_flash_on">Flash on</string>
+
+    <!-- Calm Workflow Pill (Auto save vs Google Photos auto-handoff) -->
+    <string name="workflow_auto">Auto</string>
+    <string name="workflow_photos">Photos</string>
+
+    <!-- Whisper-Quiet Live Coaching Cues (closed vocabulary, strictly <= 2 words) -->
+    <string name="cue_level">Level</string>
+    <string name="cue_more_light">More light</string>
+    <string name="cue_clean_frame">Clean frame</string>
+    <string name="cue_hold_steady">Hold steady</string>
+    <string name="cue_room_ahead">Room ahead</string>
+
+    <!-- Natural Looks -->
+    <string name="look_true_bright">True Bright</string>
+    <string name="look_golden">Golden</string>
+    <string name="look_crisp">Crisp</string>
+
+    <!-- Last-Photo Review (NEVER shown on live viewfinder) -->
+    <string name="review_rules_applied">Rules applied</string>
+    <string name="review_captured_naturally">Captured naturally</string>
+    <string name="review_original">Original</string>
+    <string name="review_clickpro">ClickPro</string>
+    <string name="review_adjust">Adjust</string>
+    <string name="review_edit_in_photos">Edit in Photos</string>
+    <string name="review_view_in_photos">Open in Photos</string>
+    <string name="cd_compare_divider">Compare before and after</string>
+    <string name="cd_back">Back to camera</string>
+    <string name="cd_share">Share photo</string>
+    <string name="cd_delete">Delete photo</string>
+    <string name="share_chooser_title">Share photo</string>
+
+    <!-- Google Photos-Style Adjustment Controls (strictly in Review Adjust drawer) -->
+    <string name="adjust_tab_lighting">Lighting</string>
+    <string name="adjust_tab_color">Color</string>
+    <string name="adjust_tab_detail">Detail</string>
+    <string name="adjust_brightness">Brightness</string>
+    <string name="adjust_contrast">Contrast</string>
+    <string name="adjust_black_point">Black point</string>
+    <string name="adjust_white_point">White point</string>
+    <string name="adjust_highlights">Highlights</string>
+    <string name="adjust_shadows">Shadows</string>
+    <string name="adjust_vignette">Vignette</string>
+    <string name="adjust_saturation">Saturation</string>
+    <string name="adjust_warmth">Warmth</string>
+    <string name="adjust_tint">Tint</string>
+    <string name="adjust_skin_tone">Skin tone</string>
+    <string name="adjust_blue_tone">Blue tone</string>
+    <string name="adjust_pop">Pop</string>
+    <string name="adjust_straighten">Straighten</string>
+    <string name="adjust_reset">Reset</string>
+    <string name="adjust_save">Save</string>
+    <string name="adjust_saving">Saving…</string>
+    <string name="adjust_saved">Saved to Photos</string>
+    <string name="adjust_auto_badge">ClickPro auto</string>
+
+    <!-- Calm Status & Error Messages -->
+    <string name="info_photos_fallback">Google Photos not installed. Opening another editor.</string>
+    <string name="error_no_editor">No photo editor is available on this device.</string>
+    <string name="error_camera_unavailable">Camera could not be started.</string>
+    <string name="error_camera_busy">Camera is busy right now. Try again in a moment.</string>
+    <string name="error_permission_needed">Camera access is needed to take photos.</string>
+    <string name="error_storage_full">Storage is full. Free up space to save photos.</string>
+    <string name="error_memory_low">Device memory is low. Try taking the photo again.</string>
+    <string name="error_capture_failed">Could not take that photo. Try again.</string>
+    <string name="error_save_failed">Could not save photo to your library.</string>
+    <string name="error_delete_failed">Could not delete photo.</string>
+</resources>

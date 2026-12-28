@@ -1,0 +1,144 @@
+{
+  "iteration": "iter2",
+  "look": "True Bright",
+  "reports": {
+    "01_portrait_cafe.jpg": {
+      "horizonAngleDeg": 0.00,
+      "rules": [
+        {"id": "M1", "label": "True color", "strength": 0.941},
+        {"id": "M2", "label": "Deep blacks", "strength": 1.000},
+        {"id": "M3", "label": "Natural light", "strength": 0.278},
+        {"id": "M4", "label": "Skin protected", "strength": 1.000},
+        {"id": "M5", "label": "Crisp detail", "strength": 0.700}
+      ],
+      "sceneSummary": {
+        "p1_L": 0.2590,
+        "p50_L": 0.5248,
+        "p95_L": 0.7666,
+        "p99_L": 0.8484,
+        "mean_C": 0.0352,
+        "night_weight": 0.0000,
+        "cct_kelvin": 6045.1533,
+        "duv": 0.0016,
+        "skin_coverage": 0.3912,
+        "detected_horizon_deg": 0.0000,
+        "applied_horizon_deg": 0.0000
+      }
+    },
+    "02_coastal_sunset.jpg": {
+      "horizonAngleDeg": -3.61,
+      "rules": [
+        {"id": "M1", "label": "True color", "strength": 0.622},
+        {"id": "M2", "label": "Deep blacks", "strength": 0.457},
+        {"id": "M3", "label": "Natural light", "strength": 1.000},
+        {"id": "M5", "label": "Crisp detail", "strength": 0.700},
+        {"id": "M6", "label": "Horizon leveled", "strength": 0.803}
+      ],
+      "sceneSummary": {
+        "p1_L": 0.1655,
+        "p50_L": 0.6457,
+        "p95_L": 0.8409,
+        "p99_L": 0.9298,
+        "mean_C": 0.0229,
+        "night_weight": 0.0000,
+        "cct_kelvin": 6766.1343,
+        "duv": 0.0022,
+        "skin_coverage": 0.0071,
+        "detected_horizon_deg": -3.6130,
+        "applied_horizon_deg": 3.6130
+      }
+    },
+    "03_street_alley.jpg": {
+      "horizonAngleDeg": 0.00,
+      "rules": [
+        {"id": "M1", "label": "True color", "strength": 0.941},
+        {"id": "M2", "label": "Deep blacks", "strength": 0.378},
+        {"id": "M3", "label": "Natural light", "strength": 0.263},
+        {"id": "M4", "label": "Skin protected", "strength": 0.848},
+        {"id": "M5", "label": "Crisp detail", "strength": 0.700}
+      ],
+      "sceneSummary": {
+        "p1_L": 0.1708,
+        "p50_L": 0.5207,
+        "p95_L": 0.9093,
+        "p99_L": 0.9372,
+        "mean_C": 0.0308,
+        "night_weight": 0.0000,
+        "cct_kelvin": 5623.9702,
+        "duv": 0.0005,
+        "skin_coverage": 0.1018,
+        "detected_horizon_deg": 0.0000,
+        "applied_horizon_deg": 0.0000
+      }
+    },
+    "04_backlit_portrait.jpg": {
+      "horizonAngleDeg": 0.00,
+      "rules": [
+        {"id": "M1", "label": "True color", "strength": 0.941},
+        {"id": "M2", "label": "Deep blacks", "strength": 1.000},
+        {"id": "M3", "label": "Natural light", "strength": 0.251},
+        {"id": "M4", "label": "Skin protected", "strength": 0.993},
+        {"id": "M5", "label": "Crisp detail", "strength": 0.700}
+      ],
+      "sceneSummary": {
+        "p1_L": 0.2701,
+        "p50_L": 0.5525,
+        "p95_L": 0.8016,
+        "p99_L": 0.9471,
+        "mean_C": 0.0359,
+        "night_weight": 0.0000,
+        "cct_kelvin": 5800.3408,
+        "duv": 0.0012,
+        "skin_coverage": 0.1192,
+        "detected_horizon_deg": 0.0000,
+        "applied_horizon_deg": 0.0000
+      }
+    },
+    "05_food_brunch.jpg": {
+      "horizonAngleDeg": 0.00,
+      "rules": [
+        {"id": "M1", "label": "True color", "strength": 0.941},
+        {"id": "M2", "label": "Deep blacks", "strength": 0.326},
+        {"id": "M3", "label": "Natural light", "strength": 0.310},
+        {"id": "M4", "label": "Skin protected", "strength": 0.291},
+        {"id": "M5", "label": "Crisp detail", "strength": 0.700}
+      ],
+      "sceneSummary": {
+        "p1_L": 0.1632,
+        "p50_L": 0.5868,
+        "p95_L": 0.8362,
+        "p99_L": 0.9038,
+        "mean_C": 0.0277,
+        "night_weight": 0.0000,
+        "cct_kelvin": 5968.6069,
+        "duv": 0.0020,
+        "skin_coverage": 0.0349,
+        "detected_horizon_deg": 0.0000,
+        "applied_horizon_deg": 0.0000
+      }
+    },
+    "06_night_alley.jpg": {
+      "horizonAngleDeg": 0.00,
+      "rules": [
+        {"id": "M1", "label": "True color", "strength": 0.532},
+        {"id": "M2", "label": "Deep blacks", "strength": 0.552},
+        {"id": "M3", "label": "Natural light", "strength": 0.061},
+        {"id": "M4", "label": "Skin protected", "strength": 1.000},
+        {"id": "M5", "label": "Crisp detail", "strength": 0.700}
+      ],
+      "sceneSummary": {
+        "p1_L": 0.1766,
+        "p50_L": 0.4426,
+        "p95_L": 0.7660,
+        "p99_L": 0.9261,
+        "mean_C": 0.0368,
+        "night_weight": 0.8845,
+        "cct_kelvin": 5579.1333,
+        "duv": -0.0030,
+        "skin_coverage": 0.1401,
+        "detected_horizon_deg": 0.0000,
+        "applied_horizon_deg": 0.0000
+      }
+    }
+  }
+}

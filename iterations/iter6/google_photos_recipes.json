@@ -1,0 +1,138 @@
+{
+  "iteration": "iter6",
+  "look": "True Bright",
+  "recipes": {
+    "01_portrait_cafe.jpg": {
+      "lighting": {
+        "brightness": 8,
+        "contrast": 50,
+        "blackPoint": 38,
+        "whitePoint": 38,
+        "highlights": 15,
+        "shadows": -20,
+        "vignette": 27
+      },
+      "color": {
+        "saturation": 28,
+        "warmth": 3,
+        "tint": 3,
+        "skinTone": 26,
+        "blueTone": 0
+      },
+      "detailAndGeometry": {
+        "pop": 24,
+        "straightenDeg": 0.00
+      }
+    },
+    "02_coastal_sunset.jpg": {
+      "lighting": {
+        "brightness": 11,
+        "contrast": 11,
+        "blackPoint": 18,
+        "whitePoint": 0,
+        "highlights": 8,
+        "shadows": -15,
+        "vignette": 10
+      },
+      "color": {
+        "saturation": 28,
+        "warmth": 27,
+        "tint": 5,
+        "skinTone": 0,
+        "blueTone": 16
+      },
+      "detailAndGeometry": {
+        "pop": 24,
+        "straightenDeg": 3.61
+      }
+    },
+    "03_street_alley.jpg": {
+      "lighting": {
+        "brightness": 36,
+        "contrast": 29,
+        "blackPoint": 13,
+        "whitePoint": 0,
+        "highlights": 7,
+        "shadows": 3,
+        "vignette": 27
+      },
+      "color": {
+        "saturation": 28,
+        "warmth": 3,
+        "tint": 0,
+        "skinTone": 20,
+        "blueTone": 0
+      },
+      "detailAndGeometry": {
+        "pop": 24,
+        "straightenDeg": 0.00
+      }
+    },
+    "04_backlit_portrait.jpg": {
+      "lighting": {
+        "brightness": 7,
+        "contrast": 50,
+        "blackPoint": 40,
+        "whitePoint": 0,
+        "highlights": 5,
+        "shadows": -23,
+        "vignette": 27
+      },
+      "color": {
+        "saturation": 28,
+        "warmth": 3,
+        "tint": 1,
+        "skinTone": 33,
+        "blueTone": 0
+      },
+      "detailAndGeometry": {
+        "pop": 24,
+        "straightenDeg": 0.00
+      }
+    },
+    "05_food_brunch.jpg": {
+      "lighting": {
+        "brightness": 25,
+        "contrast": 21,
+        "blackPoint": 14,
+        "whitePoint": 17,
+        "highlights": 11,
+        "shadows": -1,
+        "vignette": 10
+      },
+      "color": {
+        "saturation": 28,
+        "warmth": 4,
+        "tint": 5,
+        "skinTone": 0,
+        "blueTone": 0
+      },
+      "detailAndGeometry": {
+        "pop": 24,
+        "straightenDeg": 0.00
+      }
+    },
+    "06_night_alley.jpg": {
+      "lighting": {
+        "brightness": -12,
+        "contrast": 19,
+        "blackPoint": 22,
+        "whitePoint": 0,
+        "highlights": 1,
+        "shadows": -10,
+        "vignette": 27
+      },
+      "color": {
+        "saturation": 28,
+        "warmth": 0,
+        "tint": -2,
+        "skinTone": 19,
+        "blueTone": 33
+      },
+      "detailAndGeometry": {
+        "pop": 24,
+        "straightenDeg": 0.00
+      }
+    }
+  }
+}

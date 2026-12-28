@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ClickPro — Privacy Policy</title>
+  <style>
+    :root {
+      --bg: #0e1015;
+      --surface: #171b24;
+      --text: #eef1f6;
+      --muted: #9aa3b2;
+      --gold: #f2d080;
+      --border: #262c3a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+    }
+    main {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 48px 24px 80px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 4px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--gold);
+      color: var(--gold);
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 16px;
+    }
+    h1 { font-size: 32px; margin: 0 0 8px; }
+    h2 { font-size: 20px; margin: 32px 0 10px; color: var(--gold); }
+    p, li { color: var(--text); }
+    .meta { color: var(--muted); font-size: 14px; margin-bottom: 28px; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px 24px;
+      margin: 24px 0;
+    }
+    a { color: var(--gold); }
+    footer { margin-top: 48px; padding-top: 20px; border-top: 1px solid var(--border); color: var(--muted); font-size: 13px; }
+  </style>
+</head>
+<body>
+  <main>
+    <span class="badge">ClickPro · Privacy Policy</span>
+    <h1>ClickPro Privacy Policy</h1>
+    <p class="meta">Effective Date: December 27, 2026 · Package ID: <code>com.abhayprakash.clickpro</code></p>
+
+    <div class="card">
+      <strong>Short version:</strong> ClickPro processes every photograph 100% locally on your Android device. We do not collect, transmit, store, sell, or share any personal data, photos, usage analytics, or device identifiers.
+    </div>
+
+    <h2>1. Information We Collect</h2>
+    <p><strong>None.</strong> ClickPro does not require an account, does not contain advertisements, does not integrate third-party tracking or analytics SDKs, and never transmits your photos or personal information to any developer server.</p>
+
+    <h2>2. Camera &amp; Storage Permissions</h2>
+    <ul>
+      <li><strong>Camera (<code>android.permission.CAMERA</code>):</strong> Used solely to display the live camera preview and capture photographs when you tap the shutter button. Live camera frames are processed in real time in device memory and are never recorded or uploaded.</li>
+      <li><strong>Photo Storage (Android MediaStore):</strong> Captured photographs are saved directly to your device's camera roll (<code>DCIM/Camera</code> or <code>DCIM/ClickPro</code>) using Android Scoped Storage so they appear immediately in your gallery and Google Photos. On Android 9 (API 28) and earlier, <code>WRITE_EXTERNAL_STORAGE</code> is used exclusively to save captured photos.</li>
+      <li><strong>App-Private Temporary Comparison Files:</strong> ClickPro keeps a small bounded cache (up to 20 most recent captures) in your device's app-private storage to power the instant Before/After comparison wipe and Adjust controls in Review. Deleting a photo from Review deletes both the saved photo and its temporary comparison file.</li>
+    </ul>
+
+    <h2>3. Google Photos &amp; Sharing Integration</h2>
+    <p>When you choose to tap <em>Edit in Photos</em>, <em>Open in Photos</em>, <em>Share</em>, or enable automatic handoff to Google Photos, ClickPro invokes standard Android system intents (<code>ACTION_EDIT</code>, <code>ACTION_VIEW</code>, <code>ACTION_SEND</code>) on your device to hand the locally saved photograph directly to Google Photos or the app you choose. Once handed off, any cloud backup or editing inside Google Photos is governed by your Google Account settings and Google's Privacy Policy.</p>
+
+    <h2>4. Data Retention &amp; Deletion</h2>
+    <p>Because ClickPro stores everything strictly on your own device and operates without servers, you remain in complete control of your photos at all times. You can delete individual photos directly from Review or your phone's gallery, or uninstall ClickPro to remove all app-private files and preferences.</p>
+
+    <h2>5. Children's Privacy</h2>
+    <p>ClickPro does not knowingly collect personal information from anyone, including children under 13.</p>
+
+    <h2>6. Changes to This Policy</h2>
+    <p>If ClickPro's privacy practices ever change in a future update, we will update this page with a new effective date before releasing the update on Google Play.</p>
+
+    <h2>7. Contact</h2>
+    <p>If you have questions about ClickPro or this Privacy Policy, please reach out via the developer support link on the Google Play listing or open an issue on <a href="https://github.com/abhayprakash/clickpro-camera">github.com/abhayprakash/clickpro-camera</a>.</p>
+
+    <footer>&copy; 2026 Abhay Prakash · ClickPro Camera</footer>
+  </main>
+</body>
+</html>
