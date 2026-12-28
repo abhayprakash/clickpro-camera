@@ -1,0 +1,2587 @@
+/**
+ * ClickPro — Exact Linear-Light OKLab / OKLCh Computational Photography Engine (ES Module)
+ *
+ * Faithful JavaScript port of `:color-engine` (`DaylightEngine`, `SceneAnalyzer`,
+ * `AtmosphericWhiteBalance`, `ToneCurve`, `LocalClarity`, `SubjectSeparation`,
+ * `SkinProtection`, `PerceptualColor`, `GamutMap`, `HorizonLeveler`, `GooglePhotosAdjuster`).
+ *
+ * 100% deterministic, zero AI/cloud calls, zero external dependencies.
+ * Verified against Kotlin `:color-engine` by `tests/verify-parity.mjs`.
+ */
+
+const PI = Math.PI;
+const RAD_TO_DEG = 180.0 / PI;
+const DEG_TO_RAD = PI / 180.0;
+
+const REC709_R = 0.2126729;
+const REC709_G = 0.7151522;
+const REC709_B = 0.0721750;
+
+function clamp(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function lerp(a, b, t) {
+  return a + (b - a) * t;
+}
+
+function smoothstep(edge0, edge1, x) {
+  const denom = edge1 - edge0;
+  if (Math.abs(denom) < 1e-7) return x >= edge1 ? 1.0 : 0.0;
+  const t = clamp((x - edge0) / denom, 0.0, 1.0);
+  return t * t * (3.0 - 2.0 * t);
+}
+
+function angleDiffDeg(h1Deg, h2Deg) {
+  let diff = Math.abs(h1Deg - h2Deg) % 360.0;
+  if (diff > 180.0) diff = 360.0 - diff;
+  return diff;
+}
+
+function round3(v) {
+  return Math.round(v * 1000.0) / 1000.0;
+}
+
+// ---------------------------------------------------------------------------
+// ColorSpace (IEC 61966-2-1 sRGB <-> Linear RGB <-> OKLab / OKLCh / Planckian)
+// ---------------------------------------------------------------------------
+
+function srgbToLinear(u) {
+  if (!Number.isFinite(u) || u <= 0.0) return 0.0;
+  if (u >= 1.0) return 1.0;
+  return u <= 0.04045 ? u / 12.92 : Math.pow((u + 0.055) / 1.055, 2.4);
+}
+
+function linearToSrgb(uLin) {
+  if (!Number.isFinite(uLin) || uLin <= 0.0) return 0.0;
+  if (uLin >= 1.0) return 1.0;
+  return uLin <= 0.0031308
+    ? 12.92 * uLin
+    : clamp(1.055 * Math.pow(uLin, 1.0 / 2.4) - 0.055, 0.0, 1.0);
+}
+
+const SRGB8_TO_LINEAR = new Float32Array(256);
+for (let i = 0; i < 256; i++) {
+  SRGB8_TO_LINEAR[i] = srgbToLinear(i / 255.0);
+}
+
+const OETF_LUT_SIZE = 8192;
+const LINEAR_TO_SRGB_LUT = new Float32Array(OETF_LUT_SIZE + 1);
+for (let i = 0; i <= OETF_LUT_SIZE; i++) {
+  LINEAR_TO_SRGB_LUT[i] = linearToSrgb(i / OETF_LUT_SIZE);
+}
+
+function linearToSrgb8(uLin) {
+  if (!Number.isFinite(uLin) || uLin <= 0.0) return 0;
+  if (uLin >= 1.0) return 255;
+  let srgb;
+  if (uLin <= 0.0031308) {
+    srgb = 12.92 * uLin;
+  } else {
+    const scaled = uLin * OETF_LUT_SIZE;
+    const i0 = clamp(scaled | 0, 0, OETF_LUT_SIZE - 1);
+    const frac = scaled - i0;
+    const v0 = LINEAR_TO_SRGB_LUT[i0];
+    srgb = v0 + frac * (LINEAR_TO_SRGB_LUT[i0 + 1] - v0);
+  }
+  return clamp((srgb * 255.0 + 0.5) | 0, 0, 255);
+}
+
+// Reusable scratch slots to avoid per-pixel heap allocations
+const _lab = { l: 0, a: 0, b: 0 };
+const _rgb = { r: 0, g: 0, b: 0 };
+const _percep = { l: 0, a: 0, b: 0, skinWeight: 0 };
+const _skin = { l: 0, a: 0, b: 0, skinWeight: 0 };
+
+function linearSrgbToOklabInto(r, g, b, out) {
+  const l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b;
+  const m = 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b;
+  const s = 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b;
+  const lc = Math.cbrt(l);
+  const mc = Math.cbrt(m);
+  const sc = Math.cbrt(s);
+  out.l = 0.2104542553 * lc + 0.7936177850 * mc - 0.0040720468 * sc;
+  out.a = 1.9779984951 * lc - 2.4285922050 * mc + 0.4505937099 * sc;
+  out.b = 0.0259040371 * lc + 0.7827717662 * mc - 0.8086757660 * sc;
+  return out;
+}
+
+function linearSrgbToOklabL(r, g, b) {
+  const l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b;
+  const m = 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b;
+  const s = 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b;
+  return 0.2104542553 * Math.cbrt(l) + 0.7936177850 * Math.cbrt(m) - 0.0040720468 * Math.cbrt(s);
+}
+
+function oklabToLinearSrgbInto(l, a, b, out) {
+  const lc = l + 0.3963377774 * a + 0.2158037573 * b;
+  const mc = l - 0.1055613458 * a - 0.0638541728 * b;
+  const sc = l - 0.0894841775 * a - 1.2914855480 * b;
+  const lLin = lc * lc * lc;
+  const mLin = mc * mc * mc;
+  const sLin = sc * sc * sc;
+  out.r = +4.0767416621 * lLin - 3.3077115913 * mLin + 0.2309699292 * sLin;
+  out.g = -1.2684380046 * lLin + 2.6097574011 * mLin - 0.3413193965 * sLin;
+  out.b = -0.0041960863 * lLin - 0.7034186147 * mLin + 1.7076147010 * sLin;
+  return out;
+}
+
+function hueFromAB(a, b, c) {
+  if (c < 1e-7) return 0.0;
+  const raw = Math.atan2(b, a) * RAD_TO_DEG;
+  return ((raw % 360.0) + 360.0) % 360.0;
+}
+
+function estimateIlluminantCctDuv(rLin, gLin, bLin) {
+  const r = Math.max(0.0, rLin);
+  const g = Math.max(0.0, gLin);
+  const b = Math.max(0.0, bLin);
+  const xCap = 0.4124564 * r + 0.3575761 * g + 0.1804375 * b;
+  const yCap = 0.2126729 * r + 0.7151522 * g + 0.0721750 * b;
+  const zCap = 0.0193339 * r + 0.1191920 * g + 0.9503041 * b;
+  const sumXyz = xCap + yCap + zCap;
+  const denomUcs = xCap + 15.0 * yCap + 3.0 * zCap;
+  if (sumXyz < 1e-7 || denomUcs < 1e-7) {
+    return { cctKelvin: 6504.0, duv: 0.0 };
+  }
+  const x = xCap / sumXyz;
+  const y = yCap / sumXyz;
+  let mcDenom = 0.1858 - y;
+  if (Math.abs(mcDenom) < 1e-6) mcDenom = 1e-6;
+  const n = (x - 0.3320) / mcDenom;
+  const cct = clamp(449.0 * n * n * n + 3525.0 * n * n + 6823.3 * n + 5520.33, 2000.0, 15000.0);
+  const u = (4.0 * xCap) / denomUcs;
+  const v = (6.0 * yCap) / denomUcs;
+  const t = cct;
+  const t2 = t * t;
+  const up =
+    (0.860117757 + 1.54118254e-4 * t + 1.28641212e-7 * t2) /
+    (1.0 + 8.42420235e-4 * t + 7.08145163e-7 * t2);
+  const vp =
+    (0.317398726 + 4.22806245e-5 * t + 4.20481691e-8 * t2) /
+    (1.0 - 2.89741816e-5 * t + 1.61456053e-7 * t2);
+  const du = u - up;
+  const dv = v - vp;
+  const sign = dv >= 0.0 ? 1.0 : -1.0;
+  return { cctKelvin: cct, duv: sign * Math.sqrt(du * du + dv * dv) };
+}
+
+// ---------------------------------------------------------------------------
+// LookParams
+// ---------------------------------------------------------------------------
+
+export const LOOKS = Object.freeze({
+  TRUE_BRIGHT: Object.freeze({
+    look: "TRUE_BRIGHT",
+    label: "True Bright",
+    wbWarmBias: 0.0,
+    midtoneLiftOffset: 0.0,
+    contrastSlopeDelta: 0.0,
+    clarityStrength: 0.28,
+    vibranceStrength: 0.58,
+    highlightWarmth: 0.0,
+    blackTargetDay: 0.062,
+    blackTargetNight: 0.048,
+    chromaCap: 0.28,
+  }),
+  GOLDEN: Object.freeze({
+    look: "GOLDEN",
+    label: "Golden",
+    wbWarmBias: 0.024,
+    midtoneLiftOffset: 0.011,
+    contrastSlopeDelta: -0.02,
+    clarityStrength: 0.24,
+    vibranceStrength: 0.58,
+    highlightWarmth: 0.012,
+    blackTargetDay: 0.062,
+    blackTargetNight: 0.048,
+    chromaCap: 0.28,
+  }),
+  CRISP: Object.freeze({
+    look: "CRISP",
+    label: "Crisp",
+    wbWarmBias: -0.026,
+    midtoneLiftOffset: 0.003,
+    contrastSlopeDelta: 0.11,
+    clarityStrength: 0.38,
+    vibranceStrength: 0.53,
+    highlightWarmth: 0.0,
+    blackTargetDay: 0.056,
+    blackTargetNight: 0.044,
+    chromaCap: 0.28,
+  }),
+});
+
+export const ZERO_CONTROLS = Object.freeze({
+  brightness: 0,
+  contrast: 0,
+  blackPoint: 0,
+  whitePoint: 0,
+  highlights: 0,
+  shadows: 0,
+  vignette: 0,
+  saturation: 0,
+  warmth: 0,
+  tint: 0,
+  skinTone: 0,
+  blueTone: 0,
+  hueShiftDeg: 0,
+  pop: 0,
+  straightenDeg: 0,
+});
+
+export const DEFAULT_RULE_TOGGLES = Object.freeze({
+  m1TrueColor: true,
+  m2DeepBlacks: true,
+  m3NaturalLight: true,
+  m4SkinProtected: true,
+  m5CrispDetail: true,
+  m6HorizonLevel: true,
+  m7SubjectLifted: true,
+});
+
+function clampControls(c) {
+  const src = c || ZERO_CONTROLS;
+  return {
+    brightness: clamp(Math.round(src.brightness || 0), -100, 100),
+    contrast: clamp(Math.round(src.contrast || 0), -100, 100),
+    blackPoint: clamp(Math.round(src.blackPoint || 0), -100, 100),
+    whitePoint: clamp(Math.round(src.whitePoint || 0), -100, 100),
+    highlights: clamp(Math.round(src.highlights || 0), -100, 100),
+    shadows: clamp(Math.round(src.shadows || 0), -100, 100),
+    vignette: clamp(Math.round(src.vignette || 0), 0, 100),
+    saturation: clamp(Math.round(src.saturation || 0), -100, 100),
+    warmth: clamp(Math.round(src.warmth || 0), -100, 100),
+    tint: clamp(Math.round(src.tint || 0), -100, 100),
+    skinTone: clamp(Math.round(src.skinTone || 0), -100, 100),
+    blueTone: clamp(Math.round(src.blueTone || 0), -100, 100),
+    hueShiftDeg: clamp(Number(src.hueShiftDeg || 0), -15, 15),
+    pop: clamp(Math.round(src.pop || 0), 0, 100),
+    straightenDeg: clamp(Number(src.straightenDeg || 0), -15, 15),
+  };
+}
+
+export function isControlsZero(c) {
+  if (!c) return true;
+  return (
+    (c.brightness || 0) === 0 &&
+    (c.contrast || 0) === 0 &&
+    (c.blackPoint || 0) === 0 &&
+    (c.whitePoint || 0) === 0 &&
+    (c.highlights || 0) === 0 &&
+    (c.shadows || 0) === 0 &&
+    (c.vignette || 0) === 0 &&
+    (c.saturation || 0) === 0 &&
+    (c.warmth || 0) === 0 &&
+    (c.tint || 0) === 0 &&
+    (c.skinTone || 0) === 0 &&
+    (c.blueTone || 0) === 0 &&
+    Math.abs(c.hueShiftDeg || 0) < 0.05 &&
+    (c.pop || 0) === 0 &&
+    Math.abs(c.straightenDeg || 0) < 0.05
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Stage 0: SceneAnalyzer + SpatialSkinField + Looking Room Gaze Estimator
+// ---------------------------------------------------------------------------
+
+class SpatialSkinField {
+  constructor(gridW, gridH, weights, coverageFraction, centroidX = 0.5, centroidY = 0.42) {
+    this.gridW = gridW;
+    this.gridH = gridH;
+    this.weights = weights;
+    this.coverageFraction = coverageFraction;
+    this.centroidX = centroidX;
+    this.centroidY = centroidY;
+  }
+
+  sample(normX, normY) {
+    if (this.coverageFraction <= 1e-4) return 0.0;
+    const gw = this.gridW;
+    const gh = this.gridH;
+    const fx = clamp(clamp(normX, 0.0, 1.0) * gw - 0.5, 0.0, gw - 1);
+    const fy = clamp(clamp(normY, 0.0, 1.0) * gh - 0.5, 0.0, gh - 1);
+    const x0 = clamp(fx | 0, 0, gw - 1);
+    const y0 = clamp(fy | 0, 0, gh - 1);
+    const x1 = Math.min(gw - 1, x0 + 1);
+    const y1 = Math.min(gh - 1, y0 + 1);
+    const wx = fx - x0;
+    const wy = fy - y0;
+    const r0 = y0 * gw;
+    const r1 = y1 * gw;
+    const w = this.weights;
+    const v0 = w[r0 + x0] * (1.0 - wx) + w[r0 + x1] * wx;
+    const v1 = w[r1 + x0] * (1.0 - wx) + w[r1 + x1] * wx;
+    return clamp(v0 * (1.0 - wy) + v1 * wy, 0.0, 1.0);
+  }
+}
+
+function skinLikelihood(l, c, hDeg) {
+  const wH = 1.0 - smoothstep(10.0, 18.0, angleDiffDeg(hDeg, 39.0));
+  if (wH <= 0.0) return 0.0;
+  const wC = smoothstep(0.017, 0.032, c) * (1.0 - smoothstep(0.056, 0.072, c));
+  const wL = smoothstep(0.24, 0.34, l) * (1.0 - smoothstep(0.78, 0.88, l));
+  return wH * wC * wL;
+}
+
+function percentileSorted(sorted, q) {
+  const len = sorted.length;
+  if (len === 0) return 0.0;
+  if (len === 1) return sorted[0];
+  const pos = clamp(q, 0.0, 1.0) * (len - 1);
+  const i0 = clamp(pos | 0, 0, len - 1);
+  const i1 = Math.min(len - 1, i0 + 1);
+  const frac = pos - i0;
+  return sorted[i0] * (1.0 - frac) + sorted[i1] * frac;
+}
+
+function buildSpatialSkinField(pw, ph, proxyL, proxyC, proxyH) {
+  const gw = Math.min(48, pw);
+  const gh = Math.min(48, ph);
+  if (gw < 4 || gh < 4) {
+    let sum = 0.0;
+    for (let i = 0; i < proxyL.length; i++) {
+      sum += skinLikelihood(proxyL[i], proxyC[i], proxyH[i]);
+    }
+    const avg = clamp(sum / Math.max(1, proxyL.length), 0.0, 1.0);
+    return new SpatialSkinField(1, 1, new Float32Array([avg]), avg);
+  }
+
+  const grid = new Float32Array(gw * gh);
+  const cellMeanC = new Float32Array(gw * gh);
+  const cellForeheadEligible = new Float32Array(gw * gh);
+
+  for (let gy = 0; gy < gh; gy++) {
+    const y0 = Math.floor((gy * ph) / gh);
+    const y1 = Math.min(ph, Math.max(y0 + 1, Math.floor(((gy + 1) * ph) / gh)));
+    for (let gx = 0; gx < gw; gx++) {
+      const x0 = Math.floor((gx * pw) / gw);
+      const x1 = Math.min(pw, Math.max(x0 + 1, Math.floor(((gx + 1) * pw) / gw)));
+      let sum = 0.0;
+      let sumC = 0.0;
+      let sumFh = 0.0;
+      let cnt = 0;
+      for (let y = y0; y < y1; y++) {
+        const row = y * pw;
+        for (let x = x0; x < x1; x++) {
+          const l = proxyL[row + x];
+          const c = proxyC[row + x];
+          const h = proxyH[row + x];
+          const wH = 1.0 - smoothstep(9.0, 16.0, angleDiffDeg(h, 39.0));
+          const wC = smoothstep(0.020, 0.032, c) * (1.0 - smoothstep(0.052, 0.068, c));
+          const wL = smoothstep(0.26, 0.36, l) * (1.0 - smoothstep(0.76, 0.86, l));
+          sum += wH * wC * wL;
+          sumC += c;
+          const notFoliage = smoothstep(28.0, 45.0, angleDiffDeg(h, 128.0));
+          const notDeepSkyBlue = c > 0.032 && angleDiffDeg(h, 238.0) < 35.0 ? 0.0 : 1.0;
+          const isFh =
+            smoothstep(0.42, 0.54, l) * (1.0 - smoothstep(0.88, 0.95, l)) * notFoliage * notDeepSkyBlue;
+          sumFh += isFh;
+          cnt++;
+        }
+      }
+      const gIdx = gy * gw + gx;
+      const denom = Math.max(1, cnt);
+      grid[gIdx] = sum / denom;
+      cellMeanC[gIdx] = sumC / denom;
+      cellForeheadEligible[gIdx] = clamp(sumFh / denom, 0.0, 1.0);
+    }
+  }
+
+  const visited = new Uint8Array(gw * gh);
+  const queue = new Int32Array(gw * gh);
+  const filtered = new Float32Array(grid);
+
+  for (let start = 0; start < grid.length; start++) {
+    if (visited[start] || grid[start] < 0.24) continue;
+    let head = 0;
+    let tail = 0;
+    queue[tail++] = start;
+    visited[start] = 1;
+
+    let leftEdgeHits = 0;
+    let rightEdgeHits = 0;
+    let topEdgeHits = 0;
+    let bottomEdgeHits = 0;
+    let minCx = gw;
+    let maxCx = -1;
+    let sumCy = 0;
+    let sumCompC = 0.0;
+
+    while (head < tail) {
+      const curr = queue[head++];
+      const cx = curr % gw;
+      const cy = (curr / gw) | 0;
+      if (cx === 0) leftEdgeHits++;
+      if (cx === gw - 1) rightEdgeHits++;
+      if (cy === 0) topEdgeHits++;
+      if (cy === gh - 1) bottomEdgeHits++;
+      if (cx < minCx) minCx = cx;
+      if (cx > maxCx) maxCx = cx;
+      sumCy += cy;
+      sumCompC += cellMeanC[curr];
+
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = cy + dy;
+        if (ny < 0 || ny >= gh) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = cx + dx;
+          if (nx < 0 || nx >= gw) continue;
+          const ni = ny * gw + nx;
+          if (!visited[ni] && grid[ni] >= 0.24) {
+            visited[ni] = 1;
+            queue[tail++] = ni;
+          }
+        }
+      }
+    }
+
+    const compSpanW = (maxCx - minCx + 1) / gw;
+    const compMeanY = sumCy / Math.max(1, tail) / gh;
+    const compMeanC = sumCompC / Math.max(1, tail);
+
+    const isVerticalWall = leftEdgeHits >= 3 || rightEdgeHits >= 3;
+    const isTopSpanBackground = topEdgeHits >= 3;
+    const isBottomGarmentOrTable = bottomEdgeHits >= 2 || (compMeanY > 0.66 && compSpanW > 0.28);
+    const isWideOrTooSaturated = compSpanW > 0.44 || compMeanC > 0.058 || tail < 5;
+    if (isVerticalWall || isTopSpanBackground || isBottomGarmentOrTable || isWideOrTooSaturated) {
+      for (let k = 0; k < tail; k++) {
+        filtered[queue[k]] = 0.0;
+      }
+    }
+  }
+
+  const dilated = new Float32Array(gw * gh);
+  const maxLookDown = Math.max(2, (gh / 4) | 0);
+  for (let y = 0; y < gh; y++) {
+    for (let x = 0; x < gw; x++) {
+      const cellIdx = y * gw + x;
+      let best = filtered[cellIdx];
+      const fhGate = cellForeheadEligible[cellIdx];
+      if (fhGate > 0.05) {
+        for (let dy = 1; dy <= maxLookDown; dy++) {
+          const sy = y + dy;
+          if (sy >= gh) break;
+          const decay = 1.0 - (dy / (maxLookDown + 2.0)) * 0.14;
+          const cand = filtered[sy * gw + x] * decay * fhGate;
+          if (cand > best) best = cand;
+        }
+      }
+      dilated[cellIdx] = best;
+    }
+  }
+
+  const tmp = new Float32Array(gw * gh);
+  const curr = new Float32Array(gw * gh);
+  for (let y = 0; y < gh; y++) {
+    const r = y * gw;
+    for (let x = 0; x < gw; x++) {
+      const xm1 = Math.max(0, x - 1);
+      const xp1 = Math.min(gw - 1, x + 1);
+      tmp[r + x] = 0.25 * (dilated[r + xm1] + 2.0 * dilated[r + x] + dilated[r + xp1]);
+    }
+  }
+  for (let y = 0; y < gh; y++) {
+    const ym1 = Math.max(0, y - 1) * gw;
+    const y0 = y * gw;
+    const yp1 = Math.min(gh - 1, y + 1) * gw;
+    for (let x = 0; x < gw; x++) {
+      curr[y0 + x] = 0.25 * (tmp[ym1 + x] + 2.0 * tmp[y0 + x] + tmp[yp1 + x]);
+    }
+  }
+
+  let activeCells = 0;
+  let sumW = 0.0;
+  let sumWX = 0.0;
+  let sumWY = 0.0;
+  for (let y = 0; y < gh; y++) {
+    const ny = (y + 0.5) / gh;
+    for (let x = 0; x < gw; x++) {
+      const v = curr[y * gw + x];
+      if (v >= 0.22) {
+        activeCells++;
+        const nx = (x + 0.5) / gw;
+        sumW += v;
+        sumWX += v * nx;
+        sumWY += v * ny;
+      }
+    }
+  }
+  const coverage = activeCells / (gw * gh);
+  const cx = sumW > 1e-4 ? clamp(sumWX / sumW, 0.20, 0.80) : 0.5;
+  const cy = sumW > 1e-4 ? clamp(sumWY / sumW, 0.20, 0.72) : 0.42;
+  return new SpatialSkinField(gw, gh, curr, coverage, cx, cy);
+}
+
+function estimateGazeBiasX(pw, ph, proxyL, proxyC, proxyH, skinField) {
+  const totalPx = pw * ph;
+  if (pw < 12 || ph < 12 || skinField.coverageFraction < 0.030) return 0.0;
+  let minSx = 1.0;
+  let maxSx = 0.0;
+  let minSy = 1.0;
+  let maxSy = 0.0;
+  let sumW = 0.0;
+  let sumX = 0.0;
+  let trueSkinPx = 0;
+  for (let py = 0; py < ph; py++) {
+    const ny = (py + 0.5) / ph;
+    const row = py * pw;
+    for (let px = 0; px < pw; px++) {
+      const nx = (px + 0.5) / pw;
+      const idx = row + px;
+      const w = skinField.sample(nx, ny);
+      if (w >= 0.28) {
+        const sLik = skinLikelihood(proxyL[idx], proxyC[idx], proxyH[idx]);
+        if (sLik >= 0.22) {
+          trueSkinPx++;
+          if (nx < minSx) minSx = nx;
+          if (nx > maxSx) maxSx = nx;
+          if (ny < minSy) minSy = ny;
+          if (ny > maxSy) maxSy = ny;
+          const wt = w * sLik;
+          sumW += wt;
+          sumX += wt * nx;
+        }
+      }
+    }
+  }
+  if (trueSkinPx / totalPx < 0.030 || sumW < 6.0 || maxSx <= minSx) return 0.0;
+  const cx = sumX / sumW;
+  const rawFw = maxSx - minSx;
+  const rawFh = maxSy - minSy;
+  if (rawFw < 0.07 || rawFw > 0.48 || rawFh < 0.09) return 0.0;
+  const aspect = rawFh / rawFw;
+  if (aspect < 0.65 || aspect > 2.20) return 0.0;
+  const fw = Math.max(0.08, rawFw);
+  const fh = Math.max(0.10, rawFh);
+
+  const bandY0 = clamp(minSy - 0.06 * fh, 0.0, 1.0);
+  const bandY1 = clamp(minSy + 0.72 * fh, bandY0 + 0.04, 1.0);
+  const leftX0 = clamp(minSx - 0.55 * fw, 0.0, 1.0);
+  const leftX1 = clamp(minSx + 0.08 * fw, leftX0 + 0.02, 1.0);
+  const rightX0 = clamp(maxSx - 0.08 * fw, 0.0, 1.0);
+  const rightX1 = clamp(maxSx + 0.55 * fw, rightX0 + 0.02, 1.0);
+  const featY0 = clamp(minSy + 0.18 * fh, 0.0, 1.0);
+  const featY1 = clamp(minSy + 0.80 * fh, featY0 + 0.04, 1.0);
+
+  let leftHair = 0.0;
+  let leftTotal = 0;
+  let rightHair = 0.0;
+  let rightTotal = 0;
+  let leftEdge = 0.0;
+  let rightEdge = 0.0;
+
+  for (let py = 1; py < ph - 1; py++) {
+    const ny = (py + 0.5) / ph;
+    if (ny < bandY0 || ny > Math.max(bandY1, featY1)) continue;
+    const row = py * pw;
+    for (let px = 1; px < pw - 1; px++) {
+      const nx = (px + 0.5) / pw;
+      const idx = row + px;
+      const sw = skinField.sample(nx, ny);
+      const l = proxyL[idx];
+      const c = proxyC[idx];
+      if (ny >= bandY0 && ny <= bandY1) {
+        const isHair = sw < 0.22 && l < 0.38 && c < 0.048 ? 1.0 : 0.0;
+        if (nx >= leftX0 && nx <= leftX1) {
+          leftHair += isHair;
+          leftTotal++;
+        } else if (nx >= rightX0 && nx <= rightX1) {
+          rightHair += isHair;
+          rightTotal++;
+        }
+      }
+      if (ny >= featY0 && ny <= featY1 && sw >= 0.22) {
+        const grad = Math.abs(proxyL[idx + 1] - proxyL[idx - 1]) + Math.abs(proxyL[idx + pw] - proxyL[idx - pw]);
+        if (nx < cx - 0.04 * fw) leftEdge += grad;
+        else if (nx > cx + 0.04 * fw) rightEdge += grad;
+      }
+    }
+  }
+  const leftHairFrac = leftTotal > 0 ? leftHair / leftTotal : 0.0;
+  const rightHairFrac = rightTotal > 0 ? rightHair / rightTotal : 0.0;
+  const hairAsym = clamp(leftHairFrac - rightHairFrac, -1.0, 1.0);
+  const totalEdge = leftEdge + rightEdge;
+  const edgeAsym = totalEdge > 0.2 ? clamp((rightEdge - leftEdge) / totalEdge, -1.0, 1.0) : 0.0;
+  const skinSkew = clamp((cx - 0.5 * (minSx + maxSx)) / fw, -1.0, 1.0);
+  const rawBias = 0.72 * hairAsym + 0.58 * edgeAsym + 0.40 * skinSkew;
+  const absBias = Math.abs(rawBias);
+  if (absBias <= 0.18) return 0.0;
+  const mag = smoothstep(0.18, 0.55, absBias);
+  return clamp(rawBias > 0 ? mag : -mag, -1.0, 1.0);
+}
+
+export function analyzeScene(rgba, srcW, srcH, maxProxyDim = 160) {
+  const maxDim = Math.max(srcW, srcH);
+  const scale = maxDim > maxProxyDim ? maxProxyDim / maxDim : 1.0;
+  const pw = Math.max(1, Math.round(srcW * scale));
+  const ph = Math.max(1, Math.round(srcH * scale));
+  const n = pw * ph;
+
+  const lValues = new Float32Array(n);
+  const proxyL = new Float32Array(n);
+  const proxyC = new Float32Array(n);
+  const proxyH = new Float32Array(n);
+
+  let sumC = 0.0;
+  let darkCount = 0;
+  let sumNeutralW = 0.0;
+  let sumNeutralR = 0.0;
+  let sumNeutralG = 0.0;
+  let sumNeutralB = 0.0;
+  let sumBrightW = 0.0;
+  let sumBrightR = 0.0;
+  let sumBrightG = 0.0;
+  let sumBrightB = 0.0;
+  let sumBrightLabB = 0.0;
+  let sumAllR = 0.0;
+  let sumAllG = 0.0;
+  let sumAllB = 0.0;
+  let sumSubjW = 0.0;
+  let sumSubjX = 0.0;
+  let sumSubjY = 0.0;
+
+  let idx = 0;
+  for (let py = 0; py < ph; py++) {
+    const sy = ph === srcH ? py : clamp((((py + 0.5) * srcH) / ph) | 0, 0, srcH - 1);
+    const rowOff = sy * srcW;
+    const ny = (py + 0.5) / ph;
+    for (let px = 0; px < pw; px++) {
+      const sx = pw === srcW ? px : clamp((((px + 0.5) * srcW) / pw) | 0, 0, srcW - 1);
+      const nx = (px + 0.5) / pw;
+      const off = (rowOff + sx) << 2;
+      const rLin = SRGB8_TO_LINEAR[rgba[off]];
+      const gLin = SRGB8_TO_LINEAR[rgba[off + 1]];
+      const bLin = SRGB8_TO_LINEAR[rgba[off + 2]];
+
+      sumAllR += rLin;
+      sumAllG += gLin;
+      sumAllB += bLin;
+
+      linearSrgbToOklabInto(rLin, gLin, bLin, _lab);
+      const l = _lab.l;
+      const c = Math.sqrt(_lab.a * _lab.a + _lab.b * _lab.b);
+      const hDeg = hueFromAB(_lab.a, _lab.b, c);
+
+      lValues[idx] = l;
+      proxyL[idx] = l;
+      proxyC[idx] = c;
+      proxyH[idx] = hDeg;
+      idx++;
+
+      sumC += c;
+      if (l < 0.30) darkCount++;
+
+      if (l > 0.15 && l < 0.92) {
+        const cn = c / 0.045;
+        const wn = Math.exp(-(cn * cn));
+        sumNeutralW += wn;
+        sumNeutralR += wn * rLin;
+        sumNeutralG += wn * gLin;
+        sumNeutralB += wn * bLin;
+      }
+
+      if (l >= 0.55 && l <= 0.95 && c < 0.040) {
+        const cb = c / 0.024;
+        const wb = Math.exp(-(cb * cb)) * smoothstep(0.55, 0.70, l);
+        sumBrightW += wb;
+        sumBrightR += wb * rLin;
+        sumBrightG += wb * gLin;
+        sumBrightB += wb * bLin;
+        sumBrightLabB += wb * _lab.b;
+      }
+
+      const skinW = skinLikelihood(l, c, hDeg);
+      const dx = nx - 0.5;
+      const dy = ny - 0.46;
+      const centerPrior = Math.exp(-((dx * dx + dy * dy) / 0.20));
+      const salW = (0.65 * skinW + 0.35 * (Math.min(c, 0.14) / 0.14)) * centerPrior;
+      if (salW > 0.06) {
+        sumSubjW += salW;
+        sumSubjX += salW * nx;
+        sumSubjY += salW * ny;
+      }
+    }
+  }
+
+  let borderEnergy = 0.0;
+  let borderCount = 0;
+  let centerEnergy = 0.0;
+  let centerCount = 0;
+  if (pw >= 8 && ph >= 8) {
+    const bxLo = (pw * 0.10) | 0;
+    const bxHi = (pw * 0.90) | 0;
+    const byLo = (ph * 0.10) | 0;
+    const byHi = (ph * 0.90) | 0;
+    for (let y = 1; y < ph - 1; y++) {
+      const r = y * pw;
+      const isBorderY = y < byLo || y >= byHi;
+      for (let x = 1; x < pw - 1; x++) {
+        const gx = Math.abs(proxyL[r + x + 1] - proxyL[r + x - 1]);
+        const gy = Math.abs(proxyL[r + pw + x] - proxyL[r - pw + x]);
+        const grad = gx + gy;
+        if (isBorderY || x < bxLo || x >= bxHi) {
+          borderEnergy += grad;
+          borderCount++;
+        } else {
+          centerEnergy += grad;
+          centerCount++;
+        }
+      }
+    }
+  }
+  const avgBorder = borderCount > 0 ? borderEnergy / borderCount : 0.0;
+  const avgCenter = centerCount > 0 ? centerEnergy / centerCount : 0.05;
+  const clutterRatio = avgBorder / Math.max(0.025, avgCenter);
+  const edgeClutterScore = clamp(
+    smoothstep(0.040, 0.14, avgBorder) * smoothstep(0.90, 1.55, clutterRatio),
+    0.0,
+    1.0
+  );
+
+  lValues.sort();
+  const p1 = percentileSorted(lValues, 0.01);
+  const p5 = percentileSorted(lValues, 0.05);
+  const p25 = percentileSorted(lValues, 0.25);
+  const p50 = percentileSorted(lValues, 0.50);
+  const p95 = percentileSorted(lValues, 0.95);
+  const p99 = percentileSorted(lValues, 0.99);
+  const meanC = sumC / n;
+  const darkFraction = darkCount / n;
+
+  const nightWeight =
+    smoothstep(0.49, 0.43, p50) * smoothstep(0.25, 0.18, p1) * smoothstep(0.08, 0.16, darkFraction);
+
+  let barR, barG, barB;
+  if (sumNeutralW >= 0.04 * n) {
+    barR = sumNeutralR / sumNeutralW;
+    barG = sumNeutralG / sumNeutralW;
+    barB = sumNeutralB / sumNeutralW;
+  } else {
+    barR = sumAllR / n;
+    barG = sumAllG / n;
+    barB = sumAllB / n;
+  }
+
+  const brightWeightNorm = clamp(sumBrightW / n, 0.0, 1.0);
+  let brightR = barR;
+  let brightG = barG;
+  let brightB = barB;
+  let brightLabB = 0.0;
+  if (sumBrightW >= 0.005 * n) {
+    brightR = sumBrightR / sumBrightW;
+    brightG = sumBrightG / sumBrightW;
+    brightB = sumBrightB / sumBrightW;
+    brightLabB = sumBrightLabB / sumBrightW;
+  }
+
+  const illum = estimateIlluminantCctDuv(barR, barG, barB);
+  const skinField = buildSpatialSkinField(pw, ph, proxyL, proxyC, proxyH);
+
+  const genericConf = clamp(sumSubjW / (0.11 * n), 0.0, 1.0);
+  const genericX = sumSubjW > 1e-3 ? clamp(sumSubjX / sumSubjW, 0.18, 0.82) : 0.5;
+  const genericY = sumSubjW > 1e-3 ? clamp(sumSubjY / sumSubjW, 0.18, 0.82) : 0.46;
+  const hasFaceCluster = skinField.coverageFraction >= 0.025;
+  const subjConf = hasFaceCluster
+    ? Math.max(genericConf, smoothstep(0.02, 0.08, skinField.coverageFraction) * 0.92)
+    : genericConf;
+  const subjX = hasFaceCluster ? skinField.centroidX : genericX;
+  const subjY = hasFaceCluster ? skinField.centroidY : genericY;
+  const gazeBiasX =
+    hasFaceCluster && subjConf >= 0.30
+      ? estimateGazeBiasX(pw, ph, proxyL, proxyC, proxyH, skinField)
+      : 0.0;
+
+  return {
+    p1L: p1,
+    p5L: p5,
+    p25L: p25,
+    p50L: p50,
+    p95L: p95,
+    p99L: p99,
+    meanC,
+    darkFraction,
+    nightWeight,
+    neutralMeanR: barR,
+    neutralMeanG: barG,
+    neutralMeanB: barB,
+    brightNeutralMeanR: brightR,
+    brightNeutralMeanG: brightG,
+    brightNeutralMeanB: brightB,
+    brightNeutralMeanB_Lab: brightLabB,
+    brightNeutralWeight: brightWeightNorm,
+    cctKelvin: illum.cctKelvin,
+    duv: illum.duv,
+    subjectCenterX: subjX,
+    subjectCenterY: subjY,
+    subjectConfidence: subjConf,
+    skinField,
+    edgeClutterScore,
+    gazeBiasX,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Stage 1 (M3): Atmospheric White Balance
+// ---------------------------------------------------------------------------
+
+function computeWbGains(stats, lookParams) {
+  const deltaDuv =
+    stats.duv > 0.0012 ? -0.65 * (stats.duv - 0.0005) : -0.12 * stats.duv;
+  const gTint = clamp(1.0 + 7.0 * deltaDuv, 0.955, 1.012);
+
+  let gR = 1.0;
+  const gG = gTint;
+  let gB = 1.0;
+  let tempFactor = 1.0;
+
+  if (stats.cctKelvin < 4800.0) {
+    const rRb = stats.brightNeutralMeanR / Math.max(1e-5, stats.brightNeutralMeanB);
+    const rawK = clamp(Math.pow(rRb, -0.10), 0.95, 1.0);
+    const kRb = lerp(rawK, 1.0, 0.75 * stats.nightWeight);
+    tempFactor = kRb;
+    gR *= kRb;
+    gB /= kRb;
+  }
+
+  const wCoolCct = smoothstep(6100.0, 6800.0, stats.cctKelvin);
+  const wCoolNeutrals =
+    stats.brightNeutralWeight > 0.002 && stats.brightNeutralMeanB_Lab < -0.0022
+      ? smoothstep(-0.0022, -0.0095, stats.brightNeutralMeanB_Lab) * (1.0 - stats.nightWeight)
+      : 0.0;
+  const wDay = (1.0 - stats.nightWeight) * smoothstep(4800.0, 5600.0, stats.cctKelvin);
+  const greenTrim = Math.max(0.0, 1.0 - gG);
+
+  const warmthRecovery = Math.max(wCoolCct * 0.072, wCoolNeutrals * 0.045);
+  const baseDayWarmth = 0.008 * wDay + 0.20 * greenTrim * (1.0 - stats.nightWeight);
+  const totalWarmShift = Math.max(warmthRecovery, baseDayWarmth);
+  if (totalWarmShift > 0.0) {
+    gR *= 1.0 + totalWarmShift;
+    gB *= 1.0 - totalWarmShift;
+  }
+
+  const rawR = gR * (1.0 + lookParams.wbWarmBias);
+  const rawG = gG;
+  const rawB = gB * (1.0 - lookParams.wbWarmBias);
+  const yNorm = Math.max(1e-5, REC709_R * rawR + REC709_G * rawG + REC709_B * rawB);
+
+  const r = rawR / yNorm;
+  const g = rawG / yNorm;
+  const b = rawB / yNorm;
+  const maxDev = Math.max(Math.abs(r - 1.0), Math.max(Math.abs(g - 1.0), Math.abs(b - 1.0)));
+
+  return {
+    r,
+    g,
+    b,
+    tintGain: gTint,
+    tempFactor,
+    warmthRecoveryWeight: Math.max(wCoolCct, wCoolNeutrals),
+    firingStrength: clamp(maxDev / 0.06, 0.0, 1.0),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Stage 3 (M2 + M1-L): Slope-Bounded C1 Piecewise-Quadratic Tone Curve
+// ---------------------------------------------------------------------------
+
+const DESIGN_SLOPE_MIN = 0.365;
+const DESIGN_SLOPE_MAX = 1.635;
+
+function computeToneCurveParams(stats, lookParams, userBrilliance) {
+  const wNight = stats.nightWeight;
+  const p1 = clamp(stats.p1L, 0.02, 0.38);
+
+  const wFlatHighKey =
+    (1.0 - wNight) * smoothstep(0.59, 0.64, stats.p50L) * smoothstep(0.030, 0.022, stats.meanC);
+
+  const hasShadowDynamicRange = smoothstep(0.03, 0.14, stats.p50L - p1);
+  const lowFlareMargin = 0.006 * (1.0 - smoothstep(0.18, 0.23, p1)) * (1.0 - wFlatHighKey);
+  const highFlarePort = smoothstep(0.20, 0.26, p1);
+  const extraDarkPort = highFlarePort * smoothstep(0.535, 0.555, stats.p50L);
+  const dayBlackTarget =
+    0.102 - 0.017 * wFlatHighKey + 0.013 * highFlarePort - 0.043 * extraDarkPort + lowFlareMargin;
+  const targetL1 = lerp(dayBlackTarget, 0.090, wNight);
+  const y0 = lerp(0.0125, 0.0122, wNight);
+
+  const k1 = clamp(p1 - 0.005, 0.04, 0.33);
+  const k2 = k1 + lerp(0.028, 0.021, extraDarkPort);
+  const k3 =
+    wFlatHighKey > 0.5
+      ? Math.max(k2 + 0.10, 0.48)
+      : clamp(Math.max(k2 + 0.08, lerp(Math.max(0.42, stats.p50L + 0.03), 0.60, wNight)), k2 + 0.08, 0.72);
+  const k4 = Math.min(0.91, Math.max(k3 + 0.09, wFlatHighKey > 0.5 ? 0.84 : 0.855));
+  const k5 = 1.0;
+
+  const rawY1Des = p1 <= targetL1 ? p1 : Math.max(targetL1, p1 - 0.198);
+  const y1Des = lerp(p1, rawY1Des, hasShadowDynamicRange);
+  const tP1 = clamp((p1 - k1) / (k2 - k1), 0.0, 1.0);
+  const coeffSToe = k1 + (p1 - k1) * (1.0 - 0.5 * tP1);
+
+  const br = clamp(userBrilliance || 0.0, -1.0, 1.0);
+  const baseDayP50Lift = lerp(0.046 + 0.048 * smoothstep(0.64, 0.48, stats.p50L), 0.028, wFlatHighKey);
+  const dayP50Lift = lerp(baseDayP50Lift, 0.034 - 0.021 * extraDarkPort, highFlarePort);
+  const nightP50Shift = 0.006;
+  const targetP50 = stats.p50L + lerp(dayP50Lift, nightP50Shift, wNight) + lookParams.midtoneLiftOffset * 0.6;
+
+  let sMidLo, sToe, s3;
+  if (wNight > 0.5) {
+    sMidLo = clamp(1.20 - 0.04 * wNight + 0.10 * lookParams.contrastSlopeDelta, 0.75, 1.45);
+    sToe = clamp((y1Des - (y0 + 0.5 * sMidLo * tP1 * (p1 - k1))) / Math.max(1e-4, coeffSToe), DESIGN_SLOPE_MIN, 1.35);
+    const yK1Tmp = y0 + sToe * k1;
+    const yK2Tmp = yK1Tmp + 0.5 * (sToe + sMidLo) * (k2 - k1);
+    const yK3Des = clamp(
+      k3 + 0.016 + lookParams.midtoneLiftOffset * 0.5,
+      yK2Tmp + 0.42 * (k3 - k2),
+      Math.min(0.76, yK2Tmp + 1.45 * (k3 - k2))
+    );
+    s3 = clamp((2.0 * (yK3Des - yK2Tmp)) / (k3 - k2) - sMidLo, 0.55, 1.50);
+  } else if (wFlatHighKey > 0.5 && stats.p50L > k3 + 0.05) {
+    sMidLo = clamp(0.78 + 0.08 * lookParams.contrastSlopeDelta, 0.65, 1.18);
+    sToe = clamp((y1Des - (y0 + 0.5 * sMidLo * tP1 * (p1 - k1))) / Math.max(1e-4, coeffSToe), DESIGN_SLOPE_MIN, 1.35);
+    const yK1 = y0 + sToe * k1;
+    const yK2 = yK1 + 0.5 * (sToe + sMidLo) * (k2 - k1);
+    const yK3Des = clamp(yK2 + 1.14 * (k3 - k2), yK2 + 0.55 * (k3 - k2), yK2 + 1.45 * (k3 - k2));
+    s3 = clamp((2.0 * (yK3Des - yK2)) / (k3 - k2) - sMidLo, 0.95, DESIGN_SLOPE_MAX);
+  } else if (stats.p50L > k2 + 0.02) {
+    const sMidLoTmp = p1 > 0.22 ? 1.635 : 1.32;
+    sToe = clamp((y1Des - (y0 + 0.5 * sMidLoTmp * tP1 * (p1 - k1))) / Math.max(1e-4, coeffSToe), DESIGN_SLOPE_MIN, 1.35);
+    const yK2Tmp = y0 + sToe * k1 + 0.5 * (sToe + sMidLoTmp) * (k2 - k1);
+    const neededAvgTmp = (targetP50 - yK2Tmp) / (stats.p50L - k2);
+    sMidLo = clamp(neededAvgTmp + 0.07 + 0.10 * lookParams.contrastSlopeDelta, 0.68, DESIGN_SLOPE_MAX);
+    sToe = clamp((y1Des - (y0 + 0.5 * sMidLo * tP1 * (p1 - k1))) / Math.max(1e-4, coeffSToe), DESIGN_SLOPE_MIN, 1.35);
+    const yK1 = y0 + sToe * k1;
+    const yK2 = yK1 + 0.5 * (sToe + sMidLo) * (k2 - k1);
+    const neededAvg = (targetP50 - yK2) / (stats.p50L - k2);
+    const tP50 = clamp((stats.p50L - k2) / (k3 - k2), 0.15, 1.0);
+    s3 = clamp(sMidLo + (2.0 * (neededAvg - sMidLo)) / tP50, 0.55, DESIGN_SLOPE_MAX);
+  } else {
+    sMidLo = clamp(1.05 + 0.10 * lookParams.contrastSlopeDelta, 0.70, 1.55);
+    sToe = clamp((y1Des - (y0 + 0.5 * sMidLo * tP1 * (p1 - k1))) / Math.max(1e-4, coeffSToe), DESIGN_SLOPE_MIN, 1.35);
+    s3 = 1.05;
+  }
+
+  const yK1 = y0 + sToe * k1;
+  const yK2 = yK1 + 0.5 * (sToe + sMidLo) * (k2 - k1);
+
+  const wbHeadroom = clamp(lookParams.wbWarmBias * 1.05, 0.0, 0.030);
+  const hiBoost =
+    stats.p99L < 0.922 ? (1.0 - wNight) * clamp((0.948 - stats.p99L) * 1.24, 0.0, 0.114) : 0.0;
+  const sparkleFactor = Math.max(smoothstep(0.014, 0.055, hiBoost), wNight * 0.65);
+  const yTopDes = Math.max(0.955, lerp(0.977, 0.990, sparkleFactor) - wbHeadroom);
+
+  const maxYK3 = yTopDes - 0.39 * (k5 - k3);
+  if (yK2 + 0.5 * (sMidLo + s3) * (k3 - k2) > maxYK3) {
+    s3 = clamp((2.0 * (maxYK3 - yK2)) / (k3 - k2) - sMidLo, DESIGN_SLOPE_MIN, DESIGN_SLOPE_MAX);
+  }
+  const yK3 = yK2 + 0.5 * (sMidLo + s3) * (k3 - k2);
+
+  const maxYK4Top = yTopDes - 0.375 * (k5 - k4);
+  const shoulderPull =
+    0.020 * (1.0 - smoothstep(0.012, 0.042, hiBoost)) * (1.0 - 0.85 * wFlatHighKey) * (1.0 - 0.80 * wNight);
+  const yK4Des = clamp(
+    k4 + hiBoost + 0.018 * wNight + 0.047 * wFlatHighKey - shoulderPull - wbHeadroom * 0.85,
+    yK3 + 0.40 * (k4 - k3),
+    Math.min(0.954 - wbHeadroom * 0.85, maxYK4Top)
+  );
+
+  const maxS4ForTop = (2.0 * (yTopDes - yK3) - s3 * (k4 - k3) - DESIGN_SLOPE_MIN * (k5 - k4)) / (k5 - k3);
+  const s4Hi = Math.max(DESIGN_SLOPE_MIN, Math.min(1.58, maxS4ForTop));
+  let s4 = clamp((2.0 * (yK4Des - yK3)) / (k4 - k3) - s3, DESIGN_SLOPE_MIN, s4Hi);
+  let yK4 = yK3 + 0.5 * (s3 + s4) * (k4 - k3);
+  const avg4 = (yTopDes - yK4) / (k5 - k4);
+  let s5 = clamp(2.0 * avg4 - s4, DESIGN_SLOPE_MIN, 1.35);
+
+  const rawTop = yK4 + 0.5 * (s4 + s5) * (k5 - k4);
+  if (rawTop > 0.991) {
+    const baseMinTop = yK2 + DESIGN_SLOPE_MIN * (k5 - k2);
+    const targetSpan = Math.max(1e-4, 0.990 - baseMinTop);
+    const currentSpan = Math.max(1e-4, rawTop - baseMinTop);
+    const lam = clamp(targetSpan / currentSpan, 0.0, 1.0);
+    sMidLo = lerp(DESIGN_SLOPE_MIN, sMidLo, lam);
+    s3 = lerp(DESIGN_SLOPE_MIN, s3, lam);
+    s4 = lerp(DESIGN_SLOPE_MIN, s4, lam);
+    s5 = lerp(DESIGN_SLOPE_MIN, s5, lam);
+  }
+
+  const finalS0 = clamp(sToe, DESIGN_SLOPE_MIN, DESIGN_SLOPE_MAX);
+  const finalS1 = finalS0;
+  const finalS2 = clamp(sMidLo, DESIGN_SLOPE_MIN, DESIGN_SLOPE_MAX);
+  const finalS3 = clamp(s3, DESIGN_SLOPE_MIN, DESIGN_SLOPE_MAX);
+  const finalS4 = clamp(s4, DESIGN_SLOPE_MIN, DESIGN_SLOPE_MAX);
+  const finalS5 = clamp(s5, DESIGN_SLOPE_MIN, DESIGN_SLOPE_MAX);
+
+  const fy1 = y0 + 0.5 * (finalS0 + finalS1) * k1;
+  const fy2 = fy1 + 0.5 * (finalS1 + finalS2) * (k2 - k1);
+  const fy3 = fy2 + 0.5 * (finalS2 + finalS3) * (k3 - k2);
+  yK4 = fy3 + 0.5 * (finalS3 + finalS4) * (k4 - k3);
+
+  const legacyPull = Math.min(0.145, Math.max(0.0, p1 - targetL1));
+  const legacyY1 = Math.max(0.055, p1 - 0.94 * legacyPull);
+  const midLiftSummary = clamp(fy3 - k3 + 0.065 * br, -0.12, 0.12);
+  const blackPull = Math.max(0.0, p1 - y1Des);
+
+  return {
+    p1,
+    y1: legacyY1,
+    midLift: midLiftSummary,
+    hiBoost,
+    blackPull,
+    blackAnchorStrength: clamp(blackPull / 0.145, 0.0, 1.0),
+    userBrilliance: br,
+    k1,
+    k2,
+    k3,
+    k4,
+    splY0: y0,
+    splY1: fy1,
+    splY2: fy2,
+    splY3: fy3,
+    splY4: yK4,
+    splS0: finalS0,
+    splS1: finalS1,
+    splS2: finalS2,
+    splS3: finalS3,
+    splS4: finalS4,
+    splS5: finalS5,
+  };
+}
+
+function evaluateToneCurve(lIn, params) {
+  const l = clamp(lIn, 0.0, 1.0);
+  let d, yA, sA, sB, h;
+  if (l < params.k1) {
+    d = l;
+    yA = params.splY0;
+    sA = params.splS0;
+    sB = params.splS1;
+    h = params.k1;
+  } else if (l < params.k2) {
+    d = l - params.k1;
+    yA = params.splY1;
+    sA = params.splS1;
+    sB = params.splS2;
+    h = params.k2 - params.k1;
+  } else if (l < params.k3) {
+    d = l - params.k2;
+    yA = params.splY2;
+    sA = params.splS2;
+    sB = params.splS3;
+    h = params.k3 - params.k2;
+  } else if (l < params.k4) {
+    d = l - params.k3;
+    yA = params.splY3;
+    sA = params.splS3;
+    sB = params.splS4;
+    h = params.k4 - params.k3;
+  } else {
+    d = l - params.k4;
+    yA = params.splY4;
+    sA = params.splS4;
+    sB = params.splS5;
+    h = 1.0 - params.k4;
+  }
+  const slopeGrad = (sB - sA) / Math.max(1e-5, h);
+  const lSpl = clamp(yA + sA * d + 0.5 * slopeGrad * d * d, 0.014, 0.994);
+  if (Math.abs(params.userBrilliance) <= 1e-4) return lSpl;
+  const gamma = Math.pow(2.0, -0.38 * params.userBrilliance);
+  return clamp(Math.pow(lSpl, gamma), 0.014, 0.994);
+}
+
+// ---------------------------------------------------------------------------
+// Stage 4 (M5): Streaming Halo-Free 2-Scale Bilateral Clarity
+// ---------------------------------------------------------------------------
+
+const CLARITY_SIGMA_R = 0.075;
+const INV_TWO_SIGMA_R_SQ = 1.0 / (2.0 * CLARITY_SIGMA_R * CLARITY_SIGMA_R);
+const L16_MAX = 1.5;
+const L16_TO_FLOAT = L16_MAX / 65535.0;
+const FLOAT_TO_L16 = 65535.0 / L16_MAX;
+
+function encodeL16(l) {
+  return clamp(Math.round(clamp(l, 0.0, L16_MAX) * FLOAT_TO_L16), 0, 65535);
+}
+
+function decodeL16(u16) {
+  return u16 * L16_TO_FLOAT;
+}
+
+function separableBilateral9Tap(w, h, src, radius) {
+  const s1 = Math.max(1, (radius / 4) | 0);
+  const s2 = Math.max(2, (radius / 2) | 0);
+  const s3 = Math.max(3, ((radius * 3) / 4) | 0);
+  const s4 = Math.max(4, radius);
+  const offsets = new Int32Array([-s4, -s3, -s2, -s1, 0, s1, s2, s3, s4]);
+  const sigmaS = radius * 0.55;
+  const inv2s2 = 1.0 / (2.0 * sigmaS * sigmaS);
+  const spatialW = new Float32Array(9);
+  for (let i = 0; i < 9; i++) {
+    const d = offsets[i];
+    spatialW[i] = Math.exp(-d * d * inv2s2);
+  }
+  const tmp = new Float32Array(w * h);
+  const lastX = w - 1;
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      const center = src[row + x];
+      let sumW = 0.0;
+      let sumV = 0.0;
+      for (let k = 0; k < 9; k++) {
+        let sx = x + offsets[k];
+        if (sx < 0) sx = 0;
+        else if (sx > lastX) sx = lastX;
+        const v = src[row + sx];
+        const diff = v - center;
+        const wt = spatialW[k] * Math.exp(-diff * diff * INV_TWO_SIGMA_R_SQ);
+        sumW += wt;
+        sumV += wt * v;
+      }
+      tmp[row + x] = sumW > 1e-6 ? sumV / sumW : center;
+    }
+  }
+  const lastY = h - 1;
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      const center = tmp[row + x];
+      let sumW = 0.0;
+      let sumV = 0.0;
+      for (let k = 0; k < 9; k++) {
+        let sy = y + offsets[k];
+        if (sy < 0) sy = 0;
+        else if (sy > lastY) sy = lastY;
+        const v = tmp[sy * w + x];
+        const diff = v - center;
+        const wt = spatialW[k] * Math.exp(-diff * diff * INV_TWO_SIGMA_R_SQ);
+        sumW += wt;
+        sumV += wt * v;
+      }
+      src[row + x] = sumW > 1e-6 ? sumV / sumW : center;
+    }
+  }
+  return src;
+}
+
+class StreamingClarityContext {
+  constructor(width, height, lBase16, dw, dh, blurredDown, fineOffsets, fineSpatialW) {
+    this.width = width;
+    this.height = height;
+    this.lBase16 = lBase16;
+    this.dw = dw;
+    this.dh = dh;
+    this.blurredDown = blurredDown;
+    this.fineOffsets = fineOffsets;
+    this.fineSpatialW = fineSpatialW;
+    this.maxOffset = fineOffsets[fineOffsets.length - 1];
+    this.ringSize = 2 * this.maxOffset + 1;
+    this.horizRing = new Array(this.ringSize);
+    for (let i = 0; i < this.ringSize; i++) {
+      this.horizRing[i] = new Float32Array(width);
+    }
+    this.computedRowY = new Int32Array(this.ringSize).fill(-1);
+  }
+
+  prepareRow(y) {
+    const minNeeded = Math.max(0, y - this.maxOffset);
+    const maxNeeded = Math.min(this.height - 1, y + this.maxOffset);
+    for (let ry = minNeeded; ry <= maxNeeded; ry++) {
+      const slot = ry % this.ringSize;
+      if (this.computedRowY[slot] !== ry) {
+        this._computeHorizontalFineRow(ry, this.horizRing[slot]);
+        this.computedRowY[slot] = ry;
+      }
+    }
+  }
+
+  _computeHorizontalFineRow(ry, dstRow) {
+    const w = this.width;
+    const rowOff = ry * w;
+    const l16 = this.lBase16;
+    const offsets = this.fineOffsets;
+    const spatialW = this.fineSpatialW;
+    const taps = offsets.length;
+    const lastX = w - 1;
+    for (let x = 0; x < w; x++) {
+      const center = decodeL16(l16[rowOff + x]);
+      let sumW = 0.0;
+      let sumV = 0.0;
+      for (let k = 0; k < taps; k++) {
+        let sx = x + offsets[k];
+        if (sx < 0) sx = 0;
+        else if (sx > lastX) sx = lastX;
+        const v = decodeL16(l16[rowOff + sx]);
+        const diff = v - center;
+        const wt = spatialW[k] * Math.exp(-diff * diff * INV_TWO_SIGMA_R_SQ);
+        sumW += wt;
+        sumV += wt * v;
+      }
+      dstRow[x] = sumW > 1e-6 ? sumV / sumW : center;
+    }
+  }
+
+  clarifyPixel(x, y, lIn, lTm, skinWeight, strength) {
+    const dw = this.dw;
+    const dh = this.dh;
+    const fy = clamp(((y + 0.5) * dh) / this.height - 0.5, 0.0, dh - 1);
+    const y0 = clamp(fy | 0, 0, dh - 1);
+    const y1 = Math.min(dh - 1, y0 + 1);
+    const wy = fy - y0;
+    const fx = clamp(((x + 0.5) * dw) / this.width - 0.5, 0.0, dw - 1);
+    const x0 = clamp(fx | 0, 0, dw - 1);
+    const x1 = Math.min(dw - 1, x0 + 1);
+    const wx = fx - x0;
+
+    const r0 = y0 * dw;
+    const r1 = y1 * dw;
+    const bd = this.blurredDown;
+    const v00 = bd[r0 + x0];
+    const v10 = bd[r0 + x1];
+    const v01 = bd[r1 + x0];
+    const v11 = bd[r1 + x1];
+
+    const d00 = v00 - lIn;
+    const d10 = v10 - lIn;
+    const d01 = v01 - lIn;
+    const d11 = v11 - lIn;
+    const w00 = (1.0 - wx) * (1.0 - wy) * Math.exp(-d00 * d00 * INV_TWO_SIGMA_R_SQ);
+    const w10 = wx * (1.0 - wy) * Math.exp(-d10 * d10 * INV_TWO_SIGMA_R_SQ);
+    const w01 = (1.0 - wx) * wy * Math.exp(-d01 * d01 * INV_TWO_SIGMA_R_SQ);
+    const w11 = wx * wy * Math.exp(-d11 * d11 * INV_TWO_SIGMA_R_SQ);
+    const wSumCoarse = w00 + w10 + w01 + w11;
+    const blurCoarse =
+      wSumCoarse > 1e-6 ? (w00 * v00 + w10 * v10 + w01 * v01 + w11 * v11) / wSumCoarse : lIn;
+
+    const ringSize = this.ringSize;
+    const ring = this.horizRing;
+    const centerH = ring[y % ringSize][x];
+    let sumWF = 0.0;
+    let sumVF = 0.0;
+    const lastY = this.height - 1;
+    const offsets = this.fineOffsets;
+    const spatialW = this.fineSpatialW;
+    const taps = offsets.length;
+    for (let k = 0; k < taps; k++) {
+      let sy = y + offsets[k];
+      if (sy < 0) sy = 0;
+      else if (sy > lastY) sy = lastY;
+      const v = ring[sy % ringSize][x];
+      const diff = v - centerH;
+      const wt = spatialW[k] * Math.exp(-diff * diff * INV_TWO_SIGMA_R_SQ);
+      sumWF += wt;
+      sumVF += wt * v;
+    }
+    const blurFine = sumWF > 1e-6 ? sumVF / sumWF : centerH;
+
+    const dCoarse = lIn - blurCoarse;
+    const dFine = lIn - blurFine;
+    const deltaMulti = 0.72 * dCoarse + 0.28 * dFine;
+    const wEdge = Math.exp(-deltaMulti * deltaMulti * INV_TWO_SIGMA_R_SQ);
+    const wRange = smoothstep(0.15, 0.30, lTm) * (1.0 - smoothstep(0.74, 0.88, lTm));
+    const wSkinAtten = 1.0 - 0.62 * clamp(skinWeight, 0.0, 1.0);
+    return clamp(lTm + strength * wSkinAtten * wRange * deltaMulti * wEdge, 0.032, 0.988);
+  }
+}
+
+function prepareStreamingClarity(width, height, lBase16) {
+  if (width < 4 || height < 4) return null;
+  const minDim = Math.min(width, height);
+  const r1Full = Math.max(4, (0.025 * minDim) | 0);
+  const r2 = Math.max(2, (0.006 * minDim) | 0);
+
+  const dw = Math.max(2, ((width + 1) / 2) | 0);
+  const dh = Math.max(2, ((height + 1) / 2) | 0);
+  const down = new Float32Array(dw * dh);
+  for (let dy = 0; dy < dh; dy++) {
+    const y0 = Math.min(height - 1, dy * 2);
+    const y1 = Math.min(height - 1, y0 + 1);
+    const r0 = y0 * width;
+    const r1 = y1 * width;
+    for (let dx = 0; dx < dw; dx++) {
+      const x0 = Math.min(width - 1, dx * 2);
+      const x1 = Math.min(width - 1, x0 + 1);
+      down[dy * dw + dx] =
+        0.25 *
+        (decodeL16(lBase16[r0 + x0]) +
+          decodeL16(lBase16[r0 + x1]) +
+          decodeL16(lBase16[r1 + x0]) +
+          decodeL16(lBase16[r1 + x1]));
+    }
+  }
+
+  const radiusHalf = Math.max(2, ((r1Full + 1) / 2) | 0);
+  const blurredDown = separableBilateral9Tap(dw, dh, down, radiusHalf);
+
+  const step1 = Math.max(1, (r2 / 2) | 0);
+  const step2 = Math.max(2, r2);
+  const fineOffsets = new Int32Array([-step2, -step1, 0, step1, step2]);
+  const fineSpatialW = new Float32Array([0.15, 0.25, 0.30, 0.25, 0.15]);
+
+  return new StreamingClarityContext(width, height, lBase16, dw, dh, blurredDown, fineOffsets, fineSpatialW);
+}
+
+// ---------------------------------------------------------------------------
+// Stage 5 (M7): Subject Separation
+// ---------------------------------------------------------------------------
+
+function vignetteWeight(normX, normY, centerX, centerY) {
+  const dx = normX - centerX;
+  const dy = (normY - centerY) / 0.88;
+  return smoothstep(0.105, 0.43, dx * dx + dy * dy);
+}
+
+function vignetteStrengthForConfidence(subjectConfidence) {
+  const wConf = smoothstep(0.25, 0.65, subjectConfidence);
+  return lerp(0.028, 0.079, wConf);
+}
+
+// ---------------------------------------------------------------------------
+// Stage 6 (M1-C + M4): Skin Protection & Perceptual Color
+// ---------------------------------------------------------------------------
+
+function applySkinProtectionCartesian(lIn, aIn, bIn, cIn, hIn, lMapped, baseChromaScale, spatialSkinWeight, out) {
+  const wSpatial = smoothstep(0.16, 0.54, spatialSkinWeight);
+  if (wSpatial <= 1e-4 || cIn < 1e-5) {
+    out.l = lMapped;
+    out.a = aIn * baseChromaScale;
+    out.b = bIn * baseChromaScale;
+    out.skinWeight = 0.0;
+    return out;
+  }
+
+  const wHCore = 1.0 - smoothstep(13.0, 22.0, angleDiffDeg(hIn, 39.0));
+  const wCCore = smoothstep(0.018, 0.030, cIn) * (1.0 - smoothstep(0.064, 0.088, cIn));
+  const wLCore = smoothstep(0.32, 0.42, lIn) * (1.0 - smoothstep(0.78, 0.88, lIn));
+  const wCore = wSpatial * wHCore * wCCore * wLCore;
+
+  const wFaceInterior = smoothstep(0.20, 0.48, spatialSkinWeight);
+  const wCoolBacklit =
+    wFaceInterior *
+    smoothstep(0.004, 0.012, aIn) *
+    smoothstep(0.007, 0.015, cIn) *
+    (1.0 - smoothstep(0.042, 0.058, cIn)) *
+    smoothstep(0.40, 0.52, lIn) *
+    (1.0 - smoothstep(0.89, 0.96, lIn)) *
+    (1.0 - smoothstep(40.0, 56.0, angleDiffDeg(hIn, 336.0)));
+
+  const wSkin = clamp(Math.max(wCore, 0.96 * wCoolBacklit), 0.0, 1.0);
+  if (wSkin <= 1e-4) {
+    out.l = lMapped;
+    out.a = aIn * baseChromaScale;
+    out.b = bIn * baseChromaScale;
+    out.skinWeight = 0.0;
+    return out;
+  }
+
+  const ashyFactor =
+    (1.0 - smoothstep(0.028, 0.041, cIn)) *
+    (1.0 - smoothstep(0.58, 0.68, lIn)) *
+    smoothstep(0.26, 0.38, lMapped);
+  const maxSkinScale = lerp(1.12, 1.62, ashyFactor);
+  const targetScale = Math.min(baseChromaScale, maxSkinScale);
+  const finalScale = lerp(baseChromaScale, targetScale, wSkin);
+
+  const targetHue = lerp(36.5, 41.0, wCoolBacklit);
+  let rawSignedDelta = targetHue - hIn;
+  if (rawSignedDelta > 180.0) rawSignedDelta -= 360.0;
+  if (rawSignedDelta < -180.0) rawSignedDelta += 360.0;
+
+  let rotDeg = 0.0;
+  if (rawSignedDelta > 0.0) {
+    const coolExtra = 11.5 * smoothstep(35.0, 24.0, hIn);
+    const glareRot = rawSignedDelta * 0.96 * wCoolBacklit;
+    const coreMaxRot = (0.5 + coolExtra) * wCore;
+    rotDeg = Math.max(Math.min(rawSignedDelta, coreMaxRot), glareRot);
+  }
+
+  const rotRad = rotDeg * DEG_TO_RAD;
+  const cs = Math.cos(rotRad);
+  const sn = Math.sin(rotRad);
+  const aRot = aIn * cs - bIn * sn;
+  const bRot = aIn * sn + bIn * cs;
+
+  const melaninLift =
+    0.015 *
+    wCore *
+    smoothstep(0.32, 0.44, lMapped) *
+    (1.0 - smoothstep(0.032, 0.041, cIn)) *
+    (1.0 - smoothstep(0.56, 0.64, lIn));
+  const darkShadowCap = lerp(Math.max(cIn * 1.12, 0.128 * lMapped), 0.16, smoothstep(0.26, 0.36, lMapped));
+  const targetC = Math.min(cIn * finalScale + melaninLift, darkShadowCap);
+  const finalRatio = cIn > 1e-5 ? targetC / cIn : finalScale;
+
+  out.l = lMapped;
+  out.a = aRot * finalRatio;
+  out.b = bRot * finalRatio;
+  out.skinWeight = wSkin;
+  return out;
+}
+
+function applyPerceptualColorInto(
+  lIn,
+  aIn,
+  bIn,
+  lMapped,
+  lookParams,
+  nightWeight,
+  spatialSkinWeight,
+  vigW,
+  vigStrength,
+  enableTrueColor,
+  enableSkinProtection,
+  out
+) {
+  const cIn = Math.sqrt(aIn * aIn + bIn * bIn);
+  if (cIn < 1e-6) {
+    let a0 = 0.0;
+    let b0 = 0.0;
+    if (enableTrueColor && lookParams.highlightWarmth > 1e-5) {
+      const wHi = smoothstep(0.58, 0.74, lMapped) * (1.0 - smoothstep(0.76, 0.88, lMapped));
+      if (wHi > 0.0) {
+        a0 = lookParams.highlightWarmth * 0.45 * wHi;
+        b0 = lookParams.highlightWarmth * 1.10 * wHi;
+      }
+    }
+    out.l = lMapped;
+    out.a = a0;
+    out.b = b0;
+    out.skinWeight = 0.0;
+    return out;
+  }
+
+  const hIn = hueFromAB(aIn, bIn, cIn);
+  let hDeg = hIn;
+  let sC = 1.0;
+  let wBrightCoolCast = 0.0;
+  let wCeruleanMid = 0.0;
+
+  if (enableTrueColor) {
+    const wDarkNeutral = smoothstep(0.54, 0.36, lIn);
+    const baseLow = lerp(0.006, 0.015, wDarkNeutral);
+    const baseHigh = lerp(0.020, 0.032, wDarkNeutral);
+
+    wCeruleanMid =
+      (1.0 - smoothstep(16.0, 28.0, angleDiffDeg(hIn, 230.0))) *
+      smoothstep(0.52, 0.62, lIn) *
+      (1.0 - smoothstep(0.79, 0.86, lIn));
+
+    const effLow = lerp(baseLow, 0.004, wCeruleanMid);
+    const effHigh = lerp(baseHigh, 0.016, wCeruleanMid);
+    const wChromaBase = smoothstep(effLow, effHigh, cIn);
+
+    const isCoolBrightNeutral =
+      (lIn > 0.78 || (lIn > 0.66 && hIn > 258.0)) &&
+      cIn < 0.038 &&
+      hIn >= 220.0 &&
+      hIn <= 335.0 &&
+      wCeruleanMid < 0.25;
+    const wWhiteGuard = isCoolBrightNeutral
+      ? 1.0 - 0.88 * smoothstep(0.66, 0.78, lIn) * (1.0 - smoothstep(0.018, 0.038, cIn))
+      : 1.0;
+    const wChroma = wChromaBase * wWhiteGuard;
+
+    const hiVibranceTaper = lerp(
+      1.0 - 0.84 * smoothstep(0.76, 0.90, lMapped),
+      1.0 - 0.55 * smoothstep(0.80, 0.92, lMapped),
+      wCeruleanMid
+    );
+
+    const cDecayScale = lerp(0.058, 0.088, nightWeight);
+    const cRatio = Math.pow(cIn / cDecayScale, 1.60);
+    const vBoost = lookParams.vibranceStrength * 1.62 * wChroma * hiVibranceTaper * Math.exp(-cRatio);
+    sC = 1.0 + vBoost + 0.22 * wCeruleanMid * smoothstep(0.005, 0.014, cIn);
+
+    const wDarkCoolCast =
+      smoothstep(0.60, 0.42, lIn) *
+      (1.0 - smoothstep(0.018, 0.029, cIn)) *
+      (1.0 - smoothstep(35.0, 60.0, angleDiffDeg(hIn, 280.0)));
+    if (wDarkCoolCast > 0.0) sC = lerp(sC, 0.50, wDarkCoolCast);
+
+    wBrightCoolCast =
+      smoothstep(0.76, 0.84, lIn) *
+      (1.0 - smoothstep(0.028, 0.044, cIn)) *
+      (1.0 - smoothstep(24.0, 44.0, angleDiffDeg(hIn, 282.0)));
+    if (wBrightCoolCast > 0.0) sC = lerp(sC, 0.56, wBrightCoolCast);
+
+    const lRatio = clamp(lMapped / Math.max(0.08, lIn), 0.45, 1.35);
+    const hkBalance = clamp(Math.pow(lRatio, 0.12), 0.90, 1.06);
+    sC *= hkBalance;
+  }
+
+  let lOut = lMapped;
+  let skinW = 0.0;
+  let hasPostSkin = false;
+  let postSkinA = 0.0;
+  let postSkinB = 0.0;
+
+  if (enableSkinProtection) {
+    applySkinProtectionCartesian(lIn, aIn, bIn, cIn, hDeg, lMapped, sC, spatialSkinWeight, _skin);
+    lOut = _skin.l;
+    skinW = _skin.skinWeight;
+    if (skinW > 1e-4) {
+      const cSkin = Math.sqrt(_skin.a * _skin.a + _skin.b * _skin.b);
+      sC = cIn > 1e-5 ? cSkin / cIn : sC;
+      hDeg = hueFromAB(_skin.a, _skin.b, cSkin);
+      hasPostSkin = true;
+      postSkinA = _skin.a;
+      postSkinB = _skin.b;
+    }
+  }
+
+  let wFol = 0.0;
+  let wBlue = 0.0;
+  if (enableTrueColor) {
+    if (nightWeight > 0.05 && skinW < 0.2) {
+      const wCoolHue = 1.0 - smoothstep(18.0, 38.0, angleDiffDeg(hIn, 256.0));
+      if (wCoolHue > 0.0) {
+        const wSkyBand = smoothstep(0.26, 0.42, lIn) * (1.0 - smoothstep(0.66, 0.80, lIn));
+        lOut = Math.max(0.032, lOut - 0.114 * nightWeight * wCoolHue * wSkyBand);
+      }
+    }
+
+    wFol = 1.0 - smoothstep(15.0, 32.0, angleDiffDeg(hDeg, 125.0));
+    if (wFol > 0.0 && skinW < 0.3) {
+      sC = lerp(sC, Math.min(sC, 1.46), 0.45 * wFol);
+      if (hDeg >= 96.0 && hDeg <= 120.0 && wFol > 0.45) {
+        const shiftStrength = smoothstep(0.45, 0.95, wFol);
+        hDeg = (hDeg + 2.5 * shiftStrength) % 360.0;
+      }
+    }
+
+    wBlue = 1.0 - smoothstep(22.0, 45.0, angleDiffDeg(hDeg, 255.0));
+    if (wBlue > 0.0 && cIn < 0.095 && skinW < 0.2) {
+      const wSkyL = smoothstep(0.32, 0.55, lIn);
+      sC = lerp(sC, Math.min(sC, 1.48), 0.35 * wBlue * wSkyL);
+      const maxAllowedBlueHue = lerp(258.0, 263.0, nightWeight);
+      if (hDeg > maxAllowedBlueHue && hDeg < 305.0) {
+        const pullBack = smoothstep(maxAllowedBlueHue, 285.0, hDeg) * 0.78;
+        hDeg = lerp(hDeg, maxAllowedBlueHue - 3.0, pullBack);
+      }
+    }
+  }
+
+  const tShadowDay = 0.24 + 0.76 * smoothstep(0.11, 0.25, lOut);
+  const tShadowNight = 0.38 + 0.62 * smoothstep(0.025, 0.12, lOut);
+  const tShadow = enableTrueColor ? lerp(tShadowDay, tShadowNight, nightWeight) : 1.0;
+  const effectiveCap = Math.min(lookParams.chromaCap, 0.26);
+  const bgChromaFactor = 1.0 - 0.06 * clamp(vigStrength / 0.065, 0.0, 1.15) * vigW;
+  const taper = tShadow * bgChromaFactor;
+
+  let outA, outB;
+  if (hasPostSkin && wFol <= 0.0 && wBlue <= 0.0) {
+    const rawC = Math.sqrt(postSkinA * postSkinA + postSkinB * postSkinB);
+    const cappedC = Math.min(effectiveCap, rawC * taper);
+    const ratio = rawC > 1e-6 ? cappedC / rawC : 0.0;
+    outA = postSkinA * ratio;
+    outB = postSkinB * ratio;
+  } else {
+    const cOut = Math.max(0.0, Math.min(effectiveCap, cIn * sC * taper));
+    const rad = hDeg * DEG_TO_RAD;
+    outA = cOut * Math.cos(rad);
+    outB = cOut * Math.sin(rad);
+  }
+
+  if (enableTrueColor && lookParams.highlightWarmth > 1e-5) {
+    const wHi =
+      smoothstep(0.58, 0.74, lOut) * (1.0 - smoothstep(0.76, 0.88, lOut)) * (1.0 - 0.80 * skinW);
+    if (wHi > 0.0) {
+      outA += lookParams.highlightWarmth * 0.45 * wHi;
+      outB += lookParams.highlightWarmth * 1.10 * wHi;
+    }
+  }
+
+  if (enableTrueColor) {
+    const wSunNeutral =
+      smoothstep(0.68, 0.78, lIn) *
+      smoothstep(0.70, 0.76, lMapped) *
+      (1.0 - smoothstep(0.019, 0.033, cIn)) *
+      (1.0 - smoothstep(65.0, 92.0, angleDiffDeg(hIn, 240.0))) *
+      (1.0 - smoothstep(0.15, 0.40, wCeruleanMid)) *
+      (1.0 - skinW);
+    const neutralWarm = Math.max(wBrightCoolCast * (1.0 - skinW), 0.90 * wSunNeutral);
+    if (neutralWarm > 0.0) {
+      outB += 0.0115 * neutralWarm * (1.0 - smoothstep(0.91, 0.98, lOut));
+    }
+  }
+
+  out.l = lOut;
+  out.a = outA;
+  out.b = outB;
+  out.skinWeight = skinW;
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Stage 7: 6-Step Hue-Preserving OKLCh Gamut Mapping
+// ---------------------------------------------------------------------------
+
+function gamutMapOklabToLinearSrgbInto(l, a, b, out, steps = 6) {
+  const lc = clamp(l, 0.0, 1.0);
+  if (lc <= 0.0) {
+    out.r = 0.0;
+    out.g = 0.0;
+    out.b = 0.0;
+    return out;
+  }
+  if (lc >= 1.0) {
+    out.r = 1.0;
+    out.g = 1.0;
+    out.b = 1.0;
+    return out;
+  }
+
+  oklabToLinearSrgbInto(lc, a, b, out);
+  const eps = 1e-4;
+  if (
+    out.r >= -eps &&
+    out.r <= 1.0 + eps &&
+    out.g >= -eps &&
+    out.g <= 1.0 + eps &&
+    out.b >= -eps &&
+    out.b <= 1.0 + eps
+  ) {
+    out.r = clamp(out.r, 0.0, 1.0);
+    out.g = clamp(out.g, 0.0, 1.0);
+    out.b = clamp(out.b, 0.0, 1.0);
+    return out;
+  }
+
+  let lo = 0.0;
+  let hi = 1.0;
+  let bestR = lc * lc * lc;
+  let bestG = bestR;
+  let bestB = bestR;
+
+  for (let i = 0; i < steps; i++) {
+    const mid = 0.5 * (lo + hi);
+    oklabToLinearSrgbInto(lc, mid * a, mid * b, out);
+    if (
+      out.r >= 0.0 &&
+      out.r <= 1.0 &&
+      out.g >= 0.0 &&
+      out.g <= 1.0 &&
+      out.b >= 0.0 &&
+      out.b <= 1.0
+    ) {
+      lo = mid;
+      bestR = out.r;
+      bestG = out.g;
+      bestB = out.b;
+    } else {
+      hi = mid;
+    }
+  }
+
+  out.r = clamp(bestR, 0.0, 1.0);
+  out.g = clamp(bestG, 0.0, 1.0);
+  out.b = clamp(bestB, 0.0, 1.0);
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Stage 8 (M6): Gradient-Voted Hough Micro-Horizon Auto-Level & Inscribed Crop
+// ---------------------------------------------------------------------------
+
+export function detectHorizon(rgba, srcW, srcH, maxProxyDim = 384) {
+  if (srcW < 16 || srcH < 16) {
+    return { detectedAngleDeg: 0, support: 0, spanFraction: 0, spreadDeg: 0, shouldAutoLevel: false };
+  }
+  const maxDim = Math.max(srcW, srcH);
+  const scale = maxDim > maxProxyDim ? maxProxyDim / maxDim : 1.0;
+  const w = Math.max(16, Math.round(srcW * scale));
+  const h = Math.max(16, Math.round(srcH * scale));
+
+  const luma = new Float32Array(w * h);
+  if (w === srcW && h === srcH) {
+    for (let i = 0; i < w * h; i++) {
+      const o = i << 2;
+      luma[i] = 0.2126 * rgba[o] + 0.7152 * rgba[o + 1] + 0.0722 * rgba[o + 2];
+    }
+  } else {
+    const scaleX = srcW / w;
+    const scaleY = srcH / h;
+    for (let py = 0; py < h; py++) {
+      const fy0 = py * scaleY;
+      const fy1 = Math.min(srcH, (py + 1) * scaleY);
+      const iy0 = clamp(Math.floor(fy0), 0, srcH - 1);
+      const iy1 = clamp(Math.floor(fy1 - 1e-4), iy0, srcH - 1);
+      for (let px = 0; px < w; px++) {
+        const fx0 = px * scaleX;
+        const fx1 = Math.min(srcW, (px + 1) * scaleX);
+        const ix0 = clamp(Math.floor(fx0), 0, srcW - 1);
+        const ix1 = clamp(Math.floor(fx1 - 1e-4), ix0, srcW - 1);
+        let sumY = 0.0;
+        let sumW = 0.0;
+        for (let sy = iy0; sy <= iy1; sy++) {
+          const wy = Math.min(fy1, sy + 1) - Math.max(fy0, sy);
+          if (wy <= 0.0) continue;
+          const row = sy * srcW;
+          for (let sx = ix0; sx <= ix1; sx++) {
+            const wx = Math.min(fx1, sx + 1) - Math.max(fx0, sx);
+            if (wx <= 0.0) continue;
+            const wt = wx * wy;
+            const o = (row + sx) << 2;
+            sumY += wt * (0.2126 * rgba[o] + 0.7152 * rgba[o + 1] + 0.0722 * rgba[o + 2]);
+            sumW += wt;
+          }
+        }
+        luma[py * w + px] = sumW > 1e-6 ? sumY / sumW : 0.0;
+      }
+    }
+  }
+
+  const tmpBlur = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      const xm1 = Math.max(0, x - 1);
+      const xp1 = Math.min(w - 1, x + 1);
+      tmpBlur[row + x] = 0.25 * (luma[row + xm1] + 2.0 * luma[row + x] + luma[row + xp1]);
+    }
+  }
+  for (let y = 0; y < h; y++) {
+    const ym1 = Math.max(0, y - 1) * w;
+    const y0 = y * w;
+    const yp1 = Math.min(h - 1, y + 1) * w;
+    for (let x = 0; x < w; x++) {
+      luma[y0 + x] = 0.25 * (tmpBlur[ym1 + x] + 2.0 * tmpBlur[y0 + x] + tmpBlur[yp1 + x]);
+    }
+  }
+
+  const stepDeg = 0.10;
+  const minDeg = -8.0;
+  const numThetas = 161;
+  const rhoOffset = w + h;
+  const numRhos = (w + h) * 2;
+  const totalBins = numThetas * numRhos;
+
+  const votes = new Float32Array(totalBins);
+  const minXBin = new Int32Array(totalBins).fill(w);
+  const maxXBin = new Int32Array(totalBins).fill(-1);
+
+  const marginY = Math.max(2, (h * 0.04) | 0);
+  const marginX = Math.max(2, (w * 0.02) | 0);
+  const cxH = (w - 1) * 0.5;
+  const cyH = (h - 1) * 0.5;
+
+  const sinTable = new Float64Array(numThetas);
+  const cosTable = new Float64Array(numThetas);
+  for (let t = 0; t < numThetas; t++) {
+    const rad = (minDeg + t * stepDeg) * DEG_TO_RAD;
+    sinTable[t] = Math.sin(rad);
+    cosTable[t] = Math.cos(rad);
+  }
+
+  for (let y = marginY; y < h - marginY; y++) {
+    const rPrev = (y - 1) * w;
+    const rCurr = y * w;
+    const rNext = (y + 1) * w;
+    const dyC = y - cyH;
+    for (let x = marginX; x < w - marginX; x++) {
+      const gx =
+        luma[rPrev + x + 1] + 2.0 * luma[rCurr + x + 1] + luma[rNext + x + 1] -
+        (luma[rPrev + x - 1] + 2.0 * luma[rCurr + x - 1] + luma[rNext + x - 1]);
+      const gy =
+        luma[rNext + x - 1] + 2.0 * luma[rNext + x] + luma[rNext + x + 1] -
+        (luma[rPrev + x - 1] + 2.0 * luma[rPrev + x] + luma[rPrev + x + 1]);
+      const mag = Math.sqrt(gx * gx + gy * gy);
+      if (mag <= 42.0) continue;
+      if (Math.abs(gy) > 4.0 * Math.abs(gx)) {
+        const thetaDeg = Math.atan(-gx / gy) * RAD_TO_DEG;
+        if (thetaDeg >= minDeg && thetaDeg <= 8.0) {
+          const exactTBin = (thetaDeg - minDeg) / stepDeg;
+          const tCenter = clamp(Math.round(exactTBin), 0, numThetas - 1);
+          const dxC = x - cxH;
+          for (let dt = -1; dt <= 1; dt++) {
+            const tBin = tCenter + dt;
+            if (tBin < 0 || tBin >= numThetas) continue;
+            const qDeg = minDeg + tBin * stepDeg;
+            const distDeg = Math.abs(thetaDeg - qDeg);
+            const wAngle = Math.max(0.0, 1.0 - distDeg / (1.5 * stepDeg));
+            if (wAngle <= 0.0) continue;
+            const exactRho = (-dxC * sinTable[tBin] + dyC * cosTable[tBin]) / 1.5 + rhoOffset;
+            const r0 = Math.floor(exactRho);
+            const rFrac = exactRho - r0;
+            for (let dr = 0; dr <= 1; dr++) {
+              const rBin = r0 + dr;
+              if (rBin < 0 || rBin >= numRhos) continue;
+              const wRho = dr === 0 ? 1.0 - rFrac : rFrac;
+              const idx = tBin * numRhos + rBin;
+              votes[idx] += wAngle * wRho;
+              if (x < minXBin[idx]) minXBin[idx] = x;
+              if (x > maxXBin[idx]) maxXBin[idx] = x;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const peaks = [];
+  for (let pass = 0; pass < 3; pass++) {
+    let bestScore = 0.0;
+    let bestT = 0;
+    let bestR = 0;
+    for (let tBin = 0; tBin < numThetas; tBin++) {
+      const base = tBin * numRhos;
+      for (let rBin = 0; rBin < numRhos; rBin++) {
+        const v = votes[base + rBin];
+        if (v <= bestScore) continue;
+        let tooClose = false;
+        for (let k = 0; k < peaks.length; k++) {
+          if (Math.abs(peaks[k].tBin - tBin) <= 2 && Math.abs(peaks[k].rBin - rBin) <= 1) {
+            tooClose = true;
+            break;
+          }
+        }
+        if (!tooClose) {
+          bestScore = v;
+          bestT = tBin;
+          bestR = rBin;
+        }
+      }
+    }
+    if (bestScore <= 0.0) break;
+    const idx = bestT * numRhos + bestR;
+    const span = maxXBin[idx] >= minXBin[idx] ? maxXBin[idx] - minXBin[idx] + 1 : 0;
+    peaks.push({ score: bestScore, tBin: bestT, rBin: bestR, thetaDeg: minDeg + bestT * stepDeg, spanPx: span });
+  }
+
+  if (peaks.length === 0) {
+    return { detectedAngleDeg: 0, support: 0, spanFraction: 0, spreadDeg: 0, shouldAutoLevel: false };
+  }
+
+  const p1 = peaks[0];
+  let refinedTheta = p1.thetaDeg;
+  if (p1.tBin >= 1 && p1.tBin < numThetas - 1) {
+    const vm = votes[(p1.tBin - 1) * numRhos + p1.rBin];
+    const vc = votes[p1.tBin * numRhos + p1.rBin];
+    const vp = votes[(p1.tBin + 1) * numRhos + p1.rBin];
+    const denom = vm - 2.0 * vc + vp;
+    if (Math.abs(denom) > 1e-4) {
+      const delta = clamp((0.5 * (vm - vp)) / denom, -0.5, 0.5);
+      refinedTheta = minDeg + (p1.tBin + delta) * stepDeg;
+    }
+  }
+
+  const supportH = p1.score / Math.max(1.0, w / 2.0);
+  const spanFraction = p1.spanPx / w;
+  let competing = null;
+  for (let i = 1; i < peaks.length; i++) {
+    if (Math.abs(peaks[i].thetaDeg - p1.thetaDeg) > 0.90) {
+      competing = peaks[i];
+      break;
+    }
+  }
+  const dominanceRatio = competing && competing.score > 0.0 ? p1.score / competing.score : 10.0;
+  const spread = competing ? Math.abs(competing.thetaDeg - p1.thetaDeg) : 0.0;
+
+  const isConfident = supportH >= 0.18 && dominanceRatio >= 1.35 && spanFraction >= 0.24;
+  const absTheta = Math.abs(refinedTheta);
+  const shouldAutoLevel = isConfident && absTheta >= 0.5 && absTheta <= 4.5;
+
+  return {
+    detectedAngleDeg: isConfident ? refinedTheta : 0.0,
+    support: supportH,
+    spanFraction,
+    spreadDeg: spread,
+    shouldAutoLevel,
+  };
+}
+
+function catmullRom(xIn) {
+  const x = Math.abs(xIn);
+  if (x <= 1.0) return (1.5 * x - 2.5) * x * x + 1.0;
+  if (x < 2.0) return ((-0.5 * x + 2.5) * x - 4.0) * x + 2.0;
+  return 0.0;
+}
+
+export function rotateAndInscribedCropRgba(rgba, srcW, srcH, detectedThetaDeg) {
+  if (Math.abs(detectedThetaDeg) < 1e-4) {
+    return { data: new Uint8ClampedArray(rgba), width: srcW, height: srcH };
+  }
+  const thetaRad = detectedThetaDeg * DEG_TO_RAD;
+  const phi = Math.abs(thetaRad);
+  const cosPhi = Math.cos(phi);
+  const sinPhi = Math.sin(phi);
+
+  const safeW = Math.max(4.0, srcW - 3.0);
+  const safeH = Math.max(4.0, srcH - 3.0);
+  const s = clamp(
+    Math.min(safeW / (srcW * cosPhi + srcH * sinPhi), safeH / (srcW * sinPhi + srcH * cosPhi)),
+    0.5,
+    1.0
+  );
+  const outW = Math.max(2, Math.floor(s * srcW));
+  const outH = Math.max(2, Math.floor(s * srcH));
+
+  const cosT = Math.cos(thetaRad);
+  const sinT = Math.sin(thetaRad);
+  const cxSrc = (srcW - 1) * 0.5;
+  const cySrc = (srcH - 1) * 0.5;
+  const cxOut = (outW - 1) * 0.5;
+  const cyOut = (outH - 1) * 0.5;
+
+  const dst = new Uint8ClampedArray(outW * outH * 4);
+  let outOff = 0;
+
+  for (let oy = 0; oy < outH; oy++) {
+    const dy = oy - cyOut;
+    for (let ox = 0; ox < outW; ox++) {
+      const dx = ox - cxOut;
+      const fx = cxSrc + dx * cosT - dy * sinT;
+      const fy = cySrc + dx * sinT + dy * cosT;
+
+      const ix = Math.floor(fx);
+      const iy = Math.floor(fy);
+      const tx = fx - ix;
+      const ty = fy - iy;
+
+      const wx0 = catmullRom(-1.0 - tx);
+      const wx1 = catmullRom(-tx);
+      const wx2 = catmullRom(1.0 - tx);
+      const wx3 = catmullRom(2.0 - tx);
+      const wy0 = catmullRom(-1.0 - ty);
+      const wy1 = catmullRom(-ty);
+      const wy2 = catmullRom(1.0 - ty);
+      const wy3 = catmullRom(2.0 - ty);
+
+      const x0 = clamp(ix - 1, 0, srcW - 1);
+      const x1 = clamp(ix, 0, srcW - 1);
+      const x2 = clamp(ix + 1, 0, srcW - 1);
+      const x3 = clamp(ix + 2, 0, srcW - 1);
+
+      let sumR = 0.0;
+      let sumG = 0.0;
+      let sumB = 0.0;
+
+      for (let ky = 0; ky <= 3; ky++) {
+        const wy = ky === 0 ? wy0 : ky === 1 ? wy1 : ky === 2 ? wy2 : wy3;
+        const row = clamp(iy - 1 + ky, 0, srcH - 1) * srcW;
+        const o0 = (row + x0) << 2;
+        const o1 = (row + x1) << 2;
+        const o2 = (row + x2) << 2;
+        const o3 = (row + x3) << 2;
+
+        sumR += wy * (wx0 * rgba[o0] + wx1 * rgba[o1] + wx2 * rgba[o2] + wx3 * rgba[o3]);
+        sumG += wy * (wx0 * rgba[o0 + 1] + wx1 * rgba[o1 + 1] + wx2 * rgba[o2 + 1] + wx3 * rgba[o3 + 1]);
+        sumB += wy * (wx0 * rgba[o0 + 2] + wx1 * rgba[o1 + 2] + wx2 * rgba[o2 + 2] + wx3 * rgba[o3 + 2]);
+      }
+
+      const alphaIdx = (clamp(iy, 0, srcH - 1) * srcW + clamp(ix, 0, srcW - 1)) << 2;
+      dst[outOff++] = clamp((sumR + 0.5) | 0, 0, 255);
+      dst[outOff++] = clamp((sumG + 0.5) | 0, 0, 255);
+      dst[outOff++] = clamp((sumB + 0.5) | 0, 0, 255);
+      dst[outOff++] = rgba[alphaIdx + 3];
+    }
+  }
+  return { data: dst, width: outW, height: outH };
+}
+
+// ---------------------------------------------------------------------------
+// GooglePhotosAdjuster (Auto Recipe + 14-Control Linear-Light Refinement)
+// ---------------------------------------------------------------------------
+
+function computeAutoControls(stats, wb, toneParams, lookParams, vigStrength, clarityActive, skinCoverage, appliedHorizonDeg) {
+  const blackPull = toneParams.p1 - toneParams.y1;
+  const blackPoint = clamp(Math.round(blackPull * 290.0), -100, 100);
+  const wbHeadroomApprox = Math.max(0.0, lookParams.wbWarmBias * 0.25);
+  const whitePoint = clamp(Math.round((toneParams.hiBoost - wbHeadroomApprox) * 340.0), -100, 100);
+
+  const p50Mapped = evaluateToneCurve(stats.p50L, toneParams);
+  const brightness = clamp(Math.round((p50Mapped - stats.p50L) * 420.0), -100, 100);
+
+  const avgMidSlope = 0.5 * (toneParams.splS2 + toneParams.splS3);
+  const contrast = clamp(Math.round((avgMidSlope - 1.0) * 78.0 + lookParams.contrastSlopeDelta * 120.0), -100, 100);
+
+  const shadowRef = 0.32;
+  const shadows = clamp(Math.round((evaluateToneCurve(shadowRef, toneParams) - shadowRef) * 180.0), -100, 100);
+
+  const hiRef = 0.88;
+  const highlights = clamp(
+    Math.round((evaluateToneCurve(hiRef, toneParams) - hiRef - lookParams.highlightWarmth * 0.4) * 260.0),
+    -100,
+    100
+  );
+
+  const vignette = vigStrength > 0.0 ? clamp(Math.round(vigStrength * 340.0), 0, 100) : 0;
+  const saturation = clamp(Math.round(lookParams.vibranceStrength * 48.0), -100, 100);
+  const warmth = clamp(Math.round((wb.r - wb.b) * 190.0 + lookParams.highlightWarmth * 1200.0), -100, 100);
+  const tint = clamp(Math.round((1.0 - wb.tintGain) * 700.0), -100, 100);
+  const skinTone = skinCoverage >= 0.015 ? clamp(Math.round(12.0 + skinCoverage * 240.0), 0, 100) : 0;
+
+  let skyBlueSignal = 0.0;
+  if (stats.nightWeight >= 0.25) skyBlueSignal = stats.nightWeight * 36.0;
+  else if (stats.p50L >= 0.56 && stats.cctKelvin >= 6200.0) skyBlueSignal = 16.0;
+  const blueTone = clamp(Math.round(skyBlueSignal), 0, 100);
+
+  const pop = clarityActive ? clamp(Math.round(lookParams.clarityStrength * 85.0), 0, 100) : 0;
+  const straightenDeg = Math.abs(appliedHorizonDeg) >= 0.5 ? Math.round(appliedHorizonDeg * 100.0) / 100.0 : 0.0;
+
+  return clampControls({
+    brightness,
+    contrast,
+    blackPoint,
+    whitePoint,
+    highlights,
+    shadows,
+    vignette,
+    saturation,
+    warmth,
+    tint,
+    skinTone,
+    blueTone,
+    pop,
+    straightenDeg,
+  });
+}
+
+function buildLightingLut(d) {
+  const size = 1025;
+  const lut = new Float32Array(size);
+  const br = d.brightness / 100.0;
+  const ct = d.contrast / 100.0;
+  const bp = d.blackPoint / 100.0;
+  const wp = d.whitePoint / 100.0;
+  const hi = d.highlights / 100.0;
+  const sh = d.shadows / 100.0;
+
+  const gamma = Math.pow(2.0, -0.42 * br);
+  const contrastK = 0.095 * ct;
+
+  for (let i = 0; i < size; i++) {
+    const u = i / (size - 1);
+    let l = u;
+    if (bp !== 0.0) l += -bp * 0.085 * (1.0 - smoothstep(0.02, 0.42, u)) * smoothstep(0.0, 0.04, u);
+    if (wp !== 0.0) l += wp * 0.085 * smoothstep(0.45, 0.92, u) * (1.0 - smoothstep(0.95, 1.0, u));
+    if (sh !== 0.0) l += sh * 0.140 * smoothstep(0.03, 0.18, u) * (1.0 - smoothstep(0.32, 0.62, u));
+    if (hi !== 0.0) l += hi * 0.130 * smoothstep(0.44, 0.72, u) * (1.0 - smoothstep(0.92, 1.0, u));
+    l = clamp(l, 0.002, 0.998);
+    if (br !== 0.0) l = Math.pow(l, gamma);
+    if (ct !== 0.0) l = clamp(l - contrastK * Math.sin(2.0 * PI * l), 0.002, 0.998);
+    if (i > 0 && l < lut[i - 1]) l = lut[i - 1];
+    lut[i] = clamp(l, 0.002, 0.998);
+  }
+  return lut;
+}
+
+function evalLightingLut(lut, lIn) {
+  const scaled = clamp(lIn, 0.0, 1.0) * (lut.length - 1);
+  const lo = clamp(scaled | 0, 0, lut.length - 2);
+  const t = scaled - lo;
+  return lut[lo] + (lut[lo + 1] - lut[lo]) * t;
+}
+
+export function applyControlDeltaRgba(rgba, width, height, delta, inPlace = false) {
+  const d = clampControls(delta);
+  if (isControlsZero(d)) {
+    return { data: inPlace ? rgba : new Uint8ClampedArray(rgba), width, height };
+  }
+
+  const n = width * height;
+  const dst = inPlace ? rgba : new Uint8ClampedArray(n * 4);
+
+  const wNorm = d.warmth / 100.0;
+  const tNorm = d.tint / 100.0;
+  const rawR = clamp(1.0 + 0.14 * wNorm, 0.80, 1.24);
+  const rawG = clamp(1.0 - 0.10 * tNorm, 0.84, 1.18);
+  const rawB = clamp(1.0 - 0.14 * wNorm, 0.80, 1.24);
+  const yNorm = Math.max(1e-5, REC709_R * rawR + REC709_G * rawG + REC709_B * rawB);
+  const wbR = rawR / yNorm;
+  const wbG = rawG / yNorm;
+  const wbB = rawB / yNorm;
+
+  const hasLightingCurve =
+    d.brightness !== 0 ||
+    d.contrast !== 0 ||
+    d.blackPoint !== 0 ||
+    d.whitePoint !== 0 ||
+    d.highlights !== 0 ||
+    d.shadows !== 0;
+  const lLut = hasLightingCurve ? buildLightingLut(d) : null;
+  const needWb = d.warmth !== 0 || d.tint !== 0;
+
+  const popStrength = (d.pop / 100.0) * 0.48;
+  const usePop = d.pop > 0 && width >= 4 && height >= 4;
+
+  const vg = d.vignette / 100.0;
+  const sat = d.saturation / 100.0;
+  const satScale = sat >= 0.0 ? 1.0 + 0.68 * sat : Math.max(0.04, 1.0 + 0.96 * sat);
+  const sk = d.skinTone / 100.0;
+  const bl = d.blueTone / 100.0;
+  const hueDeg = d.hueShiftDeg;
+
+  const needVig = d.vignette !== 0;
+  const needSat = d.saturation !== 0;
+  const needSkin = d.skinTone !== 0;
+  const needBlue = d.blueTone !== 0;
+  const needHue = Math.abs(hueDeg) >= 0.05;
+  const needSkinMask = usePop || needSkin || needHue;
+
+  let clarityCtx = null;
+  if (usePop) {
+    const l16 = new Uint16Array(n);
+    for (let i = 0; i < n; i++) {
+      const o = i << 2;
+      let rLin = SRGB8_TO_LINEAR[rgba[o]];
+      let gLin = SRGB8_TO_LINEAR[rgba[o + 1]];
+      let bLin = SRGB8_TO_LINEAR[rgba[o + 2]];
+      if (needWb) {
+        rLin *= wbR;
+        gLin *= wbG;
+        bLin *= wbB;
+      }
+      const lIn = linearSrgbToOklabL(rLin, gLin, bLin);
+      const lMapped = lLut ? evalLightingLut(lLut, lIn) : lIn;
+      l16[i] = encodeL16(lMapped);
+    }
+    clarityCtx = prepareStreamingClarity(width, height, l16);
+  }
+
+  let idx = 0;
+  for (let y = 0; y < height; y++) {
+    if (clarityCtx) clarityCtx.prepareRow(y);
+    const ny = (y + 0.5) / height - 0.5;
+    const ny2 = ny * ny;
+    for (let x = 0; x < width; x++) {
+      const o = idx << 2;
+      let rLin = SRGB8_TO_LINEAR[rgba[o]];
+      let gLin = SRGB8_TO_LINEAR[rgba[o + 1]];
+      let bLin = SRGB8_TO_LINEAR[rgba[o + 2]];
+      if (needWb) {
+        rLin *= wbR;
+        gLin *= wbG;
+        bLin *= wbB;
+      }
+      linearSrgbToOklabInto(rLin, gLin, bLin, _lab);
+      const lMapped = lLut ? evalLightingLut(lLut, _lab.l) : _lab.l;
+      let aOut = _lab.a;
+      let bOut = _lab.b;
+
+      let wSk = 0.0;
+      if (needSkinMask) {
+        const c = Math.sqrt(aOut * aOut + bOut * bOut);
+        if (c >= 0.015 && c <= 0.080 && _lab.l >= 0.22 && _lab.l <= 0.90) {
+          wSk = skinLikelihood(_lab.l, c, hueFromAB(aOut, bOut, c));
+        }
+      }
+
+      let lOut = clarityCtx
+        ? clarityCtx.clarifyPixel(x, y, lMapped, lMapped, wSk, popStrength)
+        : lMapped;
+      lOut = clamp(lOut, 0.005, 0.996);
+
+      if (needVig) {
+        const nx = (x + 0.5) / width - 0.5;
+        const wVig = smoothstep(0.08, 0.48, nx * nx + ny2);
+        lOut = clamp(lOut * (1.0 - 0.34 * vg * wVig), 0.005, 0.996);
+      }
+
+      if (needSat) {
+        aOut *= satScale;
+        bOut *= satScale;
+      }
+
+      if (needHue) {
+        // Gentle global OKLab hue harmony rotation, attenuated 78% on skin tones so faces stay natural
+        const effDeg = hueDeg * (1.0 - 0.78 * wSk);
+        const rad = effDeg * DEG_TO_RAD;
+        const cs = Math.cos(rad);
+        const sn = Math.sin(rad);
+        const ar = aOut * cs - bOut * sn;
+        const br = aOut * sn + bOut * cs;
+        aOut = ar;
+        bOut = br;
+      }
+
+      if (needSkin && wSk > 1e-4) {
+        const rotRad = sk * 8.5 * wSk * DEG_TO_RAD;
+        const cs = Math.cos(rotRad);
+        const sn = Math.sin(rotRad);
+        const cScale = 1.0 + (sk >= 0.0 ? 0.28 : 0.22) * sk * wSk;
+        const ar = (aOut * cs - bOut * sn) * cScale;
+        const br = (aOut * sn + bOut * cs) * cScale;
+        aOut = ar;
+        bOut = br;
+      }
+
+      if (needBlue) {
+        const cNow = Math.sqrt(aOut * aOut + bOut * bOut);
+        if (cNow > 0.004) {
+          const hDeg = hueFromAB(aOut, bOut, cNow);
+          const wBl =
+            (1.0 - smoothstep(22.0, 44.0, angleDiffDeg(hDeg, 238.0))) * smoothstep(0.005, 0.020, cNow);
+          if (wBl > 1e-4) {
+            lOut = clamp(lOut - 0.080 * bl * wBl * smoothstep(0.22, 0.50, lOut), 0.005, 0.996);
+            const cScale = 1.0 + 0.55 * bl * wBl;
+            const targetH = hDeg + bl * 6.0 * wBl * (hDeg < 248.0 ? 1.0 : -0.4);
+            const rad = targetH * DEG_TO_RAD;
+            const cNew = clamp(cNow * cScale, 0.0, 0.27);
+            aOut = cNew * Math.cos(rad);
+            bOut = cNew * Math.sin(rad);
+          }
+        }
+      }
+
+      const cFinal = Math.sqrt(aOut * aOut + bOut * bOut);
+      if (cFinal > 0.28) {
+        const sc = 0.28 / cFinal;
+        aOut *= sc;
+        bOut *= sc;
+      }
+
+      gamutMapOklabToLinearSrgbInto(lOut, aOut, bOut, _rgb, 6);
+      dst[o] = linearToSrgb8(_rgb.r);
+      dst[o + 1] = linearToSrgb8(_rgb.g);
+      dst[o + 2] = linearToSrgb8(_rgb.b);
+      dst[o + 3] = rgba[o + 3];
+      idx++;
+    }
+  }
+
+  let out = { data: dst, width, height };
+  if (Math.abs(d.straightenDeg) >= 0.05) {
+    out = rotateAndInscribedCropRgba(out.data, out.width, out.height, -d.straightenDeg);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Main ClickPro Pipeline (`processRgba`)
+// ---------------------------------------------------------------------------
+
+/**
+ * Runs the full ClickPro 7-rule computational photography pipeline on an RGBA Uint8ClampedArray.
+ *
+ * @param {Uint8ClampedArray} rgba Input RGBA8 pixels (length = width * height * 4)
+ * @param {number} width
+ * @param {number} height
+ * @param {object} [options]
+ * @param {"TRUE_BRIGHT"|"GOLDEN"|"CRISP"} [options.look="TRUE_BRIGHT"]
+ * @param {number} [options.brilliance=0]
+ * @param {boolean} [options.autoLevelHorizon=true]
+ * @param {object} [options.ruleToggles] Individual rule switches (all true by default)
+ * @param {object} [options.delta] Optional Google Photos user delta controls
+ */
+export function processRgba(rgba, width, height, options = {}) {
+  const lookKey = options.look && LOOKS[options.look] ? options.look : "TRUE_BRIGHT";
+  const lookParams = LOOKS[lookKey];
+  const brilliance = clamp(Number(options.brilliance || 0), -1.0, 1.0);
+  const toggles = { ...DEFAULT_RULE_TOGGLES, ...(options.ruleToggles || {}) };
+  const autoLevelHorizon = options.autoLevelHorizon !== false && toggles.m6HorizonLevel;
+
+  const tStart = performance.now();
+
+  // Stage 0: Scene analysis (160px proxy + 48x48 spatial skin coherence field)
+  const stats = analyzeScene(rgba, width, height);
+
+  // Stage 8 detect: Horizon estimation before pixel mutation
+  let detectedHorizonDeg = 0.0;
+  let shouldAutoLevelHorizon = false;
+  if (autoLevelHorizon) {
+    const est = detectHorizon(rgba, width, height);
+    detectedHorizonDeg = est.detectedAngleDeg;
+    shouldAutoLevelHorizon = est.shouldAutoLevel;
+  }
+
+  // Stage 1 (M3): Atmospheric WB
+  const wb = toggles.m3NaturalLight
+    ? computeWbGains(stats, lookParams)
+    : { r: 1.0, g: 1.0, b: 1.0, tintGain: 1.0, tempFactor: 1.0, warmthRecoveryWeight: 0.0, firingStrength: 0.0 };
+
+  // Stage 3 (M2 + M1-L): Tone curve
+  const toneParams = computeToneCurveParams(stats, lookParams, brilliance);
+  const useToneCurve = toggles.m2DeepBlacks;
+
+  const vigStrength = toggles.m7SubjectLifted
+    ? vignetteStrengthForConfidence(stats.subjectConfidence)
+    : 0.0;
+
+  const n = width * height;
+  const wbR = wb.r;
+  const wbG = wb.g;
+  const wbB = wb.b;
+
+  const useClarity =
+    toggles.m5CrispDetail && lookParams.clarityStrength > 1e-4 && width >= 4 && height >= 4;
+
+  let clarityCtx = null;
+  if (useClarity) {
+    const lBase16 = new Uint16Array(n);
+    for (let i = 0; i < n; i++) {
+      const o = i << 2;
+      const rLin = SRGB8_TO_LINEAR[rgba[o]] * wbR;
+      const gLin = SRGB8_TO_LINEAR[rgba[o + 1]] * wbG;
+      const bLin = SRGB8_TO_LINEAR[rgba[o + 2]] * wbB;
+      lBase16[i] = encodeL16(linearSrgbToOklabL(rLin, gLin, bLin));
+    }
+    clarityCtx = prepareStreamingClarity(width, height, lBase16);
+  }
+
+  const dst = new Uint8ClampedArray(n * 4);
+  const invW = 1.0 / width;
+  const invH = 1.0 / height;
+  const clarityStrength = lookParams.clarityStrength;
+  const vigEnabled = toggles.m7SubjectLifted && vigStrength > 0.0;
+  const skinField = stats.skinField;
+  const nightWeight = stats.nightWeight;
+  const subCx = stats.subjectCenterX;
+  const subCy = stats.subjectCenterY;
+
+  let protectedSkinPixels = 0;
+  let idx = 0;
+
+  for (let y = 0; y < height; y++) {
+    if (clarityCtx) clarityCtx.prepareRow(y);
+    const normY = (y + 0.5) * invH;
+    for (let x = 0; x < width; x++) {
+      const normX = (x + 0.5) * invW;
+      const o = idx << 2;
+
+      const rLin = SRGB8_TO_LINEAR[rgba[o]] * wbR;
+      const gLin = SRGB8_TO_LINEAR[rgba[o + 1]] * wbG;
+      const bLin = SRGB8_TO_LINEAR[rgba[o + 2]] * wbB;
+
+      linearSrgbToOklabInto(rLin, gLin, bLin, _lab);
+      const lIn = _lab.l;
+      const aIn = _lab.a;
+      const bIn = _lab.b;
+
+      let lTm;
+      if (useToneCurve) {
+        lTm = evaluateToneCurve(lIn, toneParams);
+      } else if (Math.abs(brilliance) > 1e-4) {
+        lTm = clamp(Math.pow(clamp(lIn, 0.0, 1.0), Math.pow(2.0, -0.38 * brilliance)), 0.014, 0.994);
+      } else {
+        lTm = clamp(lIn, 0.0, 1.0);
+      }
+
+      const spW = toggles.m4SkinProtected ? skinField.sample(normX, normY) : 0.0;
+      let approxSkin = 0.0;
+      if (spW > 0.08) {
+        const c = Math.sqrt(aIn * aIn + bIn * bIn);
+        approxSkin = Math.min(spW, skinLikelihood(lIn, c, hueFromAB(aIn, bIn, c)));
+      }
+
+      let lMapped = clarityCtx
+        ? clarityCtx.clarifyPixel(x, y, lIn, lTm, approxSkin, clarityStrength)
+        : lTm;
+
+      let wVig = 0.0;
+      if (vigEnabled) {
+        wVig = vignetteWeight(normX, normY, subCx, subCy);
+        lMapped = clamp(lMapped * (1.0 - vigStrength * wVig), 0.014, 0.994);
+      }
+
+      applyPerceptualColorInto(
+        lIn,
+        aIn,
+        bIn,
+        lMapped,
+        lookParams,
+        nightWeight,
+        spW,
+        wVig,
+        vigStrength,
+        toggles.m1TrueColor,
+        toggles.m4SkinProtected,
+        _percep
+      );
+
+      if (_percep.skinWeight >= 0.28 && spW >= 0.20) {
+        protectedSkinPixels++;
+      }
+
+      gamutMapOklabToLinearSrgbInto(_percep.l, _percep.a, _percep.b, _rgb, 6);
+      dst[o] = linearToSrgb8(_rgb.r);
+      dst[o + 1] = linearToSrgb8(_rgb.g);
+      dst[o + 2] = linearToSrgb8(_rgb.b);
+      dst[o + 3] = rgba[o + 3];
+      idx++;
+    }
+  }
+
+  let out = { data: dst, width, height };
+  let appliedHorizonDeg = 0.0;
+  if (autoLevelHorizon && shouldAutoLevelHorizon) {
+    out = rotateAndInscribedCropRgba(out.data, out.width, out.height, detectedHorizonDeg);
+    appliedHorizonDeg = -detectedHorizonDeg;
+  }
+
+  // Optional user / AI Director Google Photos & hue adjustments
+  const clampedDelta = clampControls(options.delta);
+  if (!isControlsZero(clampedDelta)) {
+    out = applyControlDeltaRgba(out.data, out.width, out.height, clampedDelta, true);
+  }
+
+  // Optional non-generative semantic crop (Rule of Thirds / Looking Room / edge cleanup)
+  let appliedCrop = null;
+  if (options.crop && options.crop.enabled) {
+    const cropped = cropRgba(out.data, out.width, out.height, options.crop);
+    out = { data: cropped.data, width: cropped.width, height: cropped.height };
+    appliedCrop = cropped.rect;
+  }
+
+  const skinCoverage = protectedSkinPixels / n;
+  const autoControls = computeAutoControls(
+    stats,
+    wb,
+    toneParams,
+    lookParams,
+    vigStrength,
+    useClarity,
+    skinCoverage,
+    appliedHorizonDeg
+  );
+
+  // Build plain-English Applied Rules report
+  const rules = [];
+  if (toggles.m1TrueColor) {
+    const str = clamp(
+      0.55 * (lookParams.vibranceStrength / 0.65) + 0.45 * Math.min(1.0, Math.abs(toneParams.midLift) / 0.08),
+      0.20,
+      1.0
+    );
+    rules.push({ id: "M1", label: "True color", strength: round3(str) });
+  }
+  if (toggles.m2DeepBlacks && toneParams.blackAnchorStrength >= 0.05) {
+    rules.push({ id: "M2", label: "Deep blacks", strength: round3(toneParams.blackAnchorStrength) });
+  }
+  if (toggles.m3NaturalLight && wb.firingStrength >= 0.04) {
+    rules.push({ id: "M3", label: "Natural light", strength: round3(wb.firingStrength) });
+  }
+  if (toggles.m4SkinProtected && skinCoverage >= 0.015) {
+    rules.push({ id: "M4", label: "Skin protected", strength: round3(clamp(skinCoverage / 0.12, 0.25, 1.0)) });
+  }
+  if (useClarity) {
+    rules.push({ id: "M5", label: "Crisp detail", strength: round3(clamp(lookParams.clarityStrength / 0.40, 0.20, 1.0)) });
+  }
+  if (toggles.m7SubjectLifted && stats.subjectConfidence >= 0.45) {
+    rules.push({ id: "M7", label: "Subject lifted", strength: round3(clamp(stats.subjectConfidence, 0.30, 1.0)) });
+  }
+  if (Math.abs(appliedHorizonDeg) >= 0.5) {
+    rules.push({
+      id: "M6",
+      label: "Horizon leveled",
+      strength: round3(clamp(Math.abs(appliedHorizonDeg) / 4.5, 0.15, 1.0)),
+    });
+  }
+  if (appliedCrop) {
+    const trimFrac = 1.0 - appliedCrop.width * appliedCrop.height;
+    rules.push({
+      id: "AI",
+      label: options.crop.ruleApplied || "Composition crop",
+      strength: round3(clamp(trimFrac / 0.35, 0.25, 1.0)),
+    });
+  }
+
+  const elapsedMs = Math.round(performance.now() - tStart);
+
+  return {
+    data: out.data,
+    width: out.width,
+    height: out.height,
+    autoControls,
+    report: {
+      rules,
+      horizonAngleDeg: Math.abs(appliedHorizonDeg) >= 0.5 ? detectedHorizonDeg : 0.0,
+      appliedHorizonDeg,
+      appliedCrop,
+      elapsedMs,
+      sceneSummary: {
+        p1_L: round3(stats.p1L),
+        p50_L: round3(stats.p50L),
+        p95_L: round3(stats.p95L),
+        p99_L: round3(stats.p99L),
+        mean_C: round3(stats.meanC),
+        night_weight: round3(stats.nightWeight),
+        cct_kelvin: Math.round(stats.cctKelvin),
+        duv: Number(stats.duv.toFixed(4)),
+        skin_coverage: round3(skinCoverage),
+        subject_confidence: round3(stats.subjectConfidence),
+        subject_x: round3(stats.subjectCenterX),
+        subject_y: round3(stats.subjectCenterY),
+        gaze_bias_x: round3(stats.gazeBiasX),
+        detected_horizon_deg: round3(detectedHorizonDeg),
+        applied_horizon_deg: round3(appliedHorizonDeg),
+        wb_gains: [round3(wb.r), round3(wb.g), round3(wb.b)],
+      },
+    },
+  };
+}
+
+/**
+ * Lossless pixel-exact semantic crop from normalized rectangle `{ x, y, width, height }` in `[0..1]`.
+ * Enforces safe minimum `50%` width/height preservation so an AI recipe can never over-crop a photo.
+ */
+export function cropRgba(rgba, srcW, srcH, rect) {
+  if (!rect || !rect.enabled) {
+    return {
+      data: new Uint8ClampedArray(rgba),
+      width: srcW,
+      height: srcH,
+      rect: { x: 0, y: 0, width: 1, height: 1 },
+    };
+  }
+  const nw = clamp(Number(rect.width || 1), 0.50, 1.0);
+  const nh = clamp(Number(rect.height || 1), 0.50, 1.0);
+  const nx = clamp(Number(rect.x || 0), 0.0, 1.0 - nw);
+  const ny = clamp(Number(rect.y || 0), 0.0, 1.0 - nh);
+
+  const x0 = clamp(Math.round(nx * srcW), 0, Math.max(0, srcW - 2));
+  const y0 = clamp(Math.round(ny * srcH), 0, Math.max(0, srcH - 2));
+  const cw = clamp(Math.round(nw * srcW), 2, srcW - x0);
+  const ch = clamp(Math.round(nh * srcH), 2, srcH - y0);
+
+  if (x0 === 0 && y0 === 0 && cw === srcW && ch === srcH) {
+    return {
+      data: new Uint8ClampedArray(rgba),
+      width: srcW,
+      height: srcH,
+      rect: { x: 0, y: 0, width: 1, height: 1 },
+    };
+  }
+
+  const dst = new Uint8ClampedArray(cw * ch * 4);
+  const rowBytes = cw * 4;
+  for (let y = 0; y < ch; y++) {
+    const srcStart = ((y0 + y) * srcW + x0) * 4;
+    dst.set(rgba.subarray(srcStart, srcStart + rowBytes), y * rowBytes);
+  }
+  return {
+    data: dst,
+    width: cw,
+    height: ch,
+    rect: {
+      x: round3(x0 / srcW),
+      y: round3(y0 / srcH),
+      width: round3(cw / srcW),
+      height: round3(ch / srcH),
+    },
+  };
+}
+
+/**
+ * Computes 256-bin RGB + Luma histograms for Original vs Processed comparison in the Studio UI.
+ */
+export function computeHistogram(rgba) {
+  const r = new Uint32Array(256);
+  const g = new Uint32Array(256);
+  const b = new Uint32Array(256);
+  const l = new Uint32Array(256);
+  const len = rgba.length;
+  // Stride on very large buffers for instant UI redraw
+  const stride = len > 4 * 500_000 ? 16 : 4;
+  for (let i = 0; i < len; i += stride) {
+    const rv = rgba[i];
+    const gv = rgba[i + 1];
+    const bv = rgba[i + 2];
+    r[rv]++;
+    g[gv]++;
+    b[bv]++;
+    const lv = clamp((0.2126 * rv + 0.7152 * gv + 0.0722 * bv + 0.5) | 0, 0, 255);
+    l[lv]++;
+  }
+  return { r, g, b, l };
+}

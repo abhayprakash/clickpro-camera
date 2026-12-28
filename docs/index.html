@@ -3,25 +3,28 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ClickPro — True Color Camera for Android</title>
+  <title>ClickPro — True Color Camera &amp; Photo Testers</title>
+  <link rel="icon" type="image/png" href="play-store/assets/icon_512x512.png" />
   <style>
     :root { --bg: #0e1015; --surface: #171b24; --text: #eef1f6; --muted: #9aa3b2; --gold: #f2d080; --border: #262c3a; }
     * { box-sizing: border-box; }
     body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
-    main { max-width: 920px; margin: 0 auto; padding: 56px 24px 80px; }
+    main { max-width: 960px; margin: 0 auto; padding: 52px 24px 80px; }
     .hero { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
-    .hero img { width: 96px; height: 96px; border-radius: 22px; }
+    .hero img { width: 92px; height: 92px; border-radius: 22px; }
     h1 { font-size: 40px; margin: 0; }
+    h2 { font-size: 18px; margin: 36px 0 14px; color: var(--gold); letter-spacing: 0.01em; }
     .tag { color: var(--gold); font-size: 18px; margin: 6px 0 0; }
-    .banner { width: 100%; border-radius: 20px; margin: 32px 0; border: 1px solid var(--border); }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin: 28px 0; }
-    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 20px; }
-    .card h3 { margin: 0 0 8px; color: var(--gold); font-size: 16px; }
+    .banner { width: 100%; border-radius: 20px; margin: 28px 0; border: 1px solid var(--border); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin: 24px 0; }
+    .two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 20px; display: flex; flex-direction: column; justify-content: space-between; gap: 14px; }
+    .card h3 { margin: 0 0 6px; color: var(--gold); font-size: 16px; }
     .card p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.55; }
-    .links { margin-top: 32px; display: flex; gap: 16px; flex-wrap: wrap; }
-    .btn { display: inline-block; padding: 12px 22px; border-radius: 999px; font-weight: 600; text-decoration: none; }
+    .links { display: flex; gap: 10px; flex-wrap: wrap; }
+    .btn { display: inline-block; padding: 10px 18px; border-radius: 999px; font-weight: 600; font-size: 13.5px; text-decoration: none; }
     .btn-primary { background: var(--gold); color: #111; }
-    .btn-secondary { border: 1px solid var(--border); color: var(--text); }
+    .btn-secondary { border: 1px solid var(--border); color: var(--text); background: #1e2432; }
   </style>
 </head>
 <body>
@@ -30,34 +33,70 @@
       <img src="play-store/assets/icon_512x512.png" alt="ClickPro icon" />
       <div>
         <h1>ClickPro</h1>
-        <p class="tag">True color, straight from the shutter. Zero editing.</p>
+        <p class="tag">True color, straight from the shutter. Zero AI-generated pixels.</p>
       </div>
     </div>
-    <img class="banner" src="play-store/assets/feature_graphic_1024x500.png" alt="ClickPro feature banner" />
-    <div class="grid">
+
+    <h2>Test Right Now in Your Browser (or Install as Chrome Extension)</h2>
+    <div class="two-col">
       <div class="card">
-        <h3>Kills the Grey HDR Veil</h3>
-        <p>Linear-light OKLab color science restores rich blacks, luminous highlights, and vivid natural color—never milky grey, never fake neon.</p>
+        <div>
+          <h3>1. With AI Model (Non-Generative AI Director)</h3>
+          <p>Gemini inspects a compact preview and returns only <strong>structured optical parameters</strong> (Rule-of-Thirds / Looking Room crop, straighten, hue shift, and 14 lighting/color controls). Your real pixels are processed locally — zero AI image generation.</p>
+        </div>
+        <div class="links">
+          <a class="btn btn-primary" href="studio-ai/">Open Live Studio (With AI)</a>
+          <a class="btn btn-secondary" href="downloads/ClickPro-Chrome-Extension-AI-v1.1.0.zip" download>Chrome Extension ZIP (AI)</a>
+        </div>
       </div>
+
       <div class="card">
-        <h3>Built-In Photography Rules</h3>
-        <p>Auto-levels tilted horizons, protects all skin tones (Fitzpatrick I–VI), guides Looking Room and Rule of Thirds quietly, and keeps every detail crisp.</p>
-      </div>
-      <div class="card">
-        <h3>Seamless Google Photos Flow</h3>
-        <p>Saves straight into your camera roll (<code>DCIM/Camera</code>) with 1-tap <em>Edit in Photos</em>, optional auto-handoff, and instant Before/After comparison.</p>
-      </div>
-      <div class="card">
-        <h3>100% On-Device &amp; Private</h3>
-        <p>No ads, no accounts, no cloud tracking. Every pixel stays strictly on your phone.</p>
+        <div>
+          <h3>2. Without AI Model (Pure Rules-Based Engine)</h3>
+          <p><strong>Zero AI code, zero API keys, zero network calls.</strong> Runs ClickPro's exact deterministic 7-rule linear-light OKLab/OKLCh engine locally with individual rule toggles, 14 optical sliders, histogram, and webcam tester.</p>
+        </div>
+        <div class="links">
+          <a class="btn btn-primary" href="studio-rules/">Open Live Studio (No AI)</a>
+          <a class="btn btn-secondary" href="downloads/ClickPro-Chrome-Extension-RulesOnly-v1.1.0.zip" download>Chrome Extension ZIP (No AI)</a>
+        </div>
       </div>
     </div>
+
+    <h2>Android Camera App (v1.0.1)</h2>
     <div class="links">
       <a class="btn btn-primary" href="downloads/ClickPro-v1.0.1-release-signed.apk" download>Download Android APK v1.0.1 (1.8 MB)</a>
-      <a class="btn btn-secondary" href="downloads/ClickPro-Chrome-Extension-v1.1.0.zip" download>Download Chrome Extension v1.1.0 (AI Director · 516 KB)</a>
       <a class="btn btn-secondary" href="downloads/ClickPro-v1.0.1-release-signed.aab" download>Download Play Bundle v1.0.1 .aab (3.3 MB)</a>
       <a class="btn btn-secondary" href="privacy-policy.html">Privacy Policy</a>
       <a class="btn btn-secondary" href="https://github.com/abhayprakash/clickpro-camera">GitHub Repository</a>
+    </div>
+
+    <img class="banner" src="play-store/assets/feature_graphic_1024x500.png" alt="ClickPro feature banner" />
+
+    <div class="grid">
+      <div class="card">
+        <div>
+          <h3>Kills the Grey HDR Veil</h3>
+          <p>Linear-light OKLab color science restores rich blacks, luminous highlights, and vivid natural color—never milky grey, never fake neon.</p>
+        </div>
+      </div>
+      <div class="card">
+        <div>
+          <h3>Built-In Photography Rules</h3>
+          <p>Auto-levels tilted horizons, protects all skin tones (Fitzpatrick I–VI), guides Looking Room and Rule of Thirds quietly, and keeps every detail crisp.</p>
+        </div>
+      </div>
+      <div class="card">
+        <div>
+          <h3>Seamless Google Photos Flow</h3>
+          <p>Saves straight into your camera roll (<code>DCIM/Camera</code>) with 1-tap <em>Edit in Photos</em>, optional auto-handoff, and instant Before/After comparison.</p>
+        </div>
+      </div>
+      <div class="card">
+        <div>
+          <h3>100% Real Optical Pixels</h3>
+          <p>No ads, no accounts, no generative pixel synthesis. Every photo remains your true optical capture.</p>
+        </div>
+      </div>
     </div>
   </main>
 </body>

@@ -44,9 +44,9 @@ const ADJUST_GROUPS = [
 ];
 
 const BUILTIN_SAMPLES = [
-  { id: "sample_portrait", name: "Portrait", url: "samples/sample_portrait.jpg" },
-  { id: "sample_coastal", name: "Coastal", url: "samples/sample_coastal.jpg" },
-  { id: "sample_night", name: "Night Neon", url: "samples/sample_night.jpg" },
+  { id: "sample_portrait", name: "Portrait", url: new URL("./samples/sample_portrait.jpg", import.meta.url).href },
+  { id: "sample_coastal", name: "Coastal", url: new URL("./samples/sample_coastal.jpg", import.meta.url).href },
+  { id: "sample_night", name: "Night Neon", url: new URL("./samples/sample_night.jpg", import.meta.url).href },
 ];
 
 // DOM elements

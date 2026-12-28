@@ -482,6 +482,10 @@ html, body {
   background: #0f121a;
 }
 
+.rail-tabs-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+
 .rail-tab {
   background: transparent;
   color: var(--muted);
