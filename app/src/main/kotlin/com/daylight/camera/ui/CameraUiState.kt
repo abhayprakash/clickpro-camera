@@ -41,6 +41,7 @@ data class CameraUiState(
     val aiStrength: Float = 1f,
     val lastAiRecipe: AiPhotoRecipe? = null,
     val isReprocessing: Boolean = false,
+    val isImportingPhoto: Boolean = false,
     val captureWorkflow: CaptureWorkflow = CaptureWorkflow.AUTO_SAVE,
     val saveFolder: SaveFolder = SaveFolder.DCIM_CAMERA,
     val pendingCaptures: Int = 0,
@@ -278,5 +279,21 @@ object CameraStateReducer {
 
     fun clearStatus(state: CameraUiState): CameraUiState {
         return state.copy(statusMessageRes = null, statusMessageText = null)
+    }
+
+    fun startImportingPhoto(state: CameraUiState): CameraUiState {
+        return state.copy(
+            isImportingPhoto = true,
+            errorMessageRes = null,
+            statusMessageRes = null,
+            statusMessageText = null,
+        )
+    }
+
+    fun finishImportingPhotoError(state: CameraUiState, errorMessageRes: Int): CameraUiState {
+        return state.copy(
+            isImportingPhoto = false,
+            errorMessageRes = errorMessageRes,
+        )
     }
 }

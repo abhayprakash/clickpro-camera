@@ -272,3 +272,33 @@ fun ChevronGlyph(
         drawLine(tint, Offset(cx, yTip), Offset(size.width * 0.76f, yWing), sw, StrokeCap.Round)
     }
 }
+
+@Composable
+fun ImportPhotoGlyph(
+    tint: Color = DaylightPalette.PureWhite,
+    accent: Color = DaylightPalette.WarmGold,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val sw = 1.7.dp.toPx()
+        val w = size.width
+        val h = size.height
+        // Clean gallery frame shifted slightly down-left so the warm-gold "+" breathes top-right
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.12f, h * 0.24f),
+            size = Size(w * 0.66f, h * 0.62f),
+            cornerRadius = CornerRadius(2.4.dp.toPx(), 2.4.dp.toPx()),
+            style = Stroke(width = sw),
+        )
+        drawLine(tint, Offset(w * 0.21f, h * 0.72f), Offset(w * 0.38f, h * 0.52f), sw, StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.38f, h * 0.52f), Offset(w * 0.50f, h * 0.65f), sw, StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.47f, h * 0.61f), Offset(w * 0.65f, h * 0.43f), sw, StrokeCap.Round)
+        // Warm-gold plus mark top-right
+        val px = w * 0.79f
+        val py = h * 0.21f
+        val arm = w * 0.12f
+        drawLine(accent, Offset(px - arm, py), Offset(px + arm, py), sw, StrokeCap.Round)
+        drawLine(accent, Offset(px, py - arm), Offset(px, py + arm), sw, StrokeCap.Round)
+    }
+}

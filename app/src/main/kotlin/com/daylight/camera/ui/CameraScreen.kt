@@ -22,10 +22,12 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
@@ -110,6 +112,7 @@ import kotlin.math.abs
 @Composable
 fun CameraScreen(
     viewModel: CameraViewModel,
+    onPickExternalPhoto: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -570,8 +573,12 @@ fun CameraScreen(
             ) {
                 LastPhotoThumbnail(
                     thumbnail = uiState.lastThumbnail,
-                    isProcessing = uiState.pendingCaptures > 0,
-                    onClick = viewModel::onOpenReview,
+                    isProcessing = uiState.pendingCaptures > 0 || uiState.isImportingPhoto,
+                    onOpenReview = viewModel::onOpenReview,
+                    onPickExternalPhoto = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onPickExternalPhoto()
+                    },
                 )
 
                 TactileShutterButton(
@@ -746,14 +753,18 @@ private fun TactileShutterButton(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LastPhotoThumbnail(
     thumbnail: Bitmap?,
     isProcessing: Boolean,
-    onClick: () -> Unit,
+    onOpenReview: () -> Unit,
+    onPickExternalPhoto: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val cd = stringResource(R.string.cd_last_photo)
+    val reviewCd = stringResource(R.string.cd_last_photo)
+    val importCd = stringResource(R.string.cd_import_photo)
+    val hasPhoto = thumbnail != null && !thumbnail.isRecycled
     val infiniteTransition = rememberInfiniteTransition(label = "processingRing")
     val spinAngle by infiniteTransition.animateFloat(
         initialValue = 0f,
@@ -772,11 +783,14 @@ private fun LastPhotoThumbnail(
             .clip(shape)
             .background(DaylightPalette.DarkroomElevated)
             .border(1.dp, DaylightPalette.HairlineWhite, shape)
-            .clickable(
-                enabled = thumbnail != null,
+            .combinedClickable(
                 role = Role.Button,
-                onClickLabel = cd,
-                onClick = onClick,
+                onClickLabel = if (hasPhoto) reviewCd else importCd,
+                onLongClickLabel = importCd,
+                onClick = {
+                    if (hasPhoto) onOpenReview() else onPickExternalPhoto()
+                },
+                onLongClick = onPickExternalPhoto,
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -788,12 +802,21 @@ private fun LastPhotoThumbnail(
             if (bmp != null && !bmp.isRecycled) {
                 Image(
                     bitmap = bmp.asImageBitmap(),
-                    contentDescription = cd,
+                    contentDescription = reviewCd,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
-                Box(modifier = Modifier.fillMaxSize())
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    ImportPhotoGlyph(
+                        tint = DaylightPalette.SoftWhite,
+                        accent = DaylightPalette.WarmGold,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
             }
         }
 

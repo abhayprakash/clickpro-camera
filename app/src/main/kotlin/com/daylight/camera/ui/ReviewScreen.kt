@@ -134,11 +134,13 @@ fun ReviewScreen(
     disabledRules57: Set<String> = emptySet(),
     aiStrength: Float = 1f,
     isReprocessing: Boolean = false,
+    isImportingPhoto: Boolean = false,
     onToggleRule57: (String) -> Unit = {},
     onAllRules57On: () -> Unit = {},
     onAiStrengthChange: (Float) -> Unit = {},
     onSwitchProcessingMode: (com.daylight.colorengine.ProcessingMode, Boolean) -> Unit = { _, _ -> },
     onOpenAiSetup: () -> Unit = {},
+    onPickExternalPhoto: () -> Unit = {},
     onSaveAdjustments: (GooglePhotosControls, () -> Unit) -> Unit,
     onBack: () -> Unit,
     onDelete: () -> Unit,
@@ -430,6 +432,16 @@ fun ReviewScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ReviewIconButton(
+                    contentDescription = stringResource(R.string.review_import_photo),
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onPickExternalPhoto()
+                    },
+                ) {
+                    ImportPhotoGlyph(modifier = Modifier.size(20.dp))
+                }
+
+                ReviewIconButton(
                     contentDescription = stringResource(R.string.review_view_in_photos),
                     onClick = {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -468,7 +480,7 @@ fun ReviewScreen(
         }
 
         AnimatedVisibility(
-            visible = reviewBannerRes != null || isReprocessing,
+            visible = reviewBannerRes != null || isReprocessing || isImportingPhoto,
             enter = fadeIn(tween(180)),
             exit = fadeOut(tween(240)),
             modifier = Modifier
@@ -476,7 +488,11 @@ fun ReviewScreen(
                 .statusBarsPadding()
                 .padding(top = 72.dp, start = 24.dp, end = 24.dp),
         ) {
-            val msgRes = if (isReprocessing) R.string.review_reprocessing else reviewBannerRes
+            val msgRes = when {
+                isImportingPhoto -> R.string.review_importing_photo
+                isReprocessing -> R.string.review_reprocessing
+                else -> reviewBannerRes
+            }
             msgRes?.let { resId ->
                 Box(
                     modifier = Modifier

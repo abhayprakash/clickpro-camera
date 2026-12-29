@@ -96,4 +96,28 @@ class Rules57AndAiToggleTest {
         assertTrue(GeminiPhotoDirectorClient.mapHttpError(429, "").contains("57 rules"))
         assertTrue(GeminiPhotoDirectorClient.mapHttpError(500, "").contains("57 rules"))
     }
+
+    @Test
+    fun `external photo intent parser and import state reducer handle Share, Edit, and non-JPEG inputs safely`() {
+        assertTrue(com.daylight.camera.photos.ExternalPhotoIntentParser.isSupportedImageIntent("android.intent.action.SEND", "image/jpeg"))
+        assertTrue(com.daylight.camera.photos.ExternalPhotoIntentParser.isSupportedImageIntent("android.intent.action.SEND", "image/png"))
+        assertTrue(com.daylight.camera.photos.ExternalPhotoIntentParser.isSupportedImageIntent("android.intent.action.EDIT", "image/*"))
+        assertFalse(com.daylight.camera.photos.ExternalPhotoIntentParser.isSupportedImageIntent("android.intent.action.MAIN", "image/jpeg"))
+        assertFalse(com.daylight.camera.photos.ExternalPhotoIntentParser.isSupportedImageIntent("android.intent.action.SEND", "text/plain"))
+        assertFalse(com.daylight.camera.photos.ExternalPhotoIntentParser.isSupportedImageIntent("android.intent.action.SEND", "video/mp4"))
+
+        // JPEG magic header detection vs PNG/WebP/empty
+        assertTrue(com.daylight.camera.photos.ExternalPhotoIntentParser.isJpegBytes(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte())))
+        assertFalse(com.daylight.camera.photos.ExternalPhotoIntentParser.isJpegBytes(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47)))
+        assertFalse(com.daylight.camera.photos.ExternalPhotoIntentParser.isJpegBytes(byteArrayOf()))
+
+        // Pure state transitions for external import
+        val importing = CameraStateReducer.startImportingPhoto(CameraUiState(errorMessageRes = R.string.error_save_failed))
+        assertTrue(importing.isImportingPhoto)
+        assertEquals(null, importing.errorMessageRes)
+
+        val errored = CameraStateReducer.finishImportingPhotoError(importing, R.string.error_import_failed)
+        assertFalse(errored.isImportingPhoto)
+        assertEquals(R.string.error_import_failed, errored.errorMessageRes)
+    }
 }

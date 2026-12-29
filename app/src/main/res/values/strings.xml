@@ -6,11 +6,14 @@
     <string name="permission_camera_message">ClickPro needs your camera to capture every moment in true, natural light.</string>
     <string name="permission_camera_action">Allow camera</string>
     <string name="permission_camera_settings">Open settings</string>
+    <string name="permission_pick_photo">Or edit an existing photo</string>
+    <string name="intent_edit_in_clickpro">Edit in ClickPro</string>
 
     <!-- Minimal Viewfinder Controls -->
     <string name="cd_shutter">Take photo</string>
     <string name="cd_flip_camera">Switch camera</string>
     <string name="cd_last_photo">View last photo</string>
+    <string name="cd_import_photo">Edit a photo from library</string>
     <string name="cd_brilliance">Adjust brightness</string>
     <string name="cd_workflow_toggle">Switch capture workflow</string>
     <string name="cd_flash_off">Flash off</string>
@@ -43,6 +46,8 @@
     <string name="review_all_57_on">All 57 on</string>
     <string name="review_apply_rules">Apply &amp; Save</string>
     <string name="review_reprocessing">Applying…</string>
+    <string name="review_importing_photo">Opening photo…</string>
+    <string name="review_import_photo">Edit another photo</string>
     <string name="status_ai_key_saved">Gemini AI ready on device</string>
     <string name="status_ai_applied">Saved with AI Darkroom + 57 rules</string>
     <string name="status_rules_applied">Saved with all 57 rules</string>
@@ -107,5 +112,6 @@
     <string name="error_memory_low">Device memory is low. Try taking the photo again.</string>
     <string name="error_capture_failed">Could not take that photo. Try again.</string>
     <string name="error_save_failed">Could not save photo to your library.</string>
+    <string name="error_import_failed">Could not open that photo. Try another.</string>
     <string name="error_delete_failed">Could not delete photo.</string>
 </resources>

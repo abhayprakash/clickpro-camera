@@ -117,13 +117,16 @@ class ClickProEssentialsTest {
         assertTrue("Manifest must retain <queries> for Google Photos", manifest.contains("com.google.android.apps.photos"))
         assertTrue("Manifest must enable largeHeap for high-resolution camera processing", manifest.contains("android:largeHeap=\"true\""))
         assertTrue("Manifest must declare INTERNET permission for optional Gemini AI mode", manifest.contains("android.permission.INTERNET"))
+        assertTrue("Manifest must support Android Share -> ClickPro for external photos", manifest.contains("android.intent.action.SEND"))
+        assertTrue("Manifest must support Android Edit -> ClickPro for external photos", manifest.contains("android.intent.action.EDIT"))
+        assertTrue("Manifest must use singleTop launchMode for clean external intent delivery", manifest.contains("android:launchMode=\"singleTop\""))
 
         val gradle = resolveAppFile("build.gradle.kts").readText()
         assertTrue(gradle.contains("applicationId = \"com.abhayprakash.clickpro\""))
         assertTrue(gradle.contains("compileSdk = 36"))
         assertTrue(gradle.contains("targetSdk = 36"))
-        assertTrue(gradle.contains("versionCode = 3"))
-        assertTrue(gradle.contains("versionName = \"1.1.0\""))
+        assertTrue(gradle.contains("versionCode = 4"))
+        assertTrue(gradle.contains("versionName = \"1.2.0\""))
         assertTrue(gradle.contains("isMinifyEnabled = true"))
         assertTrue(gradle.contains("isShrinkResources = true"))
         assertFalse(

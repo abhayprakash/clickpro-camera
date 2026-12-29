@@ -9,8 +9,8 @@ import {
   cropRgba,
   detectVerticalKeystone,
   processRgba,
-} from "../engine/clickpro-engine.js";
-import { requestAiPhotoRecipe, sanitizeAiRecipe } from "../engine/ai-director.js";
+} from "../../docs/studio-ai/engine/clickpro-engine.js";
+import { requestAiPhotoRecipe, sanitizeAiRecipe } from "../../docs/studio-ai/engine/ai-director.js";
 
 // 1. Verify lossless pixel-exact cropRgba and over-crop safety clamping
 {
@@ -588,7 +588,7 @@ import { requestAiPhotoRecipe, sanitizeAiRecipe } from "../engine/ai-director.js
 
 // 11. Verify Complete 57-Rule Deterministic Engine (Catalog, C5 Symmetry, T6 Sky ND, C7 Edge Patrol & Per-Rule Toggles)
 {
-  const { PHOTOGRAPHY_RULES_57, RULE_CATEGORIES_7 } = await import("../engine/clickpro-engine.js");
+  const { PHOTOGRAPHY_RULES_57, RULE_CATEGORIES_7 } = await import("../../docs/studio-ai/engine/clickpro-engine.js");
   assert.equal(PHOTOGRAPHY_RULES_57.length, 57, `Expected 57 canonical photography rules, got ${PHOTOGRAPHY_RULES_57.length}`);
   assert.equal(RULE_CATEGORIES_7.length, 7, "Expected 7 photography disciplines");
   const ids = new Set(PHOTOGRAPHY_RULES_57.map((r) => r.id));

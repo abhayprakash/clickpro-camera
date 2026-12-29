@@ -342,6 +342,71 @@ class CameraViewModel(
         }
     }
 
+    /**
+     * Imports any photo taken outside ClickPro (from Android's permission-free Photo Picker,
+     * Google Photos "Share -> ClickPro", or "Edit in ClickPro"), runs ClickPro's 57 photography
+     * rules or Gemini Helium Human Darkroom non-destructively, saves a brand-new copy straight
+     * into Google Photos (`DCIM/Camera`), and opens the Before/After Review screen.
+     */
+    fun onImportExternalPhoto(uri: android.net.Uri) {
+        val snapshot = _uiState.value
+        if (snapshot.isImportingPhoto || snapshot.isReprocessing || snapshot.isSavingAdjustment) return
+
+        _uiState.update { CameraStateReducer.startImportingPhoto(it) }
+        viewModelScope.launch {
+            runCatching {
+                withContext(workerDispatcher) {
+                    val engineCfg = snapshot.toEngineConfig().copy(
+                        enable57Rules = true,
+                        aiRecipe = null,
+                    )
+                    captureProcessor.importAndProcess(
+                        sourceUri = uri,
+                        config = engineCfg,
+                        saveFolder = snapshot.saveFolder,
+                        processingMode = snapshot.processingMode,
+                        geminiApiKey = snapshot.geminiApiKey,
+                        geminiModel = snapshot.geminiModel,
+                    )
+                }
+            }.onSuccess { saved ->
+                var previousThumbnail: Bitmap? = null
+                _uiState.update { current ->
+                    previousThumbnail = current.lastThumbnail
+                    current.copy(
+                        isImportingPhoto = false,
+                        lastPhotoUri = saved.contentUri,
+                        lastThumbnail = saved.thumbnail,
+                        lastReport = saved.report,
+                        lastAiRecipe = saved.aiRecipe,
+                        aiStrength = 1f,
+                        lastAutoControls = saved.autoControls,
+                        lastOriginalSidecarPath = saved.originalSidecarPath,
+                        lastReportSidecarPath = saved.reportSidecarPath,
+                        isReviewOpen = true,
+                        errorMessageRes = null,
+                        statusMessageText = saved.aiFallbackMessage,
+                        statusMessageRes = if (saved.aiFallbackMessage == null) {
+                            if (saved.report.usedAiDarkroom) R.string.status_ai_applied else R.string.status_rules_applied
+                        } else {
+                            null
+                        },
+                    )
+                }
+                if (previousThumbnail != null && previousThumbnail !== saved.thumbnail) {
+                    previousThumbnail?.recycle()
+                }
+            }.onFailure { error ->
+                val msgRes = if (error is OutOfMemoryError) {
+                    R.string.error_memory_low
+                } else {
+                    R.string.error_import_failed
+                }
+                _uiState.update { CameraStateReducer.finishImportingPhotoError(it, msgRes) }
+            }
+        }
+    }
+
     fun onToggleCaptureWorkflow() {
         _uiState.update { current ->
             val next = CameraStateReducer.toggleWorkflow(current)

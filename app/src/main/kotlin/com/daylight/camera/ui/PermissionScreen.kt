@@ -36,6 +36,7 @@ fun PermissionScreen(
     permanentlyDenied: Boolean,
     onRequestPermission: () -> Unit,
     onOpenSettings: () -> Unit,
+    onPickExternalPhoto: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Box(
@@ -91,6 +92,25 @@ fun PermissionScreen(
                     text = actionLabel,
                     style = MaterialTheme.typography.labelLarge,
                     color = DaylightPalette.PureBlack,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(
+                        role = Role.Button,
+                        onClick = onPickExternalPhoto,
+                    )
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = stringResource(R.string.permission_pick_photo),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = DaylightPalette.SoftWhite,
                 )
             }
         }

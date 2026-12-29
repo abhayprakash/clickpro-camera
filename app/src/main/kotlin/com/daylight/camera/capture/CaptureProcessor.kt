@@ -7,6 +7,7 @@ import com.daylight.camera.ai.AiPhotoDirector
 import com.daylight.camera.ai.GeminiPhotoDirectorClient
 import com.daylight.camera.camera.CapturedFrame
 import com.daylight.camera.data.SaveFolder
+import com.daylight.camera.photos.ExternalPhotoIntentParser
 import com.daylight.colorengine.AiDirectorProtocol
 import com.daylight.colorengine.AiPhotoRecipe
 import com.daylight.colorengine.DaylightConfig
@@ -14,6 +15,7 @@ import com.daylight.colorengine.DaylightEngine
 import com.daylight.colorengine.GooglePhotosControls
 import com.daylight.colorengine.ProcessingMode
 import com.daylight.colorengine.RuleReport
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 
@@ -65,6 +67,22 @@ interface CaptureProcessor {
             delta = GooglePhotosControls.ZERO,
             saveFolder = saveFolder,
         )
+    }
+
+    /**
+     * Imports any external photo URI (from Android Photo Picker, Google Photos Share, or Edit
+     * intent), applies ClickPro's 57 rules or Gemini AI Darkroom non-destructively, and saves
+     * a brand-new processed copy into `DCIM/Camera` without modifying the original photo.
+     */
+    fun importAndProcess(
+        sourceUri: Uri,
+        config: DaylightConfig,
+        saveFolder: SaveFolder = SaveFolder.DCIM_CAMERA,
+        processingMode: ProcessingMode = ProcessingMode.RULES_57,
+        geminiApiKey: String = "",
+        geminiModel: String = AiDirectorProtocol.DEFAULT_MODEL,
+    ): ProcessedCapture {
+        throw UnsupportedOperationException("External photo import is not supported by this processor.")
     }
 }
 
@@ -301,6 +319,75 @@ class DaylightCaptureProcessor(
         }
     }
 
+    override fun importAndProcess(
+        sourceUri: Uri,
+        config: DaylightConfig,
+        saveFolder: SaveFolder,
+        processingMode: ProcessingMode,
+        geminiApiKey: String,
+        geminiModel: String,
+    ): ProcessedCapture {
+        val rawBytes = readBoundedUriBytes(sourceUri)
+        val normalizedJpegBytes = if (ExternalPhotoIntentParser.isJpegBytes(rawBytes)) {
+            rawBytes
+        } else {
+            normalizeNonJpegToUprightJpeg(rawBytes)
+        }
+        val importedFrame = CapturedFrame(
+            jpegBytes = normalizedJpegBytes,
+            rotationDegrees = 0,
+            capturedAtMillis = System.currentTimeMillis(),
+        )
+        return processAndSave(
+            frame = importedFrame,
+            config = config.copy(aiRecipe = null),
+            saveFolder = saveFolder,
+            processingMode = processingMode,
+            geminiApiKey = geminiApiKey,
+            geminiModel = geminiModel,
+        )
+    }
+
+    private fun readBoundedUriBytes(uri: Uri): ByteArray {
+        val input = appContext.contentResolver.openInputStream(uri)
+            ?: throw IOException("Could not open selected photo.")
+        return input.use { stream ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0L
+            while (true) {
+                val read = stream.read(buf)
+                if (read <= 0) break
+                total += read
+                if (total > MAX_IMPORT_BYTES) {
+                    throw IOException("Selected photo is too large to import safely.")
+                }
+                out.write(buf, 0, read)
+            }
+            val bytes = out.toByteArray()
+            if (bytes.isEmpty()) throw IOException("Selected photo is empty.")
+            bytes
+        }
+    }
+
+    private fun normalizeNonJpegToUprightJpeg(rawBytes: ByteArray): ByteArray {
+        return executeWithOomFallback(buildRetryPixelCeilings()) { maxPixels ->
+            val decoded = BitmapOrientationDecoder.decodeUprightArgb8888(
+                jpegBytes = rawBytes,
+                fallbackRotationDegrees = 0,
+                maxPixels = maxPixels,
+            )
+            try {
+                val baos = ByteArrayOutputStream()
+                val ok = decoded.compress(Bitmap.CompressFormat.JPEG, 95, baos)
+                if (!ok) throw IOException("Could not convert imported image.")
+                baos.toByteArray()
+            } finally {
+                if (!decoded.isRecycled) decoded.recycle()
+            }
+        }
+    }
+
     /**
      * Scopes `rgbInput` and `DaylightResult.image` inside a separate stack frame so the 30–50 MB
      * Java pixel array is immediately eligible for GC once copied into [RenderedBitmap.bitmap].
@@ -361,6 +448,7 @@ class DaylightCaptureProcessor(
     }
 
     companion object {
+        private const val MAX_IMPORT_BYTES: Long = 50L * 1024L * 1024L
         private const val FALLBACK_TIER_1_PIXELS: Long = 6_000_000L
         private const val FALLBACK_TIER_2_PIXELS: Long = 3_200_000L
 
