@@ -917,14 +917,20 @@ private fun LastPhotoThumbnail(
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
-                Box(
+                Column(
                     modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
                 ) {
-                    ImportPhotoGlyph(
-                        tint = DaylightPalette.SoftWhite,
-                        accent = DaylightPalette.WarmGold,
-                        modifier = Modifier.size(22.dp),
+                    Text(
+                        text = "+",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = DaylightPalette.WarmGold,
+                    )
+                    Text(
+                        text = stringResource(R.string.review_top_import),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DaylightPalette.SoftWhite,
                     )
                 }
             }
