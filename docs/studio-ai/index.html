@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ClickPro Studio — True Color + Optional AI Second Opinion</title>
+  <title>ClickPro Studio — True Color + Built-in Gemini AI</title>
   <link rel="icon" type="image/png" href="../studio/icons/icon32.png" />
   <link rel="stylesheet" href="../studio/studio.css" />
 </head>
@@ -17,7 +17,7 @@
         <img src="../studio/icons/icon48.png" alt="" class="brand-icon" />
         <span class="brand-title">ClickPro Studio</span>
       </a>
-      <span class="mode-badge ai-ready">True Color + Optional AI</span>
+      <span class="mode-badge ai-ready">True Color + Built-in AI</span>
     </div>
 
     <div class="meta-pills" aria-label="Photo metadata">
@@ -207,25 +207,25 @@
         </div>
       </div>
 
-      <!-- TAB 2: Optional AI Second Opinion (BYOK Gemini Darkroom) -->
+      <!-- TAB 2: Built-in Zero-Key Gemini AI (with optional custom key override) -->
       <div id="tab-ai" class="rail-panel" role="tabpanel" aria-labelledby="tabBtn-ai" hidden>
         <div class="ai-banner">
-          <div class="ai-banner-title">Optional AI Second Opinion · 100% Real Pixels</div>
+          <div class="ai-banner-title">Built-in Gemini AI · Zero Key Needed</div>
           <p class="ai-banner-copy">
-            Only when you click below, ClickPro sends a small preview without location data directly to Google Gemini to suggest lighting, color, and framing edits on your real photo.
+            Click below to send a small preview without location data through ClickPro's managed Gemini proxy to suggest lighting, color, and framing edits on your real pixels.
           </p>
         </div>
 
-        <div class="panel-group ai-card">
-          <div class="group-head-row">
-            <span class="group-title">Your Free Gemini Key</span>
-            <span id="keyStatusBadge" class="key-badge">No key</span>
-          </div>
+        <details class="panel-group ai-card" style="padding: 12px 14px;">
+          <summary style="cursor: pointer; font-size: 13px; font-weight: 600; color: var(--text-muted, #c9cdd4);">
+            Optional: use your own Gemini API key
+            <span id="keyStatusBadge" class="key-badge" style="margin-left: 8px;">Built-in</span>
+          </summary>
 
-          <div id="apiKeyEditor" class="key-editor">
-            <label class="field-label" for="geminiKeyInput">Google AI Studio Key</label>
+          <div id="apiKeyEditor" class="key-editor" style="margin-top: 10px;">
+            <label class="field-label" for="geminiKeyInput">Google AI Studio Key (Optional)</label>
             <div class="key-row">
-              <input id="geminiKeyInput" type="password" class="text-input" placeholder="Paste your Gemini key" autocomplete="off" spellcheck="false" />
+              <input id="geminiKeyInput" type="password" class="text-input" placeholder="Leave blank for built-in AI" autocomplete="off" spellcheck="false" />
               <button id="toggleKeyVisBtn" class="icon-btn" type="button" aria-pressed="false" aria-label="Show API key" title="Show API key">
                 <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
@@ -239,7 +239,7 @@
               <input id="rememberKeyChk" type="checkbox" />
               <span>Remember key on this device</span>
             </label>
-            <p class="storage-hint">Stays only in this browser tab until you close it. New Google AI Studio keys can take ~1 minute to activate.</p>
+            <p class="storage-hint">Leave blank to use ClickPro's built-in Gemini AI. Custom keys stay only in this browser tab unless remembered.</p>
 
             <label class="field-label" for="geminiModelSelect">Vision Model</label>
             <select id="geminiModelSelect" class="select-input"></select>
@@ -256,7 +256,7 @@
             <span id="compactModelLabel" class="compact-model">Gemini Helium</span>
             <button id="editKeyBtn" class="link-btn" type="button">Change key / model</button>
           </div>
-        </div>
+        </details>
 
         <div class="panel-group ai-cta-stack">
           <button id="runAiBtn" class="btn btn-primary btn-block" type="button">

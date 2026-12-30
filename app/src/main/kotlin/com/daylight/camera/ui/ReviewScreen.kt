@@ -775,10 +775,8 @@ fun ReviewScreen(
                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                 if (isAiActive) {
                                     onSwitchProcessingMode(ProcessingMode.RULES_57, false)
-                                } else if (hasApiKey) {
-                                    onSwitchProcessingMode(ProcessingMode.AI_DARKROOM, false)
                                 } else {
-                                    onOpenAiSetup()
+                                    onSwitchProcessingMode(ProcessingMode.AI_DARKROOM, false)
                                 }
                             }
                             .padding(horizontal = 14.dp, vertical = 10.dp),

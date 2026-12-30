@@ -427,14 +427,8 @@ class CameraViewModel(
         val fallbackUri = snapshot.lastPhotoUri ?: return
         if (snapshot.isReprocessing || snapshot.isSavingAdjustment || snapshot.isImportingPhoto) return
 
-        if (targetMode == ProcessingMode.AI_DARKROOM && !allowOfflinePreview && !snapshot.hasGeminiApiKey) {
-            _uiState.update { CameraStateReducer.openAiSetup(it) }
-            return
-        }
-
         val willCallGemini = targetMode == ProcessingMode.AI_DARKROOM &&
             !allowOfflinePreview &&
-            snapshot.hasGeminiApiKey &&
             (forceRefreshAi || snapshot.lastAiRecipe == null || snapshot.lastAiRecipe.isPreviewFallback)
 
         val activeShot = snapshot.activeShot

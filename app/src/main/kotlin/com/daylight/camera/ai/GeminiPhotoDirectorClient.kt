@@ -45,9 +45,7 @@ class GeminiPhotoDirectorClient(
         model: String,
     ): AiPhotoRecipe {
         val cleanKey = apiKey.trim()
-        if (cleanKey.isEmpty()) {
-            throw AiDirectorException("Add your Gemini API key to use AI mode.")
-        }
+        val useManagedProxy = cleanKey.isEmpty()
 
         // Decode a compact ~640x480 preview (< 1.5 MB RAM, ~45 KB upload) for fast Gemini response
         val previewBitmap = BitmapOrientationDecoder.decodeUprightArgb8888(
@@ -71,7 +69,11 @@ class GeminiPhotoDirectorClient(
             }
         }
 
-        val cleanModel = model.trim().ifEmpty { AiDirectorProtocol.DEFAULT_MODEL }
+        val cleanModel = if (useManagedProxy) {
+            AiDirectorProtocol.DEFAULT_MODEL
+        } else {
+            model.trim().ifEmpty { AiDirectorProtocol.DEFAULT_MODEL }
+        }
         val requestBody = AiDirectorProtocol.buildGeminiRequestBody(
             jpegBase64 = jpegBase64,
             sceneSummary = telemetry.sceneSummary,
@@ -81,14 +83,19 @@ class GeminiPhotoDirectorClient(
         )
 
         val t0 = System.currentTimeMillis()
-        val url = URL(AiDirectorProtocol.buildEndpointUrl(cleanModel))
+        val url = URL(
+            if (useManagedProxy) MANAGED_PROXY_URL
+            else AiDirectorProtocol.buildEndpointUrl(cleanModel),
+        )
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = connectTimeoutMs
             readTimeout = readTimeoutMs
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            setRequestProperty("x-goog-api-key", cleanKey)
+            if (!useManagedProxy) {
+                setRequestProperty("x-goog-api-key", cleanKey)
+            }
         }
 
         try {
@@ -120,6 +127,7 @@ class GeminiPhotoDirectorClient(
     companion object {
         // ~640x480 ~= 307k-380k pixels -> fast ~45 KB JPEG upload and < 1.5 MB RAM during AI analysis
         private const val AI_PREVIEW_MAX_PIXELS: Long = 380_000L
+        const val MANAGED_PROXY_URL: String = "https://clickpro-ai-proxy-1081902975782.us-east1.run.app/api/direct"
 
         internal fun mapHttpError(statusCode: Int, responseBody: String): String {
             val sanitizedDetail = Regex("\"message\"\\s*:\\s*\"([^\"]{1,120})\"")

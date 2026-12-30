@@ -436,16 +436,8 @@ export function initAiPanel(ctx) {
     ctx.switchRailTab("ai");
     ctx.clearAlert();
 
-    // Auto-read key directly from the input field if user pasted it without clicking Save first
+    // Auto-read optional custom key if user typed one; otherwise use ClickPro's managed Cloud Run proxy
     const typedKey = geminiKeyInput.value.trim();
-    const effectiveKey = typedKey || state.geminiApiKey;
-    if (!effectiveKey) {
-      apiKeyEditor.classList.remove("hidden");
-      apiKeyCompact.classList.add("hidden");
-      geminiKeyInput.focus();
-      ctx.showAlert("Paste your Google AI Studio Gemini API key first, or click 'Preview Darkroom Edit (No Key)'.");
-      return;
-    }
     if (typedKey && typedKey !== state.geminiApiKey) {
       commitKeyFromInput(true);
     }

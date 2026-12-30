@@ -320,7 +320,7 @@ class DaylightCaptureProcessor(
         var fallbackNote: String? = null
 
         if (processingMode == ProcessingMode.AI_DARKROOM && resolvedRecipe == null) {
-            if (geminiApiKey.isNotBlank() && !allowOfflinePreview) {
+            if (!allowOfflinePreview) {
                 val aiAttempt = runCatching {
                     aiPhotoDirector.requestRecipeFromJpeg(
                         jpegBytes = sourceBytes,

@@ -343,15 +343,13 @@ fun Rules57Sheet(
                             .background(DaylightPalette.WarmGold)
                             .clickable(enabled = !isReprocessing, role = Role.Button) {
                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                if (hasApiKey) onRunAiLive() else onOpenAiSetup()
+                                onRunAiLive()
                             }
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = stringResource(
-                                if (hasApiKey) R.string.review_ai_run_live else R.string.review_ai_add_key,
-                            ),
+                            text = stringResource(R.string.review_ai_run_live),
                             style = MaterialTheme.typography.labelSmall,
                             color = DaylightPalette.PureBlack,
                         )
@@ -477,7 +475,7 @@ fun Rules57Sheet(
                         if (!hasPendingChanges) {
                             onClose()
                         } else if (processingMode == ProcessingMode.AI_DARKROOM) {
-                            if (hasApiKey) onRunAiLive() else onOpenAiSetup()
+                            onRunAiLive()
                         } else {
                             onRunRules57()
                         }

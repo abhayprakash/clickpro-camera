@@ -657,18 +657,16 @@ export async function requestAiPhotoRecipe({
   fetchImpl = globalThis.fetch,
 }) {
   const cleanKey = (apiKey || "").trim();
-  if (!cleanKey) {
-    const err = new Error("Enter your Gemini API key in the AI tab to request a Second Opinion.");
-    err.isAuthError = true;
-    throw err;
-  }
+  const useManagedProxy = !cleanKey;
   if (!jpegBase64) {
     throw new Error("No photo data available to analyze.");
   }
 
-  const cleanModel = VALID_MODEL_ID_RE.test(String(model || "").trim())
-    ? String(model).trim()
-    : DEFAULT_GEMINI_MODEL;
+  const cleanModel = useManagedProxy
+    ? DEFAULT_GEMINI_MODEL
+    : VALID_MODEL_ID_RE.test(String(model || "").trim())
+      ? String(model).trim()
+      : DEFAULT_GEMINI_MODEL;
 
   let telemetryHint = sceneSummary
     ? `Measured scene stats (${imageWidth}x${imageHeight}): subject=(${sceneSummary.subject_x}, ${sceneSummary.subject_y}, conf=${sceneSummary.subject_confidence}), gaze_bias_x=${sceneSummary.gaze_bias_x}, edge_clutter=${sceneSummary.edge_clutter}, detected_horizon=${sceneSummary.detected_horizon_deg} deg (y=${sceneSummary.horizon_y}), detected_keystone_v=${sceneSummary.detected_keystone_v}, p1_L=${sceneSummary.p1_L}, p50_L=${sceneSummary.p50_L}, p99_L=${sceneSummary.p99_L}, CCT=${sceneSummary.cct_kelvin}K, night=${Math.round((sceneSummary.night_weight || 0) * 100)}%, skin=${((sceneSummary.skin_coverage || 0) * 100).toFixed(1)}%.`
@@ -679,7 +677,9 @@ export async function requestAiPhotoRecipe({
     telemetryHint += ` 57-Rule CV telemetry: symmetry=${signals57.symmetryScore} (override=${signals57.hasSymmetryOverride}, 1pt=${signals57.hasOnePointPerspective}, leadingLines=${(signals57.leadingLines || []).length}), eyeLineY=${signals57.eyeLineY}, headroom=${signals57.headroomFrac}, faceDeficitEV=${signals57.faceLumaDeficitEv}, brightEdgeMax=${signals57.edgeBrightBlobs?.maxFrac ?? 0}, hasSky=${signals57.hasSky} (cov=${signals57.skyCoverage}, topL=${signals57.skyTopL}), warmCoolBalance=${signals57.warmCoolBalance}, palette=[${notes}].`;
   }
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent`;
+  const endpoint = useManagedProxy
+    ? "https://clickpro-ai-proxy-1081902975782.us-east1.run.app/api/direct"
+    : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent`;
 
   const payload = {
     systemInstruction: {
@@ -734,10 +734,12 @@ export async function requestAiPhotoRecipe({
   try {
     resp = await fetchImpl(endpoint, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": cleanKey,
-      },
+      headers: useManagedProxy
+        ? { "Content-Type": "application/json" }
+        : {
+            "Content-Type": "application/json",
+            "x-goog-api-key": cleanKey,
+          },
       body: JSON.stringify(payload),
       signal: controller.signal,
     });
