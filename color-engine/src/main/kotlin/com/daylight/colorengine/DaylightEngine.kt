@@ -254,7 +254,8 @@ internal object DaylightPipeline {
 
         // Fast sampled true monochrome (B&W) check so B&W photos never pick up color casts
         val isMonochrome = detectMonochrome(image)
-        val isFogLike = !isMonochrome && stats.p50L > 0.52f && (stats.p99L - stats.p1L) < 0.48f
+        val lumaSpan = stats.p99L - stats.p1L
+        val isFogLike = !isMonochrome && stats.nightWeight < 0.35f && stats.p50L > 0.36f && lumaSpan < 0.44f && stats.meanC < 0.045f
 
         // Stage 1 (M3): Atmospheric Partial Chromatic Adaptation (White Balance)
         val wbActive = !isMonochrome && (isOn57("W1") || isOn57("W2"))
@@ -270,11 +271,12 @@ internal object DaylightPipeline {
             stats = stats,
             lookParams = lookParams,
             userBrilliance = effectiveBrilliance,
+            fogWeight = if (isFogLike) 1f else 0f,
         )
 
         val vigStrength = if (separationStage.isEnabled && isOn57("D2")) {
             val baseVig = SubjectSeparation.vignetteStrengthForScene(stats.subjectConfidence, stats.nightWeight)
-            if (isFogLike) baseVig * 0.25f else baseVig
+            if (isFogLike) baseVig * 0.15f else baseVig
         } else {
             0f
         }
@@ -364,6 +366,7 @@ internal object DaylightPipeline {
                     rule57 = rule57,
                     darkroomSummary = appliedDarkroom,
                     clarityActive = useClarity,
+                    fogLike = isFogLike,
                 )
                 if (compiled57Optical != null) {
                     applied57Ops = compiled57Optical.ops
@@ -899,7 +902,7 @@ internal object DaylightPipeline {
         }
         val meanDiff = sumDiff.toFloat() / samples.toFloat()
         val chromaFrac = chromatic.toFloat() / samples.toFloat()
-        return (maxL - minL) >= 40 && meanDiff < 2.2f && chromaFrac < 0.015f
+        return (maxL - minL) >= 24 && meanDiff < 2.2f && chromaFrac < 0.015f
     }
 
     private fun round3(v: Float): Float = kotlin.math.round(v * 1000f) / 1000f

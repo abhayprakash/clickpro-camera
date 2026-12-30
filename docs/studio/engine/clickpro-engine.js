@@ -960,8 +960,9 @@ function computeWbGains(stats, lookParams, wbFlags = null) {
 const DESIGN_SLOPE_MIN = 0.365;
 const DESIGN_SLOPE_MAX = 1.635;
 
-function computeToneCurveParams(stats, lookParams, userBrilliance) {
+function computeToneCurveParams(stats, lookParams, userBrilliance, fogWeight = 0.0) {
   const wNight = stats.nightWeight;
+  const wFog = clamp(fogWeight || 0.0, 0.0, 1.0);
   const p1 = clamp(stats.p1L, 0.02, 0.38);
 
   const wFlatHighKey =
@@ -986,7 +987,8 @@ function computeToneCurveParams(stats, lookParams, userBrilliance) {
   const k5 = 1.0;
 
   const rawY1Des = p1 <= targetL1 ? p1 : Math.max(targetL1, p1 - 0.198);
-  const y1Des = lerp(p1, rawY1Des, hasShadowDynamicRange);
+  const fogRestraint = 1.0 - 0.65 * wFog;
+  const y1Des = lerp(p1, rawY1Des, hasShadowDynamicRange * fogRestraint);
   const tP1 = clamp((p1 - k1) / (k2 - k1), 0.0, 1.0);
   const coeffSToe = k1 + (p1 - k1) * (1.0 - 0.5 * tP1);
 
@@ -1404,7 +1406,7 @@ function vignetteWeight(normX, normY, centerX, centerY) {
 
 function vignetteStrengthForConfidence(subjectConfidence) {
   const wConf = smoothstep(0.25, 0.65, subjectConfidence);
-  return lerp(0.028, 0.079, wConf);
+  return lerp(0.024, 0.072, wConf);
 }
 
 function vignetteStrengthForScene(subjectConfidence, nightWeight) {
@@ -2930,10 +2932,11 @@ export function applyRules57OpticalPassRgba(
   const subCx = stats.subjectCenterX;
   const subCy = stats.subjectCenterY;
 
-  const doT6Sky = isOn("T6") && !aiHasTopSkyNd && signals.hasSky && stats.nightWeight < 0.45;
+  const fogLike = Boolean(stats.isFogLike);
+  const doT6Sky = !fogLike && isOn("T6") && !aiHasTopSkyNd && signals.hasSky && stats.nightWeight < 0.45;
   const doL7Night = isOn("L7") && !aiHasTopSkyNd && stats.nightWeight >= 0.40 && signals.upperBandL > 0.39;
   const blobs = signals.edgeBrightBlobs || { top: 0, bottom: 0, left: 0, right: 0, maxFrac: 0 };
-  const doC7Edge = isOn("C7") && blobs.maxFrac > 0.04;
+  const doC7Edge = !fogLike && isOn("C7") && blobs.maxFrac > 0.18;
   const doL6Face =
     (isOn("L6") || isOn("P8")) &&
     !aiHasFaceDodge &&
@@ -3069,7 +3072,7 @@ export function applyRules57OpticalPassRgba(
         if (wEdge > 1e-4) {
           touched = true;
           const wBright = smoothstep(0.62, 0.85, lOut);
-          lOut = clamp(lOut - 0.045 * wEdge * wBright, 0.014, 0.994);
+          lOut = clamp(lOut - (0.018 * (1.0 - 0.5 * (stats.nightWeight || 0.0))) * wEdge * wBright, 0.014, 0.994);
           aOut *= 1.0 - 0.08 * wEdge * wBright;
           bOut *= 1.0 - 0.08 * wEdge * wBright;
         }
@@ -3725,19 +3728,44 @@ export function processRgba(rgba, width, height, options = {}) {
     detectedKeystone = detectVerticalKeystone(rgba, width, height);
   }
 
-  // Stage 1 (M3): Atmospheric WB
-  const wb = toggles.m3NaturalLight
+  // Fast sampled true monochrome (B&W) check matching Android DaylightEngine.kt
+  let isMonochrome = false;
+  const pxCount = width * height;
+  if (pxCount >= 4096) {
+    const step = Math.max(1, Math.floor(pxCount / 1024));
+    let samples = 0, chromatic = 0, sumDiff = 0, minL = 255, maxL = 0;
+    for (let pi = 0; pi < pxCount; pi += step) {
+      const po = pi << 2;
+      const rr = rgba[po], gg = rgba[po + 1], bb = rgba[po + 2];
+      const hi = rr > gg ? (rr > bb ? rr : bb) : (gg > bb ? gg : bb);
+      const lo = rr < gg ? (rr < bb ? rr : bb) : (gg < bb ? gg : bb);
+      if (lo < minL) minL = lo;
+      if (hi > maxL) maxL = hi;
+      const d = hi - lo;
+      sumDiff += d;
+      if (d > 10) chromatic++;
+      samples++;
+    }
+    isMonochrome = (maxL - minL) >= 24 && sumDiff / samples < 2.2 && chromatic / samples < 0.015;
+  }
+  const lumaSpan = stats.p99L - stats.p1L;
+  const isFogLike = !isMonochrome && stats.nightWeight < 0.35 && stats.p50L > 0.36 && lumaSpan < 0.44 && stats.meanC < 0.045;
+  stats.isFogLike = isFogLike;
+
+  // Stage 1 (M3): Atmospheric WB (locked neutral on true B&W photos)
+  const wb = toggles.m3NaturalLight && !isMonochrome
     ? computeWbGains(stats, lookParams, rule57)
     : { r: 1.0, g: 1.0, b: 1.0, tintGain: 1.0, tempFactor: 1.0, warmthRecoveryWeight: 0.0, firingStrength: 0.0 };
 
-  // Stage 3 (M2 + M1-L): Tone curve
-  const toneParams = computeToneCurveParams(stats, lookParams, brilliance);
+  // Stage 3 (M2 + M1-L): Tone curve (with fog shadow restraint)
+  const toneParams = computeToneCurveParams(stats, lookParams, brilliance, isFogLike ? 1.0 : 0.0);
   const useToneCurve = toggles.m2DeepBlacks;
 
-  const vigStrength =
+  const baseVigStrength =
     toggles.m7SubjectLifted && (!rule57 || rule57.D2 !== false)
       ? vignetteStrengthForScene(stats.subjectConfidence, stats.nightWeight)
       : 0.0;
+  const vigStrength = isFogLike ? baseVigStrength * 0.15 : baseVigStrength;
 
   const n = width * height;
   const wbR = wb.r;
@@ -3834,6 +3862,10 @@ export function processRgba(rgba, width, height, options = {}) {
         protectedSkinPixels++;
       }
 
+      if (isMonochrome) {
+        _percep.a = 0.0;
+        _percep.b = 0.0;
+      }
       gamutMapOklabToLinearSrgbInto(_percep.l, _percep.a, _percep.b, _rgb, 6);
       dst[o] = linearToSrgb8(_rgb.r);
       dst[o + 1] = linearToSrgb8(_rgb.g);

@@ -56,108 +56,6 @@ import com.daylight.colorengine.AiDirectorProtocol
 import com.daylight.colorengine.ProcessingMode
 
 /**
- * Quiet secondary segmented toggle used strictly inside Review (NEVER on the live viewfinder).
- */
-@Composable
-fun ProcessingModeTogglePill(
-    mode: ProcessingMode,
-    hasApiKey: Boolean,
-    onSelectMode: (ProcessingMode) -> Unit,
-    onConfigureAi: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val view = LocalView.current
-    val cd = stringResource(R.string.cd_mode_toggle)
-    val isAi = mode == ProcessingMode.AI_DARKROOM
-
-    Row(
-        modifier = modifier
-            .heightIn(min = 44.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .background(DaylightPalette.RichGlassScrim)
-            .border(
-                width = 1.dp,
-                color = if (isAi) DaylightPalette.WarmGoldSoft else DaylightPalette.HairlineWhite,
-                shape = RoundedCornerShape(999.dp),
-            )
-            .semantics { contentDescription = cd }
-            .padding(3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        val trueColorLabel = stringResource(R.string.mode_rules_57)
-        Box(
-            modifier = Modifier
-                .heightIn(min = 38.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(if (!isAi) DaylightPalette.DarkroomElevated else DaylightPalette.PureBlack.copy(alpha = 0f))
-                .border(
-                    width = if (!isAi) 1.dp else 0.dp,
-                    color = if (!isAi) DaylightPalette.HairlineWhite else DaylightPalette.PureBlack.copy(alpha = 0f),
-                    shape = RoundedCornerShape(999.dp),
-                )
-                .clickable(role = Role.RadioButton, onClickLabel = trueColorLabel) {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    onSelectMode(ProcessingMode.RULES_57)
-                }
-                .semantics {
-                    contentDescription = trueColorLabel
-                    stateDescription = if (!isAi) trueColorLabel else ""
-                }
-                .padding(horizontal = 12.dp, vertical = 7.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = trueColorLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (!isAi) DaylightPalette.PureWhite else DaylightPalette.MutedWhite,
-            )
-        }
-
-        val aiLabel = stringResource(R.string.mode_ai)
-        Row(
-            modifier = Modifier
-                .heightIn(min = 38.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(if (isAi) DaylightPalette.WarmGold else DaylightPalette.PureBlack.copy(alpha = 0f))
-                .clickable(role = Role.RadioButton, onClickLabel = aiLabel) {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    if (isAi) {
-                        onConfigureAi()
-                    } else {
-                        onSelectMode(ProcessingMode.AI_DARKROOM)
-                    }
-                }
-                .semantics {
-                    contentDescription = aiLabel
-                    stateDescription = if (isAi) aiLabel else ""
-                }
-                .padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            SparkleGlyph(
-                tint = if (isAi) DaylightPalette.PureBlack else DaylightPalette.WarmGold,
-                modifier = Modifier.size(11.dp),
-            )
-            Text(
-                text = aiLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (isAi) DaylightPalette.PureBlack else DaylightPalette.SoftWhite,
-            )
-            if (isAi && hasApiKey) {
-                Box(
-                    modifier = Modifier
-                        .size(4.dp)
-                        .clip(CircleShape)
-                        .background(DaylightPalette.PureBlack.copy(alpha = 0.65f)),
-                )
-            }
-        }
-    }
-}
-
-/**
  * Calm, welcoming optional AI Second Opinion sheet:
  * - Zero brick wall: prominently offers 1-tap "Try Offline Preview" with zero key needed.
  * - Optional free Google AI Studio BYOK with 1-tap Paste from clipboard, Show/Hide eye toggle,
@@ -266,29 +164,6 @@ fun AiSetupSheet(
             style = MaterialTheme.typography.bodySmall,
             color = DaylightPalette.SoftWhite,
         )
-
-        // Instant zero-key local preview CTA so users NEVER hit a brick wall!
-        if (onTryOfflinePreview != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(DaylightPalette.WarmGold)
-                    .clickable(role = Role.Button) {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        onTryOfflinePreview()
-                    }
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = stringResource(R.string.review_ai_try_offline),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = DaylightPalette.PureBlack,
-                )
-            }
-        }
 
         // Optional free Google AI Studio BYOK section
         Column(

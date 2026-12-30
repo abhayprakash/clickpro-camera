@@ -339,9 +339,6 @@ fun CameraScreen(
         }
     }
 
-    @Suppress("UNUSED_VARIABLE")
-    val sensorActive = orientation.sensorAvailable
-
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -447,7 +444,7 @@ fun CameraScreen(
             )
         }
 
-        // Top-left minimal 48dp Flash toggle (pure glass — zero top-center or top-right clutter!).
+        // Top-left minimal 48dp Flash toggle.
         if (uiState.hasFlashUnit) {
             FlashToggleButton(
                 mode = uiState.flashOption,
@@ -460,6 +457,38 @@ fun CameraScreen(
                     .statusBarsPadding()
                     .padding(top = 12.dp, start = 14.dp),
             )
+        }
+
+        // Top-right text-only Import pill (same home on both CameraScreen and ReviewScreen).
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(top = 12.dp, end = 16.dp)
+                .heightIn(min = 48.dp)
+                .clickable(role = Role.Button, onClickLabel = stringResource(R.string.cd_add_photo)) {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    onPickExternalPhoto()
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 38.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(DaylightPalette.RichGlassScrim)
+                    .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = stringResource(R.string.review_top_import),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = DaylightPalette.PureWhite,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+            }
         }
 
         BrillianceControl(
@@ -564,36 +593,21 @@ fun CameraScreen(
 
             Spacer(modifier = Modifier.height(DaylightLayoutSpec.LOOK_BAR_BOTTOM_GAP_DP.dp))
 
-            Row(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                    .padding(horizontal = 24.dp),
             ) {
-                // Left cluster: Persisted Last-Photo thumbnail + visible 48dp Import button
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    LastPhotoThumbnail(
-                        thumbnail = uiState.lastThumbnail,
-                        isProcessing = uiState.pendingCaptures > 0 || uiState.isImportingPhoto,
-                        onOpenReview = viewModel::onOpenReview,
-                        onPickExternalPhoto = {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            onPickExternalPhoto()
-                        },
-                    )
-                    if (uiState.lastThumbnail != null && !uiState.lastThumbnail!!.isRecycled) {
-                        ImportPhotoButton(
-                            onClick = {
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                onPickExternalPhoto()
-                            },
-                        )
-                    }
-                }
+                LastPhotoThumbnail(
+                    thumbnail = uiState.lastThumbnail,
+                    isProcessing = uiState.pendingCaptures > 0 || uiState.isImportingPhoto,
+                    onOpenReview = viewModel::onOpenReview,
+                    onPickExternalPhoto = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onPickExternalPhoto()
+                    },
+                    modifier = Modifier.align(Alignment.CenterStart),
+                )
 
                 TactileShutterButton(
                     onPressChanged = { pressed -> isShutterPressed = pressed },
@@ -602,23 +616,23 @@ fun CameraScreen(
                         runCatching { shutterSound?.play(MediaActionSound.SHUTTER_CLICK) }
                         viewModel.onShutterPressed { cameraController.captureJpeg() }
                     },
+                    modifier = Modifier.align(Alignment.Center),
                 )
 
-                // Right cluster balanced cleanly with left cluster
-                Box(
-                    modifier = Modifier.widthIn(min = 104.dp),
-                    contentAlignment = Alignment.CenterEnd,
-                ) {
-                    if (uiState.canSwitchCamera) {
-                        CameraFlipButton(
-                            onClick = {
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                viewModel.onFlipCamera()
-                            },
-                        )
-                    } else {
-                        Spacer(modifier = Modifier.size(DaylightLayoutSpec.FLIP_BUTTON_DP.dp))
-                    }
+                if (uiState.canSwitchCamera) {
+                    CameraFlipButton(
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            viewModel.onFlipCamera()
+                        },
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                    )
+                } else {
+                    Spacer(
+                        modifier = Modifier
+                            .size(DaylightLayoutSpec.FLIP_BUTTON_DP.dp)
+                            .align(Alignment.CenterEnd),
+                    )
                 }
             }
         }
@@ -646,7 +660,7 @@ private fun QuickZoomChips(
             val selected = abs(currentZoom - ratio) < 0.25f
             Box(
                 modifier = Modifier
-                    .size(width = 44.dp, height = 36.dp)
+                    .size(width = 48.dp, height = 48.dp)
                     .clip(CircleShape)
                     .background(if (selected) DaylightPalette.PureWhite.copy(alpha = 0.16f) else DaylightPalette.PureBlack.copy(alpha = 0f))
                     .clickable(role = Role.Button, onClickLabel = "$zoomCd $label") {
@@ -665,30 +679,6 @@ private fun QuickZoomChips(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun ImportPhotoButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val cd = stringResource(R.string.cd_add_photo)
-    Box(
-        modifier = modifier
-            .size(48.dp)
-            .clip(CircleShape)
-            .background(DaylightPalette.RichGlassScrim)
-            .border(1.dp, DaylightPalette.HairlineWhite, CircleShape)
-            .clickable(role = Role.Button, onClickLabel = cd, onClick = onClick)
-            .semantics { contentDescription = cd },
-        contentAlignment = Alignment.Center,
-    ) {
-        ImportPhotoGlyph(
-            tint = DaylightPalette.SoftWhite,
-            accent = DaylightPalette.WarmGold,
-            modifier = Modifier.size(20.dp),
-        )
     }
 }
 
@@ -912,27 +902,13 @@ private fun LastPhotoThumbnail(
             if (bmp != null && !bmp.isRecycled) {
                 Image(
                     bitmap = bmp.asImageBitmap(),
-                    contentDescription = reviewCd,
+                    contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Text(
-                        text = "+",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = DaylightPalette.WarmGold,
-                    )
-                    Text(
-                        text = stringResource(R.string.review_top_import),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = DaylightPalette.SoftWhite,
-                    )
-                }
+                // Quiet darkroom placeholder before the first photo; Import lives consistently at top-right.
+                Box(modifier = Modifier.fillMaxSize())
             }
         }
 

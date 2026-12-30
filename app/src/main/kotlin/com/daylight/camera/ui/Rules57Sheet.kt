@@ -78,7 +78,6 @@ fun Rules57Sheet(
     onAiStrengthChange: (Float) -> Unit,
     onRunRules57: () -> Unit,
     onRunAiLive: () -> Unit,
-    onRunAiPreview: () -> Unit,
     onOpenAiSetup: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
@@ -283,7 +282,7 @@ fun Rules57Sheet(
                         }
                         Box(
                             modifier = Modifier
-                                .heightIn(min = 44.dp)
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(999.dp))
                                 .clickable(role = Role.Button, onClick = onOpenAiSetup)
                                 .padding(horizontal = 8.dp),
@@ -507,7 +506,7 @@ private fun CategoryChip(
 ) {
     Box(
         modifier = Modifier
-            .heightIn(min = 44.dp)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(if (active) DaylightPalette.WarmGoldSoft.copy(alpha = 0.22f) else DaylightPalette.DarkroomElevated)
             .border(
@@ -518,7 +517,6 @@ private fun CategoryChip(
             .clickable(role = Role.RadioButton, onClick = onClick)
             .semantics {
                 contentDescription = text
-                stateDescription = if (active) text else ""
             }
             .padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
@@ -556,7 +554,7 @@ private fun Rule57Row(
     ) {
         Checkbox(
             checked = rule.enabled,
-            onCheckedChange = { onToggle() },
+            onCheckedChange = null,
             colors = CheckboxDefaults.colors(
                 checkedColor = DaylightPalette.WarmGold,
                 checkmarkColor = DaylightPalette.PureBlack,

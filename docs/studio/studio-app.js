@@ -1549,6 +1549,7 @@ const camOffscreen = document.createElement("canvas");
 let camBusy = false;
 
 async function startWebcam() {
+  if (!webcamVideo || !webcamStage) return;
   clearAlert();
   try {
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -1628,8 +1629,8 @@ function stopWebcam() {
     state.webcamStream.getTracks().forEach((t) => t.stop());
     state.webcamStream = null;
   }
-  webcamVideo.srcObject = null;
-  webcamStage.classList.add("hidden");
+  if (webcamVideo) webcamVideo.srcObject = null;
+  if (webcamStage) webcamStage.classList.add("hidden");
   if (webcamBtn) webcamBtn.setAttribute("aria-pressed", "false");
   updateWipeVisuals();
 }

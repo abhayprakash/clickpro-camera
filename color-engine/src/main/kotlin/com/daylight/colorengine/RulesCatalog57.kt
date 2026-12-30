@@ -818,6 +818,7 @@ object RulesCatalog57 {
         rule57: Map<String, Boolean>,
         darkroomSummary: DarkroomSummary? = null,
         clarityActive: Boolean = true,
+        fogLike: Boolean = false,
     ): CompiledRules57Optical? {
         val isOn = { id: String -> rule57[id] != false }
         val drLin = darkroomSummary?.linearMasks.orEmpty()
@@ -826,9 +827,9 @@ object RulesCatalog57 {
         val aiHasBottomAnchor = drLin.any { it.sy > 0.75f && it.exp < -0.02f }
         val aiHasFaceDodge = drRad.any { it.exp > 0.02f || it.sh > 0.04f }
 
-        val doT6Sky = isOn("T6") && !aiHasTopSkyNd && signals.hasSky && stats.nightWeight < 0.45f
+        val doT6Sky = !fogLike && isOn("T6") && !aiHasTopSkyNd && signals.hasSky && stats.nightWeight < 0.45f
         val doL7Night = isOn("L7") && !aiHasTopSkyNd && stats.nightWeight >= 0.40f && signals.upperBandL > 0.44f
-        val doC7Edge = isOn("C7") && signals.edgeMaxBright > 0.18f
+        val doC7Edge = !fogLike && isOn("C7") && signals.edgeMaxBright > 0.18f
         val doL6Face = (isOn("L6") || isOn("P8")) && !aiHasFaceDodge && signals.hasPortrait &&
             signals.faceBox != null && signals.faceLumaDeficitStops >= 0.45f
         val doD3BgQuiet = isOn("D3") && (signals.hasPortrait || (stats.subjectConfidence >= 0.65f && stats.nightWeight < 0.35f))

@@ -594,9 +594,7 @@ fun ReviewScreen(
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         onPickExternalPhoto()
                     },
-                ) {
-                    PlusGlyph(modifier = Modifier.size(14.dp))
-                }
+                ) {}
 
                 ReviewActionPill(
                     label = stringResource(R.string.review_top_photos),
@@ -738,7 +736,7 @@ fun ReviewScreen(
                 ) {
                     Row(
                         modifier = Modifier
-                            .heightIn(min = 44.dp)
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .background(DaylightPalette.DarkroomSurface.copy(alpha = 0.92f))
                             .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
@@ -750,7 +748,6 @@ fun ReviewScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        SlidersTuneGlyph(tint = DaylightPalette.WarmGold, modifier = Modifier.size(13.dp))
                         Text(
                             text = stringResource(R.string.review_what_we_did),
                             style = MaterialTheme.typography.labelLarge,
@@ -759,11 +756,11 @@ fun ReviewScreen(
                         ChevronGlyph(pointingUp = true, modifier = Modifier.size(14.dp))
                     }
 
-                    // Quiet secondary AI Second Opinion pill (opens helpful zero-brick-wall sheet if no key)
+                    // Quiet secondary AI Second Opinion pill (strictly optional Gemini key)
                     val isAiActive = report?.usedAiDarkroom == true
                     Row(
                         modifier = Modifier
-                            .heightIn(min = 44.dp)
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .background(
                                 if (isAiActive) DaylightPalette.WarmGoldSoft.copy(alpha = 0.24f)
@@ -903,10 +900,6 @@ fun ReviewScreen(
                 },
                 onRunAiLive = {
                     onSwitchProcessingMode(ProcessingMode.AI_DARKROOM, false)
-                },
-                onRunAiPreview = {
-                    rulesSheetOpen = false
-                    onSwitchProcessingMode(ProcessingMode.AI_DARKROOM, true)
                 },
                 onOpenAiSetup = onOpenAiSetup,
                 onClose = { rulesSheetOpen = false },

@@ -72,8 +72,10 @@ object ToneCurve {
         stats: SceneStats,
         lookParams: LookParams,
         userBrilliance: Float,
+        fogWeight: Float = 0f,
     ): ToneCurveParams {
         val wNight = stats.nightWeight
+        val wFog = fogWeight.coerceIn(0f, 1f)
         val p1 = stats.p1L.coerceIn(0.02f, 0.38f)
 
         val wFlatHighKey = (1f - wNight) *
@@ -103,7 +105,9 @@ object ToneCurve {
         val k5 = 1.0f
 
         val rawY1Des = if (p1 <= targetL1) p1 else max(targetL1, p1 - 0.198f)
-        val y1Des = ColorSpace.lerp(p1, rawY1Des, hasShadowDynamicRange)
+        // Soften black-point pull on fog/mist so atmospheric haze stays airy instead of muddy
+        val fogRestraint = 1f - 0.65f * wFog
+        val y1Des = ColorSpace.lerp(p1, rawY1Des, hasShadowDynamicRange * fogRestraint)
         val tP1 = ((p1 - k1) / (k2 - k1)).coerceIn(0f, 1f)
         val coeffSToe = k1 + (p1 - k1) * (1f - 0.5f * tP1)
 
