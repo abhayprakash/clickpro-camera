@@ -14,12 +14,14 @@ import http from "node:http";
 const PORT = Number(process.env.PORT || 8080);
 const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || "").trim();
 const ALLOWED_MODEL = "gemini-helium";
+const ALLOWED_DECISION_MODEL = "gemini-decision-2";
 const MAX_BODY_BYTES = 180 * 1024;
 const MAX_SPEND_USD = Number(process.env.MAX_SPEND_USD || 95);
 
-// Official Gemini Helium pricing ($/1M tokens) — Dec 2026
+// Official Gemini pricing ($/1M tokens) — Dec 2026
 const INPUT_USD_PER_M = 1.50;
 const OUTPUT_USD_PER_M = 7.50;
+const DECISION_INPUT_USD_PER_M = 0.10;
 // Conservative pre-flight estimate deducted before calling Gemini to prevent race overshoot
 const PREFLIGHT_RESERVE_USD = 0.01;
 
@@ -289,6 +291,117 @@ const server = http.createServer(async (req, res) => {
       const isTimeout = err?.name === "AbortError";
       sendJson(res, isTimeout ? 504 : 502, {
         error: isTimeout ? "AI request timed out." : "AI service temporarily unreachable.",
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/decide") {
+    if (!GEMINI_API_KEY) {
+      sendJson(res, 503, { error: "ClickPro AI proxy is not configured yet." });
+      return;
+    }
+
+    const origin = req.headers.origin;
+    if (origin && !ALLOWED_ORIGINS.has(origin)) {
+      sendJson(res, 403, { error: "Origin not allowed." });
+      return;
+    }
+
+    if (spentUsd + PREFLIGHT_RESERVE_USD > MAX_SPEND_USD) {
+      sendJson(res, 429, {
+        error: "Monthly AI budget reached. ClickPro continues to work offline with all 57 rules.",
+        budgetExceeded: true,
+      });
+      return;
+    }
+
+    const ipErr = checkAndBumpRateLimit(getClientIp(req));
+    if (ipErr) {
+      sendJson(res, 429, { error: ipErr });
+      return;
+    }
+
+    let rawBody;
+    try {
+      rawBody = await readBodyLimited(req, MAX_BODY_BYTES);
+    } catch (err) {
+      sendJson(res, err.status || 400, { error: err.message || "Invalid request." });
+      return;
+    }
+
+    let payload;
+    try {
+      payload = JSON.parse(rawBody);
+    } catch {
+      sendJson(res, 400, { error: "Request body must be valid JSON." });
+      return;
+    }
+
+    const input = payload?.input;
+    const questions = payload?.questions;
+    if (!input || typeof questions !== "object" || questions === null || Array.isArray(questions) || Object.keys(questions).length === 0) {
+      sendJson(res, 400, { error: "Expected input and non-empty questions map." });
+      return;
+    }
+
+    const forwardBody = {
+      model: ALLOWED_DECISION_MODEL,
+      input,
+      questions,
+    };
+
+    spentUsd += PREFLIGHT_RESERVE_USD;
+    totalRequests += 1;
+
+    const endpoint = "https://generativelanguage.googleapis.com/v1beta/decisions";
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
+
+    try {
+      const upstream = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": GEMINI_API_KEY,
+        },
+        body: JSON.stringify(forwardBody),
+        signal: controller.signal,
+      });
+      const text = await upstream.text();
+      if (!upstream.ok) {
+        if (upstream.status >= 400) {
+          spentUsd = Math.max(0, spentUsd - PREFLIGHT_RESERVE_USD);
+        }
+        sendJson(res, upstream.status, {
+          error: `Gemini Decisions error (HTTP ${upstream.status}): ${sanitizeErrorText(text)}`,
+        });
+        return;
+      }
+
+      try {
+        const parsed = JSON.parse(text);
+        const usage = parsed?.usage;
+        if (usage) {
+          const inTok = Number(usage.total_input_tokens || usage.input_tokens || usage.prompt_tokens || 0);
+          const actualUsd = (inTok * DECISION_INPUT_USD_PER_M) / 1_000_000;
+          spentUsd = Math.max(0, spentUsd - PREFLIGHT_RESERVE_USD + actualUsd);
+        }
+      } catch {
+        // Keep conservative reserve
+      }
+
+      res.statusCode = 200;
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.setHeader("Cache-Control", "no-store");
+      res.end(text);
+    } catch (err) {
+      spentUsd = Math.max(0, spentUsd - PREFLIGHT_RESERVE_USD);
+      const isTimeout = err?.name === "AbortError";
+      sendJson(res, isTimeout ? 504 : 502, {
+        error: isTimeout ? "Decision request timed out." : "Decision service temporarily unreachable.",
       });
     } finally {
       clearTimeout(timer);
