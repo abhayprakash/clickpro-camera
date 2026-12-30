@@ -11,6 +11,12 @@
 
     <!-- Minimal Viewfinder Controls -->
     <string name="cd_shutter">Take photo</string>
+    <string name="cd_record_video">Start recording</string>
+    <string name="cd_stop_video">Stop recording</string>
+    <string name="mode_photo">Photo</string>
+    <string name="mode_video">Video</string>
+    <string name="status_video_saved">Video saved to Photos</string>
+    <string name="error_video_failed">Could not record video. Try again.</string>
     <string name="cd_flip_camera">Switch camera</string>
     <string name="cd_last_photo">View last photo</string>
     <string name="cd_import_photo">Fix a photo from library</string>

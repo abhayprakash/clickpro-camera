@@ -1,7 +1,13 @@
 package com.daylight.camera.camera
 
+import android.Manifest
+import android.content.ContentValues
 import android.content.Context
+import android.content.pm.PackageManager
 import android.hardware.camera2.CaptureRequest
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
 import android.util.Size
 import android.view.Surface
 import androidx.annotation.OptIn
@@ -16,14 +22,27 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.core.SurfaceOrientedMeteringPointFactory
+import androidx.camera.core.UseCase
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.FallbackStrategy
+import androidx.camera.video.MediaStoreOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.daylight.camera.ui.BrillianceMath
+import com.daylight.camera.ui.CaptureMode
 import com.daylight.camera.ui.FlashOption
 import java.nio.ByteBuffer
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -85,6 +104,12 @@ class CameraController(private val appContext: Context) {
     private var imageCapture: ImageCapture? = null
 
     @Volatile
+    private var videoCapture: VideoCapture<Recorder>? = null
+
+    @Volatile
+    private var activeRecording: Recording? = null
+
+    @Volatile
     private var boundCamera: Camera? = null
 
     data class BindInfo(
@@ -101,7 +126,9 @@ class CameraController(private val appContext: Context) {
         flashOption: FlashOption = FlashOption.OFF,
         analyzer: ImageAnalysis.Analyzer? = null,
         targetRotation: Int = Surface.ROTATION_0,
+        captureMode: CaptureMode = CaptureMode.PHOTO,
     ): BindInfo {
+        stopVideoRecording()
         val provider = getCameraProvider()
         cameraProvider = provider
 
@@ -111,16 +138,7 @@ class CameraController(private val appContext: Context) {
             .build()
             .also { it.surfaceProvider = surfaceProvider }
 
-        val captureBuilder = ImageCapture.Builder()
-            .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
-            .setJpegQuality(95)
-            .setFlashMode(CameraControlsMath.toCameraXFlashMode(flashOption))
-            .setTargetRotation(targetRotation)
-
-        applyCamera2InteropHints(captureBuilder)
-        val capture = captureBuilder.build()
-
-        val useCases = mutableListOf(preview, capture)
+        var imageAnalysis: ImageAnalysis? = null
         if (analyzer != null) {
             val resolutionSelector = ResolutionSelector.Builder()
                 .setResolutionStrategy(
@@ -130,7 +148,7 @@ class CameraController(private val appContext: Context) {
                     ),
                 )
                 .build()
-            val imageAnalysis = ImageAnalysis.Builder()
+            imageAnalysis = ImageAnalysis.Builder()
                 .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                 .setOutputImageRotationEnabled(true)
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
@@ -138,17 +156,51 @@ class CameraController(private val appContext: Context) {
                 .setTargetRotation(targetRotation)
                 .build()
                 .also { it.setAnalyzer(analysisExecutor, analyzer) }
-            useCases += imageAnalysis
         }
 
         provider.unbindAll()
-        val camera = provider.bindToLifecycle(
-            lifecycleOwner,
-            selector,
-            *useCases.toTypedArray(),
-        )
+
+        val camera: Camera
+        if (captureMode == CaptureMode.VIDEO) {
+            val qualitySelector = QualitySelector.fromOrderedList(
+                listOf(Quality.FHD, Quality.HD, Quality.SD),
+                FallbackStrategy.lowerQualityOrHigherThan(Quality.SD),
+            )
+            val recorder = Recorder.Builder()
+                .setQualitySelector(qualitySelector)
+                .build()
+            val videoCap = VideoCapture.withOutput(recorder)
+            camera = try {
+                val list = mutableListOf<UseCase>(preview, videoCap)
+                if (imageAnalysis != null) list += imageAnalysis
+                provider.bindToLifecycle(lifecycleOwner, selector, *list.toTypedArray())
+            } catch (_: IllegalArgumentException) {
+                provider.unbindAll()
+                provider.bindToLifecycle(lifecycleOwner, selector, preview, videoCap)
+            }
+            imageCapture = null
+            videoCapture = videoCap
+        } else {
+            val captureBuilder = ImageCapture.Builder()
+                .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                .setJpegQuality(95)
+                .setFlashMode(CameraControlsMath.toCameraXFlashMode(flashOption))
+                .setTargetRotation(targetRotation)
+            applyCamera2InteropHints(captureBuilder)
+            val capture = captureBuilder.build()
+
+            val useCases = mutableListOf<UseCase>(preview, capture)
+            if (imageAnalysis != null) useCases += imageAnalysis
+            camera = provider.bindToLifecycle(
+                lifecycleOwner,
+                selector,
+                *useCases.toTypedArray(),
+            )
+            imageCapture = capture
+            videoCapture = null
+        }
+
         boundCamera = camera
-        imageCapture = capture
 
         val opposite = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
             CameraSelector.LENS_FACING_FRONT
@@ -174,6 +226,9 @@ class CameraController(private val appContext: Context) {
 
     fun setFlashOption(option: FlashOption) {
         imageCapture?.flashMode = CameraControlsMath.toCameraXFlashMode(option)
+        if (videoCapture != null) {
+            runCatching { boundCamera?.cameraControl?.enableTorch(option == FlashOption.ON) }
+        }
     }
 
     /**
@@ -248,8 +303,72 @@ class CameraController(private val appContext: Context) {
         }
     }
 
+    fun startVideoRecording(
+        onStarted: () -> Unit,
+        onDurationSeconds: (Long) -> Unit,
+        onFinalized: (Result<Uri>) -> Unit,
+    ): Boolean {
+        val capture = videoCapture ?: return false
+        if (activeRecording != null) return false
+
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val contentValues = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "ClickPro_$stamp")
+            put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/ClickPro")
+            }
+        }
+        val outputOptions = MediaStoreOutputOptions.Builder(
+            appContext.contentResolver,
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+        )
+            .setContentValues(contentValues)
+            .build()
+
+        val hasAudio = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+
+        var pending = capture.output.prepareRecording(appContext, outputOptions)
+        if (hasAudio) {
+            pending = pending.withAudioEnabled()
+        }
+
+        var started = false
+        activeRecording = pending.start(mainExecutor) { event ->
+            when (event) {
+                is VideoRecordEvent.Start -> {
+                    started = true
+                    onStarted()
+                }
+                is VideoRecordEvent.Status -> {
+                    val secs = TimeUnit.NANOSECONDS.toSeconds(event.recordingStats.recordedDurationNanos)
+                    onDurationSeconds(secs)
+                }
+                is VideoRecordEvent.Finalize -> {
+                    activeRecording = null
+                    if (event.hasError()) {
+                        val msg = event.cause?.message ?: "Video recording failed (${event.error})"
+                        onFinalized(Result.failure(IllegalStateException(msg, event.cause)))
+                    } else {
+                        onFinalized(Result.success(event.outputResults.outputUri))
+                    }
+                }
+            }
+        }
+        return true
+    }
+
+    fun stopVideoRecording() {
+        activeRecording?.stop()
+        activeRecording = null
+    }
+
     fun updateTargetRotation(rotation: Int) {
         imageCapture?.targetRotation = rotation
+        videoCapture?.targetRotation = rotation
     }
 
     fun applyBrillianceExposureHint(brilliance: Float) {
@@ -270,8 +389,10 @@ class CameraController(private val appContext: Context) {
     }
 
     fun release() {
+        stopVideoRecording()
         cameraProvider?.unbindAll()
         imageCapture = null
+        videoCapture = null
         boundCamera = null
         captureExecutor.shutdown()
         analysisExecutor.shutdown()

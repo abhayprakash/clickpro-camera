@@ -23,8 +23,16 @@ data class FocusReticleState(
     val token: Long,
 )
 
+enum class CaptureMode {
+    PHOTO,
+    VIDEO,
+}
+
 data class CameraUiState(
     val lensFacing: Int = CameraSelector.LENS_FACING_BACK,
+    val captureMode: CaptureMode = CaptureMode.PHOTO,
+    val isRecordingVideo: Boolean = false,
+    val recordingDurationSeconds: Long = 0L,
     val canSwitchCamera: Boolean = false,
     val hasFlashUnit: Boolean = true,
     val flashOption: FlashOption = FlashOption.OFF,

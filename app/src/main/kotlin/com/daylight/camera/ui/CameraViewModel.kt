@@ -936,6 +936,47 @@ class CameraViewModel(
         }.getOrNull()
     }
 
+    fun onSelectCaptureMode(mode: CaptureMode) {
+        _uiState.update { current ->
+            if (current.isRecordingVideo) current else current.copy(captureMode = mode, recordingDurationSeconds = 0L)
+        }
+    }
+
+    fun onVideoRecordingStarted() {
+        _uiState.update {
+            it.copy(
+                isRecordingVideo = true,
+                recordingDurationSeconds = 0L,
+                errorMessageRes = null,
+                statusMessageRes = null,
+                statusMessageText = null,
+            )
+        }
+    }
+
+    fun onVideoDurationTick(seconds: Long) {
+        _uiState.update { it.copy(recordingDurationSeconds = seconds) }
+    }
+
+    fun onVideoRecordingFinalized(result: Result<Uri>) {
+        _uiState.update { current ->
+            if (result.isSuccess) {
+                current.copy(
+                    isRecordingVideo = false,
+                    recordingDurationSeconds = 0L,
+                    statusMessageRes = R.string.status_video_saved,
+                    errorMessageRes = null,
+                )
+            } else {
+                current.copy(
+                    isRecordingVideo = false,
+                    recordingDurationSeconds = 0L,
+                    errorMessageRes = R.string.error_video_failed,
+                )
+            }
+        }
+    }
+
     companion object {
         private const val DELETE_UNDO_WINDOW_MS = 7_000L
     }

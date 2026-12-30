@@ -1,5 +1,7 @@
 package com.daylight.camera.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.media.MediaActionSound
 import android.opengl.GLSurfaceView
@@ -7,6 +9,9 @@ import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.OrientationEventListener
 import android.view.Surface
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -186,12 +191,35 @@ fun CameraScreen(
         }
     }
 
-    // Hardware Volume Up / Volume Down shutter trigger.
-    LaunchedEffect(volumeShutterToken) {
-        if (volumeShutterToken > 0L && !uiState.isReviewOpen) {
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+    // Request optional microphone permission once when entering Video mode (records silently if denied).
+    val audioPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { /* If denied, CameraController gracefully records silent video */ }
+
+    val triggerPrimaryCapture: () -> Unit = {
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        if (uiState.captureMode == CaptureMode.VIDEO) {
+            if (uiState.isRecordingVideo) {
+                runCatching { shutterSound?.play(MediaActionSound.STOP_VIDEO_RECORDING) }
+                cameraController.stopVideoRecording()
+            } else {
+                runCatching { shutterSound?.play(MediaActionSound.START_VIDEO_RECORDING) }
+                cameraController.startVideoRecording(
+                    onStarted = { viewModel.onVideoRecordingStarted() },
+                    onDurationSeconds = { secs -> viewModel.onVideoDurationTick(secs) },
+                    onFinalized = { res -> viewModel.onVideoRecordingFinalized(res) },
+                )
+            }
+        } else {
             runCatching { shutterSound?.play(MediaActionSound.SHUTTER_CLICK) }
             viewModel.onShutterPressed { cameraController.captureJpeg() }
+        }
+    }
+
+    // Hardware Volume Up / Volume Down shutter & video record trigger.
+    LaunchedEffect(volumeShutterToken) {
+        if (volumeShutterToken > 0L && !uiState.isReviewOpen) {
+            triggerPrimaryCapture()
         }
     }
 
@@ -219,6 +247,7 @@ fun CameraScreen(
                     if (orientationListener.canDetectOrientation()) orientationListener.enable()
                 }
                 Lifecycle.Event.ON_PAUSE -> {
+                    cameraController.stopVideoRecording()
                     sensorTracker.stop()
                     orientationListener.disable()
                 }
@@ -241,7 +270,7 @@ fun CameraScreen(
         onDispose { cameraController.release() }
     }
 
-    LaunchedEffect(glRenderer, glSurfaceView, uiState.lensFacing, lifecycleOwner) {
+    LaunchedEffect(glRenderer, glSurfaceView, uiState.lensFacing, uiState.captureMode, lifecycleOwner) {
         val renderer = glRenderer ?: return@LaunchedEffect
         val surfaceView = glSurfaceView ?: return@LaunchedEffect
         runCatching {
@@ -254,6 +283,7 @@ fun CameraScreen(
                 flashOption = uiState.flashOption,
                 analyzer = previewAnalyzer,
                 targetRotation = rotation,
+                captureMode = uiState.captureMode,
             )
         }.onSuccess { info ->
             viewModel.onCameraBound(
@@ -504,9 +534,45 @@ fun CameraScreen(
                 .padding(end = DaylightLayoutSpec.BRILLIANCE_END_PADDING_DP.dp),
         )
 
+        // Live recording elapsed timer pill (shown strictly while recording video).
+        AnimatedVisibility(
+            visible = uiState.isRecordingVideo,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 18.dp),
+        ) {
+            val mins = uiState.recordingDurationSeconds / 60L
+            val secs = uiState.recordingDurationSeconds % 60L
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(DaylightPalette.RichGlassScrim)
+                    .border(1.dp, Color(0xFFFF3B30).copy(alpha = 0.7f), RoundedCornerShape(999.dp))
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFFF3B30)),
+                )
+                Text(
+                    text = String.format(Locale.US, "%02d:%02d", mins, secs),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = DaylightPalette.PureWhite,
+                )
+            }
+        }
+
         // Smoked-glass zoom readout shown ONLY while pinching (auto-fades 1.5s after release).
         AnimatedVisibility(
-            visible = zoomPillVisible,
+            visible = zoomPillVisible && !uiState.isRecordingVideo,
             enter = fadeIn(tween(120)),
             exit = fadeOut(tween(260)),
             modifier = Modifier
@@ -589,19 +655,42 @@ fun CameraScreen(
                 Spacer(modifier = Modifier.height(10.dp))
             }
 
-            LookStrip(
-                selectedLook = uiState.selectedLook,
-                onSelectLook = viewModel::onSelectLook,
-            )
+            if (uiState.captureMode == CaptureMode.PHOTO) {
+                LookStrip(
+                    selectedLook = uiState.selectedLook,
+                    onSelectLook = viewModel::onSelectLook,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+            }
 
-            Spacer(modifier = Modifier.height(DaylightLayoutSpec.LOOK_BAR_BOTTOM_GAP_DP.dp))
+            if (!uiState.isRecordingVideo) {
+                CaptureModePill(
+                    mode = uiState.captureMode,
+                    onSelectMode = { nextMode ->
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        if (nextMode == CaptureMode.VIDEO) {
+                            val hasAudio = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO,
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (!hasAudio) {
+                                audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        }
+                        viewModel.onSelectCaptureMode(nextMode)
+                    },
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+            } else {
+                Spacer(modifier = Modifier.height(DaylightLayoutSpec.LOOK_BAR_BOTTOM_GAP_DP.dp))
+            }
 
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp),
             ) {
-                if (uiState.lastThumbnail != null && !uiState.lastThumbnail!!.isRecycled) {
+                if (!uiState.isRecordingVideo && uiState.lastThumbnail != null && !uiState.lastThumbnail!!.isRecycled) {
                     LastPhotoThumbnail(
                         thumbnail = uiState.lastThumbnail,
                         isProcessing = uiState.pendingCaptures > 0 || uiState.isImportingPhoto,
@@ -621,16 +710,14 @@ fun CameraScreen(
                 }
 
                 TactileShutterButton(
+                    captureMode = uiState.captureMode,
+                    isRecording = uiState.isRecordingVideo,
                     onPressChanged = { pressed -> isShutterPressed = pressed },
-                    onCapture = {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        runCatching { shutterSound?.play(MediaActionSound.SHUTTER_CLICK) }
-                        viewModel.onShutterPressed { cameraController.captureJpeg() }
-                    },
+                    onCapture = triggerPrimaryCapture,
                     modifier = Modifier.align(Alignment.Center),
                 )
 
-                if (uiState.canSwitchCamera) {
+                if (uiState.canSwitchCamera && !uiState.isRecordingVideo) {
                     CameraFlipButton(
                         onClick = {
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -779,7 +866,51 @@ private fun FocusReticleOverlay(
 }
 
 @Composable
+private fun CaptureModePill(
+    mode: CaptureMode,
+    onSelectMode: (CaptureMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(DaylightPalette.RichGlassScrim)
+            .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val items = listOf(
+            CaptureMode.PHOTO to stringResource(R.string.mode_photo),
+            CaptureMode.VIDEO to stringResource(R.string.mode_video),
+        )
+        items.forEach { (itemMode, label) ->
+            val selected = mode == itemMode
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 40.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (selected) DaylightPalette.PureWhite.copy(alpha = 0.16f) else Color.Transparent)
+                    .clickable(role = Role.RadioButton) { onSelectMode(itemMode) }
+                    .semantics { contentDescription = label }
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (selected) DaylightPalette.WarmGold else DaylightPalette.LookUnselectedWhite,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun TactileShutterButton(
+    captureMode: CaptureMode = CaptureMode.PHOTO,
+    isRecording: Boolean = false,
     onPressChanged: (Boolean) -> Unit,
     onCapture: () -> Unit,
     modifier: Modifier = Modifier,
@@ -814,7 +945,14 @@ private fun TactileShutterButton(
         }
     }
 
-    val cd = stringResource(R.string.cd_shutter)
+    val cd = stringResource(
+        when {
+            captureMode == CaptureMode.VIDEO && isRecording -> R.string.cd_stop_video
+            captureMode == CaptureMode.VIDEO -> R.string.cd_record_video
+            else -> R.string.cd_shutter
+        },
+    )
+    val recordRed = Color(0xFFFF3B30)
     Box(
         modifier = modifier
             .size(DaylightLayoutSpec.SHUTTER_TOUCH_DP.dp)
@@ -854,13 +992,23 @@ private fun TactileShutterButton(
                     shape = CircleShape,
                 ),
         )
-        Box(
-            modifier = Modifier
-                .size(DaylightLayoutSpec.SHUTTER_DISC_DP.dp)
-                .scale(innerScale)
-                .clip(CircleShape)
-                .background(DaylightPalette.PureWhite),
-        )
+        if (captureMode == CaptureMode.VIDEO && isRecording) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .scale(innerScale)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(recordRed),
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(DaylightLayoutSpec.SHUTTER_DISC_DP.dp)
+                    .scale(innerScale)
+                    .clip(CircleShape)
+                    .background(if (captureMode == CaptureMode.VIDEO) recordRed else DaylightPalette.PureWhite),
+            )
+        }
     }
 }
 
