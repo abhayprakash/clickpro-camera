@@ -309,17 +309,7 @@ class MainActivity : ComponentActivity() {
                                 cameraViewModel.onSelectProcessingMode(ProcessingMode.RULES_57)
                                 cameraViewModel.onCloseAiSetup()
                             },
-                            onTryOfflinePreview = if (showReview) {
-                                {
-                                    cameraViewModel.onCloseAiSetup()
-                                    cameraViewModel.onReprocessLastPhoto(
-                                        targetMode = ProcessingMode.AI_DARKROOM,
-                                        allowOfflinePreview = true,
-                                    )
-                                }
-                            } else {
-                                null
-                            },
+                            onTryOfflinePreview = null,
                             onDismiss = cameraViewModel::onCloseAiSetup,
                         )
                     }

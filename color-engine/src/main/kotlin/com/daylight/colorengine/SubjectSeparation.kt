@@ -22,7 +22,7 @@ object SubjectSeparation : SubjectSeparationStage {
 
     fun vignetteStrengthForConfidence(subjectConfidence: Float): Float {
         val wConf = ColorSpace.smoothstep(0.25f, 0.65f, subjectConfidence)
-        return ColorSpace.lerp(0.028f, 0.079f, wConf)
+        return ColorSpace.lerp(0.024f, 0.072f, wConf)
     }
 
     fun vignetteStrengthForScene(subjectConfidence: Float, nightWeight: Float): Float {

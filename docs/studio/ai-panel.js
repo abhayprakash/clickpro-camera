@@ -920,14 +920,16 @@ export function initAiPanel(ctx) {
   runAiBtn.addEventListener("click", triggerLiveGeminiDirect);
   if (topAiDirectBtn) topAiDirectBtn.addEventListener("click", triggerLiveGeminiDirect);
 
-  demoAiBtn.addEventListener("click", async () => {
-    if (!state.sourceBitmap) return;
-    ctx.clearAlert();
-    await ctx.ensurePreviewAnalyzed();
-    const demo = buildSampleDemoRecipe();
-    applyAiRecipeToState(demo, "Offline Darkroom Preview");
-    ctx.showToast("Applied offline Darkroom Preview — 100% real optical pixels.");
-  });
+  if (demoAiBtn) {
+    demoAiBtn.addEventListener("click", async () => {
+      if (!state.sourceBitmap) return;
+      ctx.clearAlert();
+      await ctx.ensurePreviewAnalyzed();
+      const demo = buildSampleDemoRecipe();
+      applyAiRecipeToState(demo, "Offline Darkroom Preview");
+      ctx.showToast("Applied offline Darkroom Preview — 100% real optical pixels.");
+    });
+  }
 
   function setStrengthPct(pct) {
     const clamped = Math.max(0, Math.min(100, Math.round(pct)));

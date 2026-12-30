@@ -42,13 +42,13 @@
     <string name="mode_ai">AI</string>
     <string name="cd_mode_toggle">Switch between True Color and optional AI</string>
     <string name="ai_setup_title">AI Second Opinion</string>
-    <string name="ai_setup_subtitle">Try an instant on-device preview anytime, or add your own free Google AI Studio key for a tailored darkroom second opinion. Nothing is uploaded unless you tap AI.</string>
+    <string name="ai_setup_subtitle">Add your own free Google AI Studio key for a tailored Gemini darkroom second opinion. Normal True Color always runs all 57 rules offline with zero key—nothing is uploaded unless you tap AI.</string>
     <string name="ai_free_note">Free in Google AI Studio · No credit card</string>
     <string name="ai_byok_title">Use your own free Gemini key (optional)</string>
     <string name="ai_key_label">Your Gemini key (encrypted on this phone)</string>
     <string name="ai_key_placeholder">Paste AIza… key</string>
     <string name="ai_paste_clipboard">Paste</string>
-    <string name="ai_key_required_hint">Paste your key above, or tap Try Offline Preview below.</string>
+    <string name="ai_key_required_hint">Paste your Google AI Studio Authorization key above, or close to stay on offline True Color.</string>
     <string name="ai_model_label">Advanced model</string>
     <string name="ai_get_free_key">Get free key</string>
     <string name="ai_save_key">Save &amp; enable AI</string>

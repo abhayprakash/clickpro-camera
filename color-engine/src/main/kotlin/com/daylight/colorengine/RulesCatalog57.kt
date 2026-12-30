@@ -828,7 +828,7 @@ object RulesCatalog57 {
 
         val doT6Sky = isOn("T6") && !aiHasTopSkyNd && signals.hasSky && stats.nightWeight < 0.45f
         val doL7Night = isOn("L7") && !aiHasTopSkyNd && stats.nightWeight >= 0.40f && signals.upperBandL > 0.44f
-        val doC7Edge = isOn("C7") && signals.edgeMaxBright > 0.10f
+        val doC7Edge = isOn("C7") && signals.edgeMaxBright > 0.18f
         val doL6Face = (isOn("L6") || isOn("P8")) && !aiHasFaceDodge && signals.hasPortrait &&
             signals.faceBox != null && signals.faceLumaDeficitStops >= 0.45f
         val doD3BgQuiet = isOn("D3") && (signals.hasPortrait || (stats.subjectConfidence >= 0.65f && stats.nightWeight < 0.35f))
@@ -868,7 +868,7 @@ object RulesCatalog57 {
             doD6Sharp = doD6Sharp,
             guardSpec = guardSpec,
             d6Gain = if (clarityActive) 0.18f else 0.34f,
-            c7BurnAmt = 0.028f * (1f - 0.50f * stats.nightWeight),
+            c7BurnAmt = 0.018f * (1f - 0.50f * stats.nightWeight),
             signals = signals,
             skinField = stats.skinField,
             hasSkinField = stats.skinField.coverageFraction >= 0.015f,

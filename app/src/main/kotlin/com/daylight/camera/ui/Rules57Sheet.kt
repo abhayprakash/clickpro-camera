@@ -336,53 +336,26 @@ fun Rules57Sheet(
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(DaylightPalette.WarmGold)
+                            .clickable(enabled = !isReprocessing, role = Role.Button) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                if (hasApiKey) onRunAiLive() else onOpenAiSetup()
+                            }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        // Always-available zero-key offline preview!
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(DaylightPalette.DarkroomSurface)
-                                .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
-                                .clickable(enabled = !isReprocessing, role = Role.Button) {
-                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                    onRunAiPreview()
-                                }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.review_ai_try_offline),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = DaylightPalette.SoftWhite,
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(DaylightPalette.WarmGold)
-                                .clickable(enabled = !isReprocessing, role = Role.Button) {
-                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                    if (hasApiKey) onRunAiLive() else onOpenAiSetup()
-                                }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = stringResource(
-                                    if (hasApiKey) R.string.review_ai_run_live else R.string.review_ai_add_key,
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = DaylightPalette.PureBlack,
-                            )
-                        }
+                        Text(
+                            text = stringResource(
+                                if (hasApiKey) R.string.review_ai_run_live else R.string.review_ai_add_key,
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DaylightPalette.PureBlack,
+                        )
                     }
                 }
             }

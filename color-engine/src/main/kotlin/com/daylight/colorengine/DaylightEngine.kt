@@ -252,8 +252,12 @@ internal object DaylightPipeline {
             KeystoneEstimate()
         }
 
+        // Fast sampled true monochrome (B&W) check so B&W photos never pick up color casts
+        val isMonochrome = detectMonochrome(image)
+        val isFogLike = !isMonochrome && stats.p50L > 0.52f && (stats.p99L - stats.p1L) < 0.48f
+
         // Stage 1 (M3): Atmospheric Partial Chromatic Adaptation (White Balance)
-        val wbActive = isOn57("W1") || isOn57("W2")
+        val wbActive = !isMonochrome && (isOn57("W1") || isOn57("W2"))
         val wb = if (wbActive) {
             AtmosphericWhiteBalance.computeGains(stats, lookParams)
         } else {
@@ -269,7 +273,8 @@ internal object DaylightPipeline {
         )
 
         val vigStrength = if (separationStage.isEnabled && isOn57("D2")) {
-            SubjectSeparation.vignetteStrengthForScene(stats.subjectConfidence, stats.nightWeight)
+            val baseVig = SubjectSeparation.vignetteStrengthForScene(stats.subjectConfidence, stats.nightWeight)
+            if (isFogLike) baseVig * 0.25f else baseVig
         } else {
             0f
         }
@@ -507,6 +512,10 @@ internal object DaylightPipeline {
                             scratch = scratch,
                         )
 
+                        if (isMonochrome) {
+                            scratch.a = 0f
+                            scratch.b = 0f
+                        }
                         dstArgb[idx] = alpha or GamutMap.gamutMapOklabToRgb24(scratch.l, scratch.a, scratch.b, steps = 6)
                         idx++
                     }
@@ -856,6 +865,41 @@ internal object DaylightPipeline {
         }
 
         return list
+    }
+
+    /**
+     * Fast sampled check for true black-and-white / grayscale photos (~1024 samples, <0.1 ms).
+     * Returns true when mean RGB channel spread < 2.2 and < 1.5% of samples have noticeable color.
+     */
+    private fun detectMonochrome(image: RgbImage): Boolean {
+        val px = image.argb
+        val n = px.size
+        if (n < 4096) return false
+        val step = kotlin.math.max(1, n / 1024)
+        var samples = 0
+        var chromatic = 0
+        var sumDiff = 0L
+        var minL = 255
+        var maxL = 0
+        var i = 0
+        while (i < n) {
+            val p = px[i]
+            val r = (p ushr 16) and 0xFF
+            val g = (p ushr 8) and 0xFF
+            val b = p and 0xFF
+            val hi = kotlin.math.max(r, kotlin.math.max(g, b))
+            val lo = kotlin.math.min(r, kotlin.math.min(g, b))
+            if (lo < minL) minL = lo
+            if (hi > maxL) maxL = hi
+            val d = hi - lo
+            sumDiff += d
+            if (d > 10) chromatic++
+            samples++
+            i += step
+        }
+        val meanDiff = sumDiff.toFloat() / samples.toFloat()
+        val chromaFrac = chromatic.toFloat() / samples.toFloat()
+        return (maxL - minL) >= 40 && meanDiff < 2.2f && chromaFrac < 0.015f
     }
 
     private fun round3(v: Float): Float = kotlin.math.round(v * 1000f) / 1000f
