@@ -214,7 +214,7 @@ fun GuidanceOverlay(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
-                .padding(top = 20.dp),
+                .padding(top = 64.dp),
         ) {
             visibleCue?.let { cue ->
                 Box(

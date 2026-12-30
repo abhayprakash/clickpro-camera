@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -96,6 +97,7 @@ fun LookStrip(
             val labelText = stringResource(lookStringRes(look))
             Box(
                 modifier = Modifier
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .background(
                         if (isSelected) DaylightPalette.PureWhite.copy(alpha = 0.12f)
@@ -107,8 +109,8 @@ fun LookStrip(
                     .clickable(role = Role.Tab, onClickLabel = labelText) {
                         if (!isSelected) {
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            onSelectLook(look)
                         }
+                        onSelectLook(look)
                     }
                     .padding(
                         horizontal = DaylightLayoutSpec.LOOK_CHIP_HORIZONTAL_PADDING_DP.dp,

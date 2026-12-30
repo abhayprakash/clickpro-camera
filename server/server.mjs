@@ -138,7 +138,13 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+  let url;
+  try {
+    url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+  } catch {
+    sendJson(res, 400, { error: "Invalid request URL." });
+    return;
+  }
 
   if (req.method === "GET" && url.pathname === "/healthz") {
     sendJson(res, 200, { ok: true, configured: Boolean(GEMINI_API_KEY) });
@@ -246,6 +252,13 @@ const server = http.createServer(async (req, res) => {
         // Refund unused reserve on non-billed 4xx/5xx errors
         if (upstream.status >= 400) {
           spentUsd = Math.max(0, spentUsd - PREFLIGHT_RESERVE_USD);
+        }
+        if (upstream.status === 402) {
+          sendJson(res, 402, {
+            error: "AI Second Opinion is temporarily unavailable. ClickPro continues to work offline with all 57 rules.",
+            creditsDepleted: true,
+          });
+          return;
         }
         sendJson(res, upstream.status, {
           error: `Gemini error (HTTP ${upstream.status}): ${sanitizeErrorText(text)}`,

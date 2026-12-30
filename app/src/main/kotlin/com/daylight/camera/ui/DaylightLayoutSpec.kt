@@ -19,15 +19,17 @@ object DaylightLayoutSpec {
     const val COLOR_RICH_GLASS_SCRIM: Int = 0xB8000000.toInt()
 
     // Viewfinder bottom dock
-    const val SHUTTER_TOUCH_DP: Float = 80f
-    const val SHUTTER_RING_DP: Float = 76f
+    const val SHUTTER_TOUCH_DP: Float = 76f
+    const val SHUTTER_RING_DP: Float = 72f
     const val SHUTTER_RING_STROKE_DP: Float = 3f
-    const val SHUTTER_DISC_DP: Float = 62f
+    const val SHUTTER_DISC_DP: Float = 58f
     const val THUMBNAIL_DP: Float = 52f
     const val THUMBNAIL_RADIUS_DP: Float = 14f
     const val FLIP_BUTTON_DP: Float = 48f
-    const val DOCK_HORIZONTAL_PADDING_DP: Float = 32f
-    const val DOCK_BOTTOM_PADDING_DP: Float = 28f
+    const val DOCK_HORIZONTAL_PADDING_DP: Float = 24f
+    const val DOCK_BOTTOM_PADDING_DP: Float = 10f
+    const val ZOOM_DOT_DP: Float = 32f
+    const val MODE_STRIP_HEIGHT_DP: Float = 26f
 
     // Slim 3-Look bar
     const val LOOK_BAR_BOTTOM_GAP_DP: Float = 18f

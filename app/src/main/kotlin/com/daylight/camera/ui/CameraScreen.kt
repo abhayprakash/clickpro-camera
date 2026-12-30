@@ -36,6 +36,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -87,8 +88,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -107,6 +111,7 @@ import com.daylight.camera.guidance.GuidanceInput
 import com.daylight.camera.guidance.GuidanceOutput
 import com.daylight.camera.guidance.HorizonSensorTracker
 import com.daylight.camera.ui.theme.DaylightPalette
+import com.daylight.colorengine.Look
 import com.daylight.colorengine.PreviewAnalysis
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -133,6 +138,7 @@ fun CameraScreen(
     val latestZoom by rememberUpdatedState(uiState.zoomRatio)
     val latestMinZoom by rememberUpdatedState(uiState.minZoomRatio)
     val latestMaxZoom by rememberUpdatedState(uiState.maxZoomRatio)
+    val latestIsRecording by rememberUpdatedState(uiState.isRecordingVideo)
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -161,6 +167,7 @@ fun CameraScreen(
     var viewfinderSize by remember { mutableStateOf(IntSize.Zero) }
     var zoomPillVisible by remember { mutableStateOf(false) }
     var zoomPillToken by remember { mutableLongStateOf(0L) }
+    var isLookPickerOpen by remember { mutableStateOf(false) }
 
     var glRenderer by remember { mutableStateOf<DaylightGlRenderer?>(null) }
     var glSurfaceView by remember { mutableStateOf<GLSurfaceView?>(null) }
@@ -207,6 +214,7 @@ fun CameraScreen(
     ) { /* If denied, CameraController gracefully records silent video */ }
 
     val triggerPrimaryCapture: () -> Unit = {
+        isLookPickerOpen = false
         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         if (uiState.captureMode == CaptureMode.VIDEO) {
             if (uiState.isRecordingVideo) {
@@ -428,7 +436,7 @@ fun CameraScreen(
                                 if (abs(totalDx) > touchSlopPx || abs(totalDy) > touchSlopPx) {
                                     movedBeyondTap = true
                                 }
-                                if (!swipedLook && abs(totalDx) > abs(totalDy) * 1.2f) {
+                                if (!latestIsRecording && !swipedLook && abs(totalDx) > abs(totalDy) * 1.2f) {
                                     val nextLook = LookNavigationMath.resolveSwipe(
                                         current = latestLook,
                                         totalDragX = totalDx,
@@ -445,11 +453,15 @@ fun CameraScreen(
                         }
 
                         if (!movedBeyondTap && !usedMultiTouch && viewfinderSize.width > 0 && viewfinderSize.height > 0) {
-                            val nx = downPos.x / viewfinderSize.width.toFloat()
-                            val ny = downPos.y / viewfinderSize.height.toFloat()
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            cameraController.tapToFocusAndMeter(nx, ny)
-                            viewModel.onFocusTapped(nx, ny)
+                            if (isLookPickerOpen) {
+                                isLookPickerOpen = false
+                            } else {
+                                val nx = downPos.x / viewfinderSize.width.toFloat()
+                                val ny = downPos.y / viewfinderSize.height.toFloat()
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                cameraController.tapToFocusAndMeter(nx, ny)
+                                viewModel.onFocusTapped(nx, ny)
+                            }
                         }
                     } finally {
                         isViewfinderGesturing = false
@@ -470,7 +482,8 @@ fun CameraScreen(
             suppressCueForError = uiState.errorMessageRes != null ||
                 uiState.statusMessageRes != null ||
                 !uiState.statusMessageText.isNullOrBlank() ||
-                zoomPillVisible,
+                zoomPillVisible ||
+                isLookPickerOpen,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -500,7 +513,7 @@ fun CameraScreen(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .statusBarsPadding()
-                    .padding(top = 12.dp, start = 14.dp),
+                    .padding(top = 12.dp, start = 11.dp),
             )
         }
 
@@ -546,7 +559,60 @@ fun CameraScreen(
                 .padding(end = DaylightLayoutSpec.BRILLIANCE_END_PADDING_DP.dp),
         )
 
-        // Live recording elapsed timer pill (shown strictly while recording video).
+        // Top-center slot: red recording timer while recording, zoom readout while pinching,
+        // else a quiet LookChip matching Flash & Import height (expands LookStrip on tap).
+        val bannerText = when {
+            uiState.errorMessageRes != null -> stringResource(uiState.errorMessageRes!!)
+            !uiState.statusMessageText.isNullOrBlank() -> uiState.statusMessageText
+            uiState.statusMessageRes != null -> stringResource(uiState.statusMessageRes!!)
+            else -> null
+        }
+
+        LaunchedEffect(uiState.isRecordingVideo, uiState.isReviewOpen, bannerText, zoomPillVisible) {
+            if (uiState.isRecordingVideo || uiState.isReviewOpen || bannerText != null || zoomPillVisible) {
+                isLookPickerOpen = false
+            }
+        }
+
+        AnimatedVisibility(
+            visible = !uiState.isRecordingVideo && !zoomPillVisible,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(120)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 12.dp, start = 80.dp, end = 92.dp),
+        ) {
+            LookChip(
+                selectedLook = uiState.selectedLook,
+                expanded = isLookPickerOpen && bannerText == null && !zoomPillVisible,
+                onClick = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    isLookPickerOpen = !isLookPickerOpen
+                },
+            )
+        }
+
+        // Expandable 3-Look bar shown strictly on demand below the top bar.
+        AnimatedVisibility(
+            visible = isLookPickerOpen && !uiState.isRecordingVideo && bannerText == null && !zoomPillVisible,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(120)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 64.dp),
+        ) {
+            LookStrip(
+                selectedLook = uiState.selectedLook,
+                onSelectLook = { look ->
+                    viewModel.onSelectLook(look)
+                    isLookPickerOpen = false
+                },
+            )
+        }
+
+        // Live recording elapsed timer pill (48dp wrapper matches Flash/LookChip/Import center).
         AnimatedVisibility(
             visible = uiState.isRecordingVideo,
             enter = fadeIn(tween(150)),
@@ -554,35 +620,41 @@ fun CameraScreen(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
-                .padding(top = 18.dp),
+                .padding(top = 12.dp),
         ) {
             val mins = uiState.recordingDurationSeconds / 60L
             val secs = uiState.recordingDurationSeconds % 60L
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(DaylightPalette.RichGlassScrim)
-                    .border(1.dp, Color(0xFFFF3B30).copy(alpha = 0.7f), RoundedCornerShape(999.dp))
-                    .semantics { liveRegion = LiveRegionMode.Polite }
-                    .padding(horizontal = 14.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Box(
+                modifier = Modifier.heightIn(min = 48.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(
+                Row(
                     modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFFFF3B30)),
-                )
-                Text(
-                    text = String.format(Locale.US, "%02d:%02d", mins, secs),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = DaylightPalette.PureWhite,
-                )
+                        .heightIn(min = 38.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(DaylightPalette.RichGlassScrim)
+                        .border(1.dp, Color(0xFFFF3B30).copy(alpha = 0.7f), RoundedCornerShape(999.dp))
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFFF3B30)),
+                    )
+                    Text(
+                        text = String.format(Locale.US, "%02d:%02d", mins, secs),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = DaylightPalette.PureWhite,
+                    )
+                }
             }
         }
 
-        // Smoked-glass zoom readout shown ONLY while pinching (auto-fades 1.5s after release).
+        // Smoked-glass zoom readout shown ONLY while pinching (48dp wrapper prevents 5dp jump).
         AnimatedVisibility(
             visible = zoomPillVisible && !uiState.isRecordingVideo,
             enter = fadeIn(tween(120)),
@@ -590,30 +662,31 @@ fun CameraScreen(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
-                .padding(top = 18.dp),
+                .padding(top = 12.dp),
         ) {
             Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(DaylightPalette.RichGlassScrim)
-                    .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.heightIn(min = 48.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = String.format(Locale.US, "%.1f×", uiState.zoomRatio),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = DaylightPalette.WarmGold,
-                )
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 38.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(DaylightPalette.RichGlassScrim)
+                        .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = String.format(Locale.US, "%.1f×", uiState.zoomRatio),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DaylightPalette.WarmGold,
+                    )
+                }
             }
         }
 
         // Gentle error/status capsule with TalkBack liveRegion and tap-to-dismiss.
-        val bannerText = when {
-            uiState.errorMessageRes != null -> stringResource(uiState.errorMessageRes!!)
-            !uiState.statusMessageText.isNullOrBlank() -> uiState.statusMessageText
-            uiState.statusMessageRes != null -> stringResource(uiState.statusMessageRes!!)
-            else -> null
-        }
         AnimatedVisibility(
             visible = bannerText != null,
             enter = fadeIn(tween(180)),
@@ -621,7 +694,7 @@ fun CameraScreen(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
-                .padding(top = 60.dp, start = 24.dp, end = 24.dp),
+                .padding(top = 64.dp, start = 24.dp, end = 24.dp),
         ) {
             bannerText?.let { msg ->
                 Box(
@@ -645,7 +718,8 @@ fun CameraScreen(
             }
         }
 
-        // Bottom minimalist chrome: optional 1×/2× chips + 3-Look strip + Thumbnail/+Import | Shutter | Flip.
+        // Bottom minimalist chrome (zero stacked pill bars):
+        // Optional floating 1× / 2× circles + Thumbnail | Shutter | Flip + quiet text-only PHOTO / VIDEO strip.
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -655,7 +729,7 @@ fun CameraScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (uiState.maxZoomRatio >= 2f) {
-                QuickZoomChips(
+                QuickZoomDots(
                     currentZoom = uiState.zoomRatio,
                     onSelectZoom = { target ->
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -664,47 +738,17 @@ fun CameraScreen(
                         zoomPillToken = System.nanoTime()
                     },
                 )
-                Spacer(modifier = Modifier.height(10.dp))
-            }
-
-            if (!uiState.isRecordingVideo) {
-                LookStrip(
-                    selectedLook = uiState.selectedLook,
-                    onSelectLook = viewModel::onSelectLook,
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-            }
-
-            if (!uiState.isRecordingVideo) {
-                CaptureModePill(
-                    mode = uiState.captureMode,
-                    onSelectMode = { nextMode ->
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        if (nextMode == CaptureMode.VIDEO) {
-                            val hasAudio = ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.RECORD_AUDIO,
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (!hasAudio) {
-                                audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            }
-                        }
-                        viewModel.onSelectCaptureMode(nextMode)
-                    },
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-            } else {
-                Spacer(modifier = Modifier.height(DaylightLayoutSpec.LOOK_BAR_BOTTOM_GAP_DP.dp))
             }
 
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
+                    .padding(horizontal = DaylightLayoutSpec.DOCK_HORIZONTAL_PADDING_DP.dp),
             ) {
-                if (!uiState.isRecordingVideo && uiState.lastThumbnail != null && !uiState.lastThumbnail!!.isRecycled) {
+                val lastThumb = uiState.lastThumbnail
+                if (!uiState.isRecordingVideo && lastThumb != null && !lastThumb.isRecycled) {
                     LastPhotoThumbnail(
-                        thumbnail = uiState.lastThumbnail,
+                        thumbnail = lastThumb,
                         isProcessing = uiState.pendingCaptures > 0 || uiState.isImportingPhoto,
                         onOpenReview = viewModel::onOpenReview,
                         onPickExternalPhoto = {
@@ -725,7 +769,10 @@ fun CameraScreen(
                     captureMode = uiState.captureMode,
                     isRecording = uiState.isRecordingVideo,
                     onPressChanged = { pressed -> isShutterPressed = pressed },
-                    onCapture = triggerPrimaryCapture,
+                    onCapture = {
+                        isLookPickerOpen = false
+                        triggerPrimaryCapture()
+                    },
                     modifier = Modifier.align(Alignment.Center),
                 )
 
@@ -745,12 +792,96 @@ fun CameraScreen(
                     )
                 }
             }
+
+            AnimatedVisibility(
+                visible = !uiState.isRecordingVideo,
+                enter = fadeIn(tween(140)),
+                exit = fadeOut(tween(120)),
+            ) {
+                CaptureModeTextStrip(
+                    mode = uiState.captureMode,
+                    onSelectMode = { nextMode ->
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        isLookPickerOpen = false
+                        if (nextMode == CaptureMode.VIDEO) {
+                            val hasAudio = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO,
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (!hasAudio) {
+                                audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        }
+                        viewModel.onSelectCaptureMode(nextMode)
+                    },
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun QuickZoomChips(
+private fun LookChip(
+    selectedLook: Look,
+    expanded: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val label = stringResource(
+        when (selectedLook) {
+            Look.TRUE_BRIGHT -> R.string.look_true_bright
+            Look.GOLDEN -> R.string.look_golden
+            Look.CRISP -> R.string.look_crisp
+        },
+    )
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clickable(role = Role.Button, onClickLabel = label, onClick = onClick)
+            .semantics {
+                contentDescription = label
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            modifier = Modifier
+                .heightIn(min = 38.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(DaylightPalette.RichGlassScrim)
+                .border(
+                    width = 1.dp,
+                    color = if (expanded) DaylightPalette.WarmGoldSoft else DaylightPalette.HairlineWhite,
+                    shape = RoundedCornerShape(999.dp),
+                )
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(DaylightPalette.WarmGold),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = DaylightPalette.PureWhite,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 120.dp),
+            )
+            Text(
+                text = if (expanded) "▴" else "▾",
+                style = MaterialTheme.typography.labelSmall,
+                color = DaylightPalette.LookUnselectedWhite,
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickZoomDots(
     currentZoom: Float,
     onSelectZoom: (Float) -> Unit,
     modifier: Modifier = Modifier,
@@ -758,35 +889,43 @@ private fun QuickZoomChips(
     val zoomCd = stringResource(R.string.cd_zoom_preset)
     val presets = listOf(1f to "1×", 2f to "2×")
     Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(DaylightPalette.RichGlassScrim)
-            .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
-            .padding(horizontal = 4.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         presets.forEach { (ratio, label) ->
             val selected = abs(currentZoom - ratio) < 0.25f
             Box(
                 modifier = Modifier
-                    .size(width = 48.dp, height = 48.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
-                    .background(if (selected) DaylightPalette.PureWhite.copy(alpha = 0.16f) else DaylightPalette.PureBlack.copy(alpha = 0f))
                     .clickable(role = Role.Button, onClickLabel = "$zoomCd $label") {
                         onSelectZoom(ratio)
                     }
                     .semantics {
                         contentDescription = "$zoomCd $label"
-                        stateDescription = if (selected) label else ""
+                        this.selected = selected
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (selected) DaylightPalette.WarmGold else DaylightPalette.LookUnselectedWhite,
-                )
+                Box(
+                    modifier = Modifier
+                        .size(DaylightLayoutSpec.ZOOM_DOT_DP.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (selected) DaylightPalette.RichGlassScrim
+                            else DaylightPalette.PureBlack.copy(alpha = 0.36f),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        ),
+                        color = if (selected) DaylightPalette.WarmGold else DaylightPalette.LookUnselectedWhite,
+                    )
+                }
             }
         }
     }
@@ -878,19 +1017,14 @@ private fun FocusReticleOverlay(
 }
 
 @Composable
-private fun CaptureModePill(
+private fun CaptureModeTextStrip(
     mode: CaptureMode,
     onSelectMode: (CaptureMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .background(DaylightPalette.RichGlassScrim)
-            .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
-            .padding(horizontal = 4.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = modifier.heightIn(min = DaylightLayoutSpec.MODE_STRIP_HEIGHT_DP.dp),
+        horizontalArrangement = Arrangement.spacedBy(24.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val items = listOf(
@@ -899,20 +1033,35 @@ private fun CaptureModePill(
         )
         items.forEach { (itemMode, label) ->
             val selected = mode == itemMode
-            Box(
+            Column(
                 modifier = Modifier
-                    .heightIn(min = 40.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(if (selected) DaylightPalette.PureWhite.copy(alpha = 0.16f) else Color.Transparent)
-                    .clickable(role = Role.RadioButton) { onSelectMode(itemMode) }
-                    .semantics { contentDescription = label }
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center,
+                    .widthIn(min = 56.dp)
+                    .heightIn(min = 48.dp)
+                    .selectable(
+                        selected = selected,
+                        role = Role.RadioButton,
+                        onClick = { onSelectMode(itemMode) },
+                    )
+                    .semantics {
+                        contentDescription = label
+                    }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
             ) {
                 Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge,
+                    text = label.uppercase(Locale.US),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    ),
                     color = if (selected) DaylightPalette.WarmGold else DaylightPalette.LookUnselectedWhite,
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Box(
+                    modifier = Modifier
+                        .size(3.dp)
+                        .clip(CircleShape)
+                        .background(if (selected) DaylightPalette.WarmGold else Color.Transparent),
                 )
             }
         }

@@ -143,9 +143,10 @@ class GeminiPhotoDirectorClient(
             }
             return when (statusCode) {
                 401, 403 -> "Gemini key rejected ($statusCode)$detailSuffix. Create a fresh Authorization key in AI Studio (older unrestricted keys are blocked) and wait ~1 minute."
-                429 -> "Gemini free-tier rate limit reached$detailSuffix. Try again shortly — saved with all 57 rules."
+                402 -> "AI Second Opinion is temporarily unavailable. Your photo is safely saved with all 57 rules."
+                429 -> "AI is taking a short break. Try again shortly — your photo is safely saved with all 57 rules."
                 404 -> "Selected Gemini model unavailable on this key$detailSuffix. Try Gemini Helium."
-                else -> "Gemini service error ($statusCode)$detailSuffix. Saved with all 57 rules."
+                else -> "AI Second Opinion couldn't run ($statusCode). Your photo is safely saved with all 57 rules."
             }
         }
     }
