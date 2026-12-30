@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,8 +27,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.daylight.camera.R
 import com.daylight.camera.ui.theme.DaylightPalette
@@ -146,13 +152,45 @@ fun BrillianceControl(
     )
 
     val cd = stringResource(R.string.cd_brilliance)
+    val brighterLabel = stringResource(R.string.a11y_brighter)
+    val darkerLabel = stringResource(R.string.a11y_darker)
+    val resetLabel = stringResource(R.string.a11y_reset_brightness)
+    val levelDesc = when {
+        value > 0.15f -> brighterLabel
+        value < -0.15f -> darkerLabel
+        else -> resetLabel
+    }
 
     Box(
         modifier = modifier
             .width(48.dp)
             .height(trackHeightDp + 32.dp)
+            .systemGestureExclusion()
             .alpha(controlAlpha)
-            .semantics { contentDescription = cd }
+            .semantics {
+                contentDescription = cd
+                role = Role.Button
+                stateDescription = levelDesc
+                customActions = listOf(
+                    CustomAccessibilityAction(brighterLabel) {
+                        val next = (value + 0.25f).coerceIn(BrillianceMath.MIN_VALUE, BrillianceMath.MAX_VALUE)
+                        onValueChange(next)
+                        lastInteractionToken++
+                        true
+                    },
+                    CustomAccessibilityAction(darkerLabel) {
+                        val next = (value - 0.25f).coerceIn(BrillianceMath.MIN_VALUE, BrillianceMath.MAX_VALUE)
+                        onValueChange(next)
+                        lastInteractionToken++
+                        true
+                    },
+                    CustomAccessibilityAction(resetLabel) {
+                        onReset()
+                        lastInteractionToken++
+                        true
+                    },
+                )
+            }
             .pointerInput(onReset) {
                 detectTapGestures(
                     onDoubleTap = {

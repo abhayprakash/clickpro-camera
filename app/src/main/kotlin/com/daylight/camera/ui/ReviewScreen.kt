@@ -5,15 +5,19 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
@@ -31,6 +35,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -38,19 +44,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,13 +73,21 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.daylight.camera.R
+import com.daylight.camera.capture.BeforeAfterShareCard
 import com.daylight.camera.capture.BitmapOrientationDecoder
 import com.daylight.camera.capture.RecentShotRecord
 import com.daylight.camera.capture.RgbImageBridge
@@ -82,10 +96,14 @@ import com.daylight.camera.photos.PhotosLaunchOutcome
 import com.daylight.camera.ui.theme.DaylightPalette
 import com.daylight.colorengine.DaylightEngine
 import com.daylight.colorengine.GooglePhotosControls
+import com.daylight.colorengine.ProcessingMode
 import com.daylight.colorengine.RgbImage
 import com.daylight.colorengine.RuleReport
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.abs
@@ -98,7 +116,9 @@ object BeforeAfterWipeMath {
     const val MIN_FRACTION: Float = 0.04f
     const val MAX_FRACTION: Float = 0.96f
     const val CENTER_FRACTION: Float = 0.50f
+    const val REVEAL_START_FRACTION: Float = 0.24f
     const val CENTER_SNAP_DEAD_ZONE: Float = 0.025f
+    const val HOLD_TO_PEEK_DELAY_MS: Long = 180L
 
     fun clampFraction(fraction: Float): Float = fraction.coerceIn(MIN_FRACTION, MAX_FRACTION)
 
@@ -120,12 +140,13 @@ object BeforeAfterWipeMath {
 }
 
 /**
- * Full-screen Last-Photo Review screen:
- * - Silky 60fps interactive Before/After wipe ("Original" vs "ClickPro") with center 50% haptic
- *   detent + tap-and-hold anywhere to peek full "Original".
- * - Whisper-quiet collapsed "Rules applied" pill (STRICTLY in Review, NEVER on viewfinder).
- * - Google Photos-style "Adjust" drawer pre-populated with ClickPro's automatic recipe.
- * - 1-tap "Edit in Photos" & "Open in Photos" + Share / Delete / Back (all bespoke vector glyphs).
+ * Full-screen Last-Photo Review screen (v1.5.0 Reset):
+ * - Instant parallel bitmap decode + lazy Adjust RGB prep + zero UI `Bitmap.recycle()` crashes.
+ * - One-shot 600ms "The Reveal" auto-wipe (`0.24 -> 0.50`) honoring system animator scale.
+ * - Sacred 60fps Before/After wipe with 180ms hold-to-peek + TalkBack slider actions.
+ * - Focused Review Dock: "What we did", quiet "AI" second opinion, "Adjust", and hero "Share"
+ *   (Share Photo / Share Before-After 4:5 Card / Edit in Google Photos).
+ * - Slim 48dp Recent filmstrip (>1 shot) + 7-second Delete Undo bar + canvas-anchored shimmer.
  */
 @Composable
 fun ReviewScreen(
@@ -139,7 +160,8 @@ fun ReviewScreen(
     recentShots: List<RecentShotRecord> = emptyList(),
     selectedShotId: String? = null,
     isSavingOriginal: Boolean = false,
-    processingMode: com.daylight.colorengine.ProcessingMode = com.daylight.colorengine.ProcessingMode.RULES_57,
+    pendingDeleteShot: RecentShotRecord? = null,
+    processingMode: ProcessingMode = ProcessingMode.RULES_57,
     hasApiKey: Boolean = false,
     disabledRules57: Set<String> = emptySet(),
     aiStrength: Float = 1f,
@@ -153,11 +175,12 @@ fun ReviewScreen(
     onToggleRule57: (String) -> Unit = {},
     onAllRules57On: () -> Unit = {},
     onAiStrengthChange: (Float) -> Unit = {},
-    onSwitchProcessingMode: (com.daylight.colorengine.ProcessingMode, Boolean) -> Unit = { _, _ -> },
+    onSwitchProcessingMode: (ProcessingMode, Boolean) -> Unit = { _, _ -> },
     onOpenAiSetup: () -> Unit = {},
     onPickExternalPhoto: () -> Unit = {},
     onSelectRecentShot: (String) -> Unit = {},
     onSaveOriginal: () -> Unit = {},
+    onUndoDelete: () -> Unit = {},
     onSaveAdjustments: (GooglePhotosControls, () -> Unit) -> Unit,
     onBack: () -> Unit,
     onDelete: () -> Unit,
@@ -166,7 +189,9 @@ fun ReviewScreen(
     val context = LocalContext.current
     val view = LocalView.current
     val density = LocalDensity.current
+    val coroutineScope = rememberCoroutineScope()
 
+    // NOTE: Never call Bitmap.recycle() synchronously on UI bitmaps exposed to Compose Image!
     var processedBitmap by remember(photoUri, photoRevision) { mutableStateOf<Bitmap?>(null) }
     var previewBaseRgb by remember(photoUri, photoRevision) { mutableStateOf<RgbImage?>(null) }
     var adjustedPreviewBitmap by remember(photoUri, photoRevision) { mutableStateOf<Bitmap?>(null) }
@@ -174,6 +199,8 @@ fun ReviewScreen(
 
     var rulesSheetOpen by remember(photoUri) { mutableStateOf(false) }
     var adjustSheetOpen by remember(photoUri) { mutableStateOf(false) }
+    var shareSheetOpen by remember(photoUri) { mutableStateOf(false) }
+    var isCreatingShareCard by remember { mutableStateOf(false) }
     var adjustState by remember(photoUri, photoRevision, autoControls) {
         mutableStateOf(AdjustSessionState(autoControls = autoControls))
     }
@@ -184,6 +211,7 @@ fun ReviewScreen(
     var rawDragFraction by remember(photoUri) { mutableFloatStateOf(BeforeAfterWipeMath.CENTER_FRACTION) }
     var isDraggingWipe by remember { mutableStateOf(false) }
     var isPeekingOriginal by remember { mutableStateOf(false) }
+    var revealPlayedForUri by remember(photoUri) { mutableStateOf(false) }
 
     LaunchedEffect(isSavingAdjustment) {
         adjustState = adjustState.copy(isSaving = isSavingAdjustment)
@@ -191,65 +219,80 @@ fun ReviewScreen(
 
     LaunchedEffect(reviewBannerRes) {
         if (reviewBannerRes != null) {
-            delay(2600L)
+            delay(3200L)
             reviewBannerRes = null
         }
     }
 
+    // Parallel load: processed photo displays IMMEDIATELY while original loads concurrently.
     LaunchedEffect(photoUri, photoRevision, originalSidecarPath) {
-        val loadedProcessed = withContext(Dispatchers.IO) {
-            loadReviewBitmap(context, photoUri, maxPixels = 1_400_000L)
+        coroutineScope {
+            val processedDeferred = async(Dispatchers.IO) {
+                loadReviewBitmap(context, photoUri, maxPixels = 1_400_000L)
+            }
+            val originalDeferred = async(Dispatchers.IO) {
+                loadOriginalSidecarBitmap(originalSidecarPath)
+            }
+            processedBitmap = processedDeferred.await()
+            originalBitmap = originalDeferred.await()
         }
-        val baseRgb = loadedProcessed?.let { bmp ->
-            withContext(Dispatchers.Default) { RgbImageBridge.toRgbImage(bmp) }
+    }
+
+    // Lazy previewBaseRgb: build ONLY when user opens Adjust (saves RAM & speeds Review open!).
+    LaunchedEffect(adjustSheetOpen, processedBitmap) {
+        val bmp = processedBitmap ?: return@LaunchedEffect
+        if (adjustSheetOpen && previewBaseRgb == null && !bmp.isRecycled) {
+            previewBaseRgb = withContext(Dispatchers.Default) {
+                RgbImageBridge.toRgbImage(bmp)
+            }
         }
-        val loadedOriginal = withContext(Dispatchers.IO) {
-            loadOriginalSidecarBitmap(originalSidecarPath)
+    }
+
+    // "The Reveal" one-shot smooth 600ms auto-wipe (0.24 -> 0.50) honoring animator duration scale.
+    LaunchedEffect(photoUri, originalBitmap != null) {
+        if (originalBitmap != null && !revealPlayedForUri && !isDraggingWipe) {
+            revealPlayedForUri = true
+            val animScale = runCatching {
+                Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+            }.getOrDefault(1f)
+            if (animScale > 0f) {
+                val revealAnim = Animatable(BeforeAfterWipeMath.REVEAL_START_FRACTION)
+                wipeFraction = BeforeAfterWipeMath.REVEAL_START_FRACTION
+                revealAnim.animateTo(
+                    targetValue = BeforeAfterWipeMath.CENTER_FRACTION,
+                    animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+                ) {
+                    if (!isDraggingWipe) {
+                        wipeFraction = value
+                        rawDragFraction = value
+                    }
+                }
+            }
         }
-        processedBitmap = loadedProcessed
-        previewBaseRgb = baseRgb
-        originalBitmap = loadedOriginal
     }
 
     LaunchedEffect(adjustState.userDelta, previewBaseRgb) {
         val base = previewBaseRgb ?: return@LaunchedEffect
         val delta = adjustState.userDelta
         if (delta.isZero()) {
-            val prev = adjustedPreviewBitmap
             adjustedPreviewBitmap = null
-            prev?.recycle()
             return@LaunchedEffect
         }
-        val nextBitmap = withContext(Dispatchers.Default) {
+        adjustedPreviewBitmap = withContext(Dispatchers.Default) {
             val adjustedRgb = DaylightEngine.applyControlDelta(base, delta)
             RgbImageBridge.toBitmap(adjustedRgb)
-        }
-        val prev = adjustedPreviewBitmap
-        adjustedPreviewBitmap = nextBitmap
-        if (prev != null && prev !== nextBitmap) {
-            prev.recycle()
-        }
-    }
-
-    DisposableEffect(photoUri, photoRevision, originalSidecarPath) {
-        onDispose {
-            adjustedPreviewBitmap?.recycle()
-            adjustedPreviewBitmap = null
-            processedBitmap?.recycle()
-            processedBitmap = null
-            originalBitmap?.recycle()
-            originalBitmap = null
-            previewBaseRgb = null
         }
     }
 
     val displayProcessed = adjustedPreviewBitmap ?: processedBitmap ?: fallbackThumbnail
+    val anySheetOpen = adjustSheetOpen || rulesSheetOpen || shareSheetOpen
     val canCompare = displayProcessed != null &&
         !displayProcessed.isRecycled &&
         originalBitmap != null &&
         !originalBitmap!!.isRecycled &&
-        !adjustSheetOpen &&
-        !rulesSheetOpen
+        !anySheetOpen
+
+    val isBusy = isReprocessing || isImportingPhoto || isCreatingShareCard
 
     val effectiveFraction by animateFloatAsState(
         targetValue = if (isPeekingOriginal) 1f else wipeFraction,
@@ -257,24 +300,75 @@ fun ReviewScreen(
         label = "wipeFraction",
     )
 
+    val leftTagAlpha by animateFloatAsState(
+        targetValue = if (isPeekingOriginal || effectiveFraction > 0.18f) 0.92f else 0f,
+        animationSpec = tween(durationMillis = 160),
+        label = "leftTagAlpha",
+    )
+    val rightTagAlpha by animateFloatAsState(
+        targetValue = if (!isPeekingOriginal && effectiveFraction < 0.82f) 0.92f else 0f,
+        animationSpec = tween(durationMillis = 160),
+        label = "rightTagAlpha",
+    )
+
+    val photoDimAlpha by animateFloatAsState(
+        targetValue = if (isBusy) 0.60f else 1f,
+        animationSpec = tween(durationMillis = 200),
+        label = "busyDimAlpha",
+    )
+
     val compareCd = stringResource(R.string.cd_compare_divider)
+    val showOrigLabel = stringResource(R.string.a11y_show_original)
+    val showClickProLabel = stringResource(R.string.a11y_show_clickpro)
+    val centerSplitLabel = stringResource(R.string.a11y_center_split)
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(DaylightPalette.PureBlack)
+            .semantics { isTraversalGroup = true }
             .onSizeChanged { containerSize = it },
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .semantics { if (canCompare) contentDescription = compareCd }
+                .alpha(photoDimAlpha)
+                .semantics {
+                    if (canCompare) {
+                        contentDescription = compareCd
+                        role = Role.Button
+                        customActions = listOf(
+                            CustomAccessibilityAction(showOrigLabel) {
+                                wipeFraction = BeforeAfterWipeMath.MAX_FRACTION
+                                rawDragFraction = wipeFraction
+                                true
+                            },
+                            CustomAccessibilityAction(showClickProLabel) {
+                                wipeFraction = BeforeAfterWipeMath.MIN_FRACTION
+                                rawDragFraction = wipeFraction
+                                true
+                            },
+                            CustomAccessibilityAction(centerSplitLabel) {
+                                wipeFraction = BeforeAfterWipeMath.CENTER_FRACTION
+                                rawDragFraction = wipeFraction
+                                true
+                            },
+                        )
+                    }
+                }
                 .pointerInput(canCompare) {
                     if (!canCompare) return@pointerInput
                     detectTapGestures(
                         onPress = {
-                            isPeekingOriginal = true
+                            // 180ms hold delay prevents accidental Original flash when starting a horizontal wipe drag!
+                            val holdJob = coroutineScope.launch {
+                                delay(BeforeAfterWipeMath.HOLD_TO_PEEK_DELAY_MS)
+                                if (!isDraggingWipe) {
+                                    isPeekingOriginal = true
+                                }
+                            }
                             tryAwaitRelease()
+                            holdJob.cancel()
                             isPeekingOriginal = false
                         },
                     )
@@ -339,7 +433,13 @@ fun ReviewScreen(
                         val lineTop = 108.dp.toPx().coerceAtMost(size.height * 0.25f)
                         val lineBottom = (size.height - 140.dp.toPx()).coerceAtLeast(size.height * 0.72f)
                         drawLine(
-                            color = DaylightPalette.PureWhite.copy(alpha = 0.78f),
+                            color = DaylightPalette.PureBlack.copy(alpha = 0.40f),
+                            start = Offset(lineX, lineTop),
+                            end = Offset(lineX, lineBottom),
+                            strokeWidth = 3.5.dp.toPx(),
+                        )
+                        drawLine(
+                            color = DaylightPalette.PureWhite.copy(alpha = 0.85f),
                             start = Offset(lineX, lineTop),
                             end = Offset(lineX, lineBottom),
                             strokeWidth = 1.5.dp.toPx(),
@@ -362,7 +462,7 @@ fun ReviewScreen(
                             .background(DaylightPalette.ScrimDark)
                             .border(
                                 width = if (isDraggingWipe) 1.5.dp else 1.dp,
-                                color = if (isDraggingWipe) DaylightPalette.WarmGold else DaylightPalette.PureWhite.copy(alpha = 0.75f),
+                                color = if (isDraggingWipe) DaylightPalette.WarmGold else DaylightPalette.PureWhite.copy(alpha = 0.78f),
                                 shape = CircleShape,
                             ),
                         contentAlignment = Alignment.Center,
@@ -397,13 +497,10 @@ fun ReviewScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val leftAlpha = if (isPeekingOriginal || effectiveFraction > 0.18f) 0.92f else 0f
-                    val rightAlpha = if (!isPeekingOriginal && effectiveFraction < 0.82f) 0.92f else 0f
-
                     WipeSideTag(
                         text = stringResource(R.string.review_original),
                         highlighted = isPeekingOriginal,
-                        modifier = Modifier.alpha(leftAlpha),
+                        modifier = Modifier.alpha(leftTagAlpha),
                     )
                     WipeSideTag(
                         text = if (report?.usedAiDarkroom == true) {
@@ -412,22 +509,63 @@ fun ReviewScreen(
                             stringResource(R.string.review_clickpro)
                         },
                         highlighted = true,
-                        modifier = Modifier.alpha(rightAlpha),
+                        modifier = Modifier.alpha(rightTagAlpha),
                     )
                 }
             }
         }
 
-        // Minimal floating top controls: Back | Open in Photos + Share + Delete.
+        // Canvas-anchored warm-gold shimmer progress badge while AI / Apply / Share Card runs.
+        AnimatedVisibility(
+            visible = isBusy,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier.align(Alignment.Center),
+        ) {
+            val shimmer = rememberInfiniteTransition(label = "busyPulse")
+            val pulseAlpha by shimmer.animateFloat(
+                initialValue = 0.65f,
+                targetValue = 1.0f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 720),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "busyPulseAlpha",
+            )
+            val loadingText = when {
+                isCreatingShareCard -> stringResource(R.string.share_creating_card)
+                isImportingPhoto -> stringResource(R.string.review_importing_photo)
+                else -> stringResource(reprocessingMessageRes ?: R.string.review_reprocessing)
+            }
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(DaylightPalette.DarkroomSurface.copy(alpha = 0.94f))
+                    .border(1.dp, DaylightPalette.WarmGold.copy(alpha = pulseAlpha), RoundedCornerShape(999.dp))
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                SparkleGlyph(
+                    tint = DaylightPalette.WarmGold.copy(alpha = pulseAlpha),
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = loadingText,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = DaylightPalette.PureWhite,
+                )
+            }
+        }
+
+        // Minimal floating 48dp top controls: Back | Import + Open in Photos + Delete (7s Undo).
         Row(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(
-                    horizontal = DaylightLayoutSpec.REVIEW_TOP_HORIZONTAL_PADDING_DP.dp,
-                    vertical = DaylightLayoutSpec.REVIEW_TOP_VERTICAL_PADDING_DP.dp,
-                ),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -437,6 +575,7 @@ fun ReviewScreen(
                     when {
                         adjustSheetOpen -> adjustSheetOpen = false
                         rulesSheetOpen -> rulesSheetOpen = false
+                        shareSheetOpen -> shareSheetOpen = false
                         else -> onBack()
                     }
                 },
@@ -445,7 +584,7 @@ fun ReviewScreen(
             }
 
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ReviewIconButton(
@@ -475,16 +614,6 @@ fun ReviewScreen(
                 }
 
                 ReviewIconButton(
-                    contentDescription = stringResource(R.string.cd_share),
-                    onClick = {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        sharePhoto(context, photoUri)
-                    },
-                ) {
-                    ShareGlyph(modifier = Modifier.size(19.dp))
-                }
-
-                ReviewIconButton(
                     contentDescription = stringResource(R.string.cd_delete),
                     onClick = {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -496,16 +625,20 @@ fun ReviewScreen(
             }
         }
 
+        // Persist errors >= 6.5 s (or tap to dismiss); status banners 3.2 s.
         LaunchedEffect(errorMessageRes, statusMessageText, statusMessageRes) {
-            if (errorMessageRes != null || !statusMessageText.isNullOrBlank() || statusMessageRes != null) {
+            if (errorMessageRes != null) {
+                delay(6500L)
+                onDismissBanner()
+            } else if (!statusMessageText.isNullOrBlank() || statusMessageRes != null) {
                 delay(3200L)
                 onDismissBanner()
             }
         }
 
+        // 7-second Delete Undo banner OR calm status/error capsule.
         val activeBannerText: String? = when {
-            isImportingPhoto -> stringResource(R.string.review_importing_photo)
-            isReprocessing -> stringResource(reprocessingMessageRes ?: R.string.review_reprocessing)
+            isBusy -> null
             errorMessageRes != null -> stringResource(errorMessageRes)
             !statusMessageText.isNullOrBlank() -> statusMessageText
             statusMessageRes != null -> stringResource(statusMessageRes)
@@ -514,24 +647,64 @@ fun ReviewScreen(
         }
 
         AnimatedVisibility(
-            visible = activeBannerText != null,
+            visible = pendingDeleteShot != null || activeBannerText != null,
             enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(240)),
+            exit = fadeOut(tween(220)),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
-                .padding(top = 72.dp, start = 24.dp, end = 24.dp),
+                .padding(top = 68.dp, start = 20.dp, end = 20.dp),
         ) {
-            activeBannerText?.let { banner ->
+            if (pendingDeleteShot != null) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(DaylightPalette.DarkroomSurface.copy(alpha = 0.96f))
+                        .border(1.dp, DaylightPalette.WarmGoldSoft, RoundedCornerShape(999.dp))
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .padding(start = 18.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.delete_undo_banner),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = DaylightPalette.SoftWhite,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 44.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(DaylightPalette.WarmGold)
+                            .clickable(role = Role.Button) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                onUndoDelete()
+                            }
+                            .padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.delete_undo_action),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = DaylightPalette.PureBlack,
+                        )
+                    }
+                }
+            } else if (activeBannerText != null) {
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
                         .background(DaylightPalette.RichGlassScrim)
                         .border(1.dp, DaylightPalette.WarmGoldSoft, RoundedCornerShape(999.dp))
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .clickable(role = Role.Button) {
+                            reviewBannerRes = null
+                            onDismissBanner()
+                        }
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                 ) {
                     Text(
-                        text = banner,
+                        text = activeBannerText,
                         style = MaterialTheme.typography.labelLarge,
                         color = DaylightPalette.SoftWhite,
                     )
@@ -539,18 +712,19 @@ fun ReviewScreen(
             }
         }
 
+        // Focused Review Bottom Dock (all buttons >= 48dp touch height!):
+        // Row 1: "What we did" + subtle "✦ AI" second opinion
+        // Row 2: "Adjust" + warm-gold hero "Share" (Photo / Before-After Card / Edit in Photos)
+        // Row 3: Slim 48dp Recent filmstrip (only when >1 shot)
         AnimatedVisibility(
-            visible = !adjustSheetOpen && !rulesSheetOpen,
+            visible = !anySheetOpen,
             enter = fadeIn(tween(180)),
             exit = fadeOut(tween(140)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(
-                    horizontal = 24.dp,
-                    vertical = DaylightLayoutSpec.REVIEW_PILL_BOTTOM_PADDING_DP.dp,
-                ),
+                .padding(horizontal = 20.dp, vertical = 18.dp),
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -560,31 +734,65 @@ fun ReviewScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    ProcessingModeTogglePill(
-                        mode = if (report?.usedAiDarkroom == true) {
-                            com.daylight.colorengine.ProcessingMode.AI_DARKROOM
-                        } else {
-                            processingMode
-                        },
-                        hasApiKey = hasApiKey,
-                        onSelectMode = { nextMode ->
-                            if (nextMode == com.daylight.colorengine.ProcessingMode.AI_DARKROOM && !hasApiKey) {
-                                onOpenAiSetup()
-                            } else {
-                                onSwitchProcessingMode(nextMode, false)
+                    Row(
+                        modifier = Modifier
+                            .heightIn(min = 44.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(DaylightPalette.DarkroomSurface.copy(alpha = 0.92f))
+                            .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
+                            .clickable(role = Role.Button) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                rulesSheetOpen = true
                             }
-                        },
-                        onConfigureAi = onOpenAiSetup,
-                    )
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        SparkleGlyph(tint = DaylightPalette.WarmGold, modifier = Modifier.size(13.dp))
+                        Text(
+                            text = stringResource(R.string.review_what_we_did),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = DaylightPalette.SoftWhite,
+                        )
+                        ChevronGlyph(pointingUp = true, modifier = Modifier.size(14.dp))
+                    }
 
-                    RulesAppliedPill(
-                        report = report,
-                        expanded = false,
-                        onToggle = {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            rulesSheetOpen = true
-                        },
-                    )
+                    // Quiet secondary AI Second Opinion pill (opens helpful zero-brick-wall sheet if no key)
+                    val isAiActive = report?.usedAiDarkroom == true
+                    Row(
+                        modifier = Modifier
+                            .heightIn(min = 44.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(
+                                if (isAiActive) DaylightPalette.WarmGoldSoft.copy(alpha = 0.24f)
+                                else DaylightPalette.DarkroomSurface.copy(alpha = 0.92f),
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = if (isAiActive) DaylightPalette.WarmGold else DaylightPalette.HairlineWhite,
+                                shape = RoundedCornerShape(999.dp),
+                            )
+                            .clickable(enabled = !isBusy, role = Role.Button) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                if (isAiActive) {
+                                    onSwitchProcessingMode(ProcessingMode.RULES_57, false)
+                                } else if (hasApiKey) {
+                                    onSwitchProcessingMode(ProcessingMode.AI_DARKROOM, false)
+                                } else {
+                                    onOpenAiSetup()
+                                }
+                            }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        SparkleGlyph(tint = DaylightPalette.WarmGold, modifier = Modifier.size(13.dp))
+                        Text(
+                            text = stringResource(R.string.mode_ai),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (isAiActive) DaylightPalette.WarmGold else DaylightPalette.SoftWhite,
+                        )
+                    }
                 }
 
                 Row(
@@ -593,6 +801,7 @@ fun ReviewScreen(
                 ) {
                     Row(
                         modifier = Modifier
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .background(DaylightPalette.DarkroomSurface.copy(alpha = 0.92f))
                             .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
@@ -601,7 +810,7 @@ fun ReviewScreen(
                                 rulesSheetOpen = false
                                 adjustSheetOpen = true
                             }
-                            .padding(horizontal = 18.dp, vertical = 11.dp),
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -613,37 +822,29 @@ fun ReviewScreen(
                         )
                     }
 
+                    // Primary hero CTA: Share (keeps ClickPro the star; offers Photo, Before/After Card, or Edit in Photos)
                     Row(
                         modifier = Modifier
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .background(DaylightPalette.WarmGold)
-                            .clickable(role = Role.Button) {
+                            .clickable(enabled = !isBusy, role = Role.Button) {
                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                when (GooglePhotosBridge.launchEditInGooglePhotos(context, photoUri)) {
-                                    PhotosLaunchOutcome.OPENED_GOOGLE_PHOTOS -> Unit
-                                    PhotosLaunchOutcome.OPENED_FALLBACK_APP ->
-                                        reviewBannerRes = R.string.info_photos_fallback
-                                    PhotosLaunchOutcome.NO_APP_AVAILABLE ->
-                                        reviewBannerRes = R.string.error_no_editor
-                                }
+                                shareSheetOpen = true
                             }
-                            .padding(horizontal = 20.dp, vertical = 11.dp),
+                            .padding(horizontal = 24.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        SparkleGlyph(
-                            tint = DaylightPalette.PureBlack,
-                            modifier = Modifier.size(15.dp),
-                        )
+                        ShareGlyph(tint = DaylightPalette.PureBlack, modifier = Modifier.size(16.dp))
                         Text(
-                            text = stringResource(R.string.review_edit_in_photos),
+                            text = stringResource(R.string.review_share),
                             style = MaterialTheme.typography.labelLarge,
                             color = DaylightPalette.PureBlack,
                         )
                     }
                 }
 
-                // Slim whisper-quiet Recent filmstrip (~48dp thumbnails) — shown ONLY when > 1 shot exists.
                 if (recentShots.size > 1) {
                     RecentShotsFilmstrip(
                         shots = recentShots,
@@ -655,6 +856,25 @@ fun ReviewScreen(
                     )
                 }
             }
+        }
+
+        // Dimmed tap-to-dismiss scrim behind Review bottom sheets (also isolates modal focus).
+        AnimatedVisibility(
+            visible = anySheetOpen,
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(160)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(DaylightPalette.PureBlack.copy(alpha = 0.56f))
+                    .clickable(role = Role.Button, onClickLabel = stringResource(R.string.cd_close)) {
+                        adjustSheetOpen = false
+                        rulesSheetOpen = false
+                        shareSheetOpen = false
+                    },
+            )
         }
 
         AnimatedVisibility(
@@ -677,13 +897,14 @@ fun ReviewScreen(
                 onAll57On = onAllRules57On,
                 onAiStrengthChange = onAiStrengthChange,
                 onRunRules57 = {
-                    onSwitchProcessingMode(com.daylight.colorengine.ProcessingMode.RULES_57, false)
+                    onSwitchProcessingMode(ProcessingMode.RULES_57, false)
                 },
                 onRunAiLive = {
-                    onSwitchProcessingMode(com.daylight.colorengine.ProcessingMode.AI_DARKROOM, false)
+                    onSwitchProcessingMode(ProcessingMode.AI_DARKROOM, false)
                 },
                 onRunAiPreview = {
-                    onSwitchProcessingMode(com.daylight.colorengine.ProcessingMode.AI_DARKROOM, true)
+                    rulesSheetOpen = false
+                    onSwitchProcessingMode(ProcessingMode.AI_DARKROOM, true)
                 },
                 onOpenAiSetup = onOpenAiSetup,
                 onClose = { rulesSheetOpen = false },
@@ -716,6 +937,157 @@ fun ReviewScreen(
                 onClose = { adjustSheetOpen = false },
             )
         }
+
+        // Clean Share / Export choice sheet: Share Photo, Share Before/After 4:5 Card, Edit in Google Photos.
+        AnimatedVisibility(
+            visible = shareSheetOpen,
+            enter = slideInVertically(tween(220)) { it } + fadeIn(tween(180)),
+            exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(150)),
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            ShareOptionsSheet(
+                hasBeforeAfterOriginal = originalBitmap != null && displayProcessed != null,
+                onSharePhoto = {
+                    shareSheetOpen = false
+                    sharePhoto(context, photoUri)
+                },
+                onShareBeforeAfter = {
+                    val orig = originalBitmap
+                    val proc = displayProcessed
+                    shareSheetOpen = false
+                    if (orig != null && proc != null && !orig.isRecycled && !proc.isRecycled) {
+                        isCreatingShareCard = true
+                        coroutineScope.launch {
+                            val cardUri = withContext(Dispatchers.Default) {
+                                runCatching { BeforeAfterShareCard.renderAndShareUri(context, orig, proc) }.getOrNull()
+                            }
+                            isCreatingShareCard = false
+                            if (cardUri != null) {
+                                sharePhoto(context, cardUri)
+                            } else {
+                                reviewBannerRes = R.string.error_save_failed
+                            }
+                        }
+                    }
+                },
+                onEditInGooglePhotos = {
+                    shareSheetOpen = false
+                    when (GooglePhotosBridge.launchEditInGooglePhotos(context, photoUri)) {
+                        PhotosLaunchOutcome.OPENED_GOOGLE_PHOTOS -> Unit
+                        PhotosLaunchOutcome.OPENED_FALLBACK_APP ->
+                            reviewBannerRes = R.string.info_photos_fallback
+                        PhotosLaunchOutcome.NO_APP_AVAILABLE ->
+                            reviewBannerRes = R.string.error_no_editor
+                    }
+                },
+                onClose = { shareSheetOpen = false },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShareOptionsSheet(
+    hasBeforeAfterOriginal: Boolean,
+    onSharePhoto: () -> Unit,
+    onShareBeforeAfter: () -> Unit,
+    onEditInGooglePhotos: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val closeCd = stringResource(R.string.cd_close)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+            .background(DaylightPalette.DarkroomSurface.copy(alpha = 0.98f))
+            .border(
+                width = 1.dp,
+                color = DaylightPalette.HairlineWhite,
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            )
+            .semantics { isTraversalGroup = true }
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.review_share),
+                style = MaterialTheme.typography.titleMedium,
+                color = DaylightPalette.PureWhite,
+            )
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, onClickLabel = closeCd, onClick = onClose)
+                    .semantics { contentDescription = closeCd },
+                contentAlignment = Alignment.Center,
+            ) {
+                CloseGlyph(tint = DaylightPalette.SoftWhite, modifier = Modifier.size(18.dp))
+            }
+        }
+
+        // 1. Share finished photo
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(DaylightPalette.WarmGold)
+                .clickable(role = Role.Button, onClick = onSharePhoto)
+                .padding(horizontal = 20.dp, vertical = 13.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = stringResource(R.string.share_option_photo),
+                style = MaterialTheme.typography.labelLarge,
+                color = DaylightPalette.PureBlack,
+            )
+        }
+
+        // 2. Viral 4:5 Before / After split card (offline, zero cloud)
+        if (hasBeforeAfterOriginal) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(DaylightPalette.DarkroomElevated)
+                    .border(1.dp, DaylightPalette.WarmGoldSoft, RoundedCornerShape(999.dp))
+                    .clickable(role = Role.Button, onClick = onShareBeforeAfter)
+                    .padding(horizontal = 20.dp, vertical = 13.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = stringResource(R.string.share_option_before_after),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = DaylightPalette.PureWhite,
+                )
+            }
+        }
+
+        // 3. Secondary handoff: Edit in Google Photos
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
+                .clickable(role = Role.Button, onClick = onEditInGooglePhotos)
+                .padding(horizontal = 20.dp, vertical = 13.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = stringResource(R.string.review_edit_in_photos),
+                style = MaterialTheme.typography.labelLarge,
+                color = DaylightPalette.SoftWhite,
+            )
+        }
     }
 }
 
@@ -728,7 +1100,7 @@ private fun WipeSideTag(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(DaylightPalette.ScrimDark)
+            .background(DaylightPalette.RichGlassScrim)
             .border(
                 width = 1.dp,
                 color = if (highlighted) DaylightPalette.WarmGoldSoft else DaylightPalette.HairlineWhite,
@@ -745,97 +1117,6 @@ private fun WipeSideTag(
 }
 
 @Composable
-private fun RulesAppliedPill(
-    report: RuleReport?,
-    expanded: Boolean,
-    onToggle: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val labels = remember(report) {
-        report?.rules
-            ?.map { it.label.trim() }
-            ?.filter { it.isNotEmpty() }
-            ?.distinct()
-            .orEmpty()
-    }
-
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(22.dp))
-            .background(DaylightPalette.DarkroomSurface.copy(alpha = 0.92f))
-            .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(22.dp))
-            .clickable(role = Role.Button, onClick = onToggle)
-            .animateContentSize(animationSpec = tween(durationMillis = 220))
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            SparkleGlyph(
-                tint = DaylightPalette.WarmGold,
-                modifier = Modifier.size(14.dp),
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            val s57 = report?.summary57
-            Text(
-                text = if (s57 != null) {
-                    "${s57.appliedCount}/57 rules"
-                } else {
-                    stringResource(R.string.review_rules_applied)
-                },
-                style = MaterialTheme.typography.labelLarge,
-                color = DaylightPalette.SoftWhite,
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            ChevronGlyph(
-                pointingUp = !expanded,
-                tint = DaylightPalette.MutedWhite,
-                modifier = Modifier.size(14.dp),
-            )
-        }
-
-        AnimatedVisibility(
-            visible = expanded,
-            enter = fadeIn(tween(180)) + expandVertically(tween(200)),
-            exit = fadeOut(tween(140)) + shrinkVertically(tween(180)),
-        ) {
-            Column(
-                modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                horizontalAlignment = Alignment.Start,
-            ) {
-                if (labels.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.review_captured_naturally),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = DaylightPalette.MutedWhite,
-                    )
-                } else {
-                    labels.forEach { ruleLabel ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(5.dp)
-                                    .clip(CircleShape)
-                                    .background(DaylightPalette.WarmGold),
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = ruleLabel,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = DaylightPalette.PureWhite,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun ReviewIconButton(
     contentDescription: String,
     onClick: () -> Unit,
@@ -843,18 +1124,26 @@ private fun ReviewIconButton(
 ) {
     Box(
         modifier = Modifier
-            .size(DaylightLayoutSpec.REVIEW_ICON_DP.dp)
+            .size(48.dp)
             .clip(CircleShape)
-            .background(DaylightPalette.ScrimDark)
-            .border(1.dp, DaylightPalette.HairlineWhite, CircleShape)
             .clickable(
                 role = Role.Button,
                 onClickLabel = contentDescription,
                 onClick = onClick,
-            ),
+            )
+            .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center,
     ) {
-        content()
+        Box(
+            modifier = Modifier
+                .size(42.dp)
+                .clip(CircleShape)
+                .background(DaylightPalette.ScrimDark)
+                .border(1.dp, DaylightPalette.HairlineWhite, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            content()
+        }
     }
 }
 
@@ -871,7 +1160,7 @@ private fun sharePhoto(context: Context, photoUri: Uri) {
     runCatching { context.startActivity(chooser) }
 }
 
-private fun loadReviewBitmap(context: Context, uri: Uri, maxPixels: Long = 4_000_000L): Bitmap? {
+private fun loadReviewBitmap(context: Context, uri: Uri, maxPixels: Long = 1_400_000L): Bitmap? {
     return runCatching {
         context.contentResolver.openInputStream(uri)?.use { stream ->
             val bytes = stream.readBytes()
@@ -916,9 +1205,11 @@ private fun RecentShotsFilmstrip(
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         contentPadding = PaddingValues(horizontal = 4.dp),
     ) {
-        items(shots, key = { it.id }) { record ->
+        itemsIndexed(shots, key = { _, rec -> rec.id }) { index, record ->
             RecentShotThumb(
                 record = record,
+                indexOneBased = index + 1,
+                totalCount = shots.size,
                 isSelected = record.id == selectedShotId,
                 onClick = { onSelectShot(record.id) },
             )
@@ -929,11 +1220,14 @@ private fun RecentShotsFilmstrip(
 @Composable
 private fun RecentShotThumb(
     record: RecentShotRecord,
+    indexOneBased: Int,
+    totalCount: Int,
     isSelected: Boolean,
     onClick: () -> Unit,
 ) {
     val context = LocalContext.current
-    val cd = stringResource(R.string.cd_recent_shot)
+    val baseLabel = stringResource(R.string.cd_recent_shot)
+    val thumbCd = "$baseLabel $indexOneBased of $totalCount"
     var thumbBitmap by remember(record.id, record.revision, record.thumbnailPath) {
         mutableStateOf<Bitmap?>(null)
     }
@@ -941,13 +1235,6 @@ private fun RecentShotThumb(
     LaunchedEffect(record.id, record.revision, record.thumbnailPath, record.contentUri) {
         thumbBitmap = withContext(Dispatchers.IO) {
             loadFilmstripThumbBitmap(context, record)
-        }
-    }
-
-    DisposableEffect(record.id, record.revision, record.thumbnailPath) {
-        onDispose {
-            thumbBitmap?.recycle()
-            thumbBitmap = null
         }
     }
 
@@ -964,22 +1251,25 @@ private fun RecentShotThumb(
             )
             .clickable(
                 role = Role.Button,
-                onClickLabel = cd,
+                onClickLabel = thumbCd,
                 onClick = onClick,
-            ),
+            )
+            .semantics {
+                contentDescription = thumbCd
+                stateDescription = if (isSelected) "selected" else ""
+            },
         contentAlignment = Alignment.Center,
     ) {
         val bmp = thumbBitmap
         if (bmp != null && !bmp.isRecycled) {
             Image(
                 bitmap = bmp.asImageBitmap(),
-                contentDescription = cd,
+                contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
         }
 
-        // Microscopic warm-gold corner dot when AI Darkroom or manual sliders were applied.
         if (record.hasDistinctStyleDot) {
             Box(
                 modifier = Modifier

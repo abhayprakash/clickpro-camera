@@ -6,6 +6,7 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -34,23 +36,27 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.daylight.camera.R
+import com.daylight.camera.data.AiPreferencesCodec
 import com.daylight.camera.ui.theme.DaylightPalette
 import com.daylight.colorengine.AiDirectorProtocol
 import com.daylight.colorengine.ProcessingMode
 
 /**
- * Whisper-quiet darkroom segmented toggle switching between:
- * - `57 Rules` (100% offline deterministic 57-rule photography engine)
- * - `AI` (Gemini Helium Human Darkroom + all 57 photography rules)
+ * Quiet secondary segmented toggle used strictly inside Review (NEVER on the live viewfinder).
  */
 @Composable
 fun ProcessingModeTogglePill(
@@ -66,6 +72,7 @@ fun ProcessingModeTogglePill(
 
     Row(
         modifier = modifier
+            .heightIn(min = 44.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(DaylightPalette.RichGlassScrim)
             .border(
@@ -78,9 +85,10 @@ fun ProcessingModeTogglePill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        // Offline All 57 Rules segment
+        val trueColorLabel = stringResource(R.string.mode_rules_57)
         Box(
             modifier = Modifier
+                .heightIn(min = 38.dp)
                 .clip(RoundedCornerShape(999.dp))
                 .background(if (!isAi) DaylightPalette.DarkroomElevated else DaylightPalette.PureBlack.copy(alpha = 0f))
                 .border(
@@ -88,26 +96,31 @@ fun ProcessingModeTogglePill(
                     color = if (!isAi) DaylightPalette.HairlineWhite else DaylightPalette.PureBlack.copy(alpha = 0f),
                     shape = RoundedCornerShape(999.dp),
                 )
-                .clickable(role = Role.RadioButton) {
+                .clickable(role = Role.RadioButton, onClickLabel = trueColorLabel) {
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     onSelectMode(ProcessingMode.RULES_57)
                 }
-                .padding(horizontal = 10.dp, vertical = 5.dp),
+                .semantics {
+                    contentDescription = trueColorLabel
+                    stateDescription = if (!isAi) trueColorLabel else ""
+                }
+                .padding(horizontal = 12.dp, vertical = 7.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = stringResource(R.string.mode_rules_57),
+                text = trueColorLabel,
                 style = MaterialTheme.typography.labelSmall,
                 color = if (!isAi) DaylightPalette.PureWhite else DaylightPalette.MutedWhite,
             )
         }
 
-        // Gemini Helium AI + 57 Rules segment
+        val aiLabel = stringResource(R.string.mode_ai)
         Row(
             modifier = Modifier
+                .heightIn(min = 38.dp)
                 .clip(RoundedCornerShape(999.dp))
                 .background(if (isAi) DaylightPalette.WarmGold else DaylightPalette.PureBlack.copy(alpha = 0f))
-                .clickable(role = Role.RadioButton) {
+                .clickable(role = Role.RadioButton, onClickLabel = aiLabel) {
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     if (isAi) {
                         onConfigureAi()
@@ -115,7 +128,11 @@ fun ProcessingModeTogglePill(
                         onSelectMode(ProcessingMode.AI_DARKROOM)
                     }
                 }
-                .padding(horizontal = 10.dp, vertical = 5.dp),
+                .semantics {
+                    contentDescription = aiLabel
+                    stateDescription = if (isAi) aiLabel else ""
+                }
+                .padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -124,7 +141,7 @@ fun ProcessingModeTogglePill(
                 modifier = Modifier.size(11.dp),
             )
             Text(
-                text = stringResource(R.string.mode_ai),
+                text = aiLabel,
                 style = MaterialTheme.typography.labelSmall,
                 color = if (isAi) DaylightPalette.PureBlack else DaylightPalette.SoftWhite,
             )
@@ -141,8 +158,11 @@ fun ProcessingModeTogglePill(
 }
 
 /**
- * Clean on-device Gemini AI setup sheet: lets the user save their free Gemini API key locally,
- * choose Gemini Helium (default) or another Gemini vision model, or stay offline on 57 Rules.
+ * Calm, welcoming optional AI Second Opinion sheet:
+ * - Zero brick wall: prominently offers 1-tap "Try Offline Preview" with zero key needed.
+ * - Optional free Google AI Studio BYOK with 1-tap Paste from clipboard, Show/Hide eye toggle,
+ *   plain "Free in Google AI Studio · No credit card" reassurance, and paid models tucked behind
+ *   a collapsed "Advanced model" drawer.
  */
 @Composable
 fun AiSetupSheet(
@@ -152,13 +172,20 @@ fun AiSetupSheet(
     onClearKey: () -> Unit,
     onUseRulesOffline: () -> Unit,
     onDismiss: () -> Unit,
+    onTryOfflinePreview: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
+
     var apiKeyText by remember(currentApiKey) { mutableStateOf(currentApiKey) }
     var selectedModel by remember(currentModel) { mutableStateOf(currentModel) }
+    var showKeyPlaintext by remember { mutableStateOf(false) }
+    var showAdvancedModels by remember { mutableStateOf(false) }
     var showEmptyKeyHint by remember { mutableStateOf(false) }
+    val closeCd = stringResource(R.string.cd_close)
 
     Column(
         modifier = modifier
@@ -170,12 +197,42 @@ fun AiSetupSheet(
                 color = DaylightPalette.WarmGoldSoft,
                 shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
             )
+            .semantics { isTraversalGroup = true }
             .navigationBarsPadding()
             .imePadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 18.dp),
+            .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // Drag-to-dismiss grab handle (48dp touch area)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(24.dp)
+                .pointerInput(onDismiss) {
+                    var dragY = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { dragY = 0f },
+                        onVerticalDrag = { _, dy ->
+                            dragY += dy
+                            if (dragY > 84f) {
+                                onDismiss()
+                            }
+                        },
+                    )
+                }
+                .clickable(role = Role.Button, onClickLabel = closeCd, onClick = onDismiss),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(DaylightPalette.HairlineWhite),
+            )
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -192,15 +249,16 @@ fun AiSetupSheet(
                     color = DaylightPalette.PureWhite,
                 )
             }
-            Text(
-                text = "✕",
-                style = MaterialTheme.typography.titleMedium,
-                color = DaylightPalette.MutedWhite,
+            Box(
                 modifier = Modifier
+                    .size(48.dp)
                     .clip(CircleShape)
-                    .clickable(role = Role.Button, onClick = onDismiss)
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
-            )
+                    .clickable(role = Role.Button, onClickLabel = closeCd, onClick = onDismiss)
+                    .semantics { contentDescription = closeCd },
+                contentAlignment = Alignment.Center,
+            ) {
+                CloseGlyph(tint = DaylightPalette.SoftWhite, modifier = Modifier.size(18.dp))
+            }
         }
 
         Text(
@@ -209,29 +267,77 @@ fun AiSetupSheet(
             color = DaylightPalette.SoftWhite,
         )
 
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Instant zero-key local preview CTA so users NEVER hit a brick wall!
+        if (onTryOfflinePreview != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(DaylightPalette.WarmGold)
+                    .clickable(role = Role.Button) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onTryOfflinePreview()
+                    }
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = stringResource(R.string.review_ai_try_offline),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = DaylightPalette.PureBlack,
+                )
+            }
+        }
+
+        // Optional free Google AI Studio BYOK section
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(DaylightPalette.DarkroomElevated.copy(alpha = 0.72f))
+                .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(16.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = stringResource(R.string.ai_key_label),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = DaylightPalette.MutedWhite,
-                )
-                Text(
-                    text = stringResource(R.string.ai_get_free_key),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = DaylightPalette.WarmGold,
-                    modifier = Modifier.clickable(role = Role.Button) {
-                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"))
-                        runCatching { context.startActivity(intent) }
-                    },
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.ai_byok_title),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = DaylightPalette.PureWhite,
+                    )
+                    Text(
+                        text = stringResource(R.string.ai_free_note),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DaylightPalette.WarmGold,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(role = Role.Button) {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"))
+                            runCatching { context.startActivity(intent) }
+                        }
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = stringResource(R.string.ai_get_free_key),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DaylightPalette.WarmGold,
+                    )
+                }
             }
 
-            Box(
+            // Input row with 1-tap Paste from clipboard + 48dp Show/Hide Eye toggle
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
@@ -241,27 +347,71 @@ fun AiSetupSheet(
                         color = if (showEmptyKeyHint) DaylightPalette.WarmGold else DaylightPalette.HairlineWhite,
                         shape = RoundedCornerShape(12.dp),
                     )
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(start = 12.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (apiKeyText.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.ai_key_placeholder),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = DaylightPalette.MutedWhite.copy(alpha = 0.6f),
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(vertical = 12.dp),
+                ) {
+                    if (apiKeyText.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.ai_key_placeholder),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = DaylightPalette.MutedWhite.copy(alpha = 0.65f),
+                        )
+                    }
+                    BasicTextField(
+                        value = apiKeyText,
+                        onValueChange = {
+                            apiKeyText = it
+                            if (it.isNotBlank()) showEmptyKeyHint = false
+                        },
+                        singleLine = true,
+                        visualTransformation = if (showKeyPlaintext) VisualTransformation.None else PasswordVisualTransformation(),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = DaylightPalette.PureWhite),
+                        cursorBrush = SolidColor(DaylightPalette.WarmGold),
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                BasicTextField(
-                    value = apiKeyText,
-                    onValueChange = {
-                        apiKeyText = it
-                        if (it.isNotBlank()) showEmptyKeyHint = false
-                    },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = DaylightPalette.PureWhite),
-                    cursorBrush = SolidColor(DaylightPalette.WarmGold),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(role = Role.Button) {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            val rawClip = clipboard.getText()?.text
+                            val detected = AiPreferencesCodec.extractPlausibleApiKey(rawClip) ?: rawClip?.trim()
+                            if (!detected.isNullOrBlank()) {
+                                apiKeyText = detected
+                                showEmptyKeyHint = false
+                            }
+                        }
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = stringResource(R.string.ai_paste_clipboard),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DaylightPalette.WarmGold,
+                    )
+                }
+
+                val eyeCd = stringResource(if (showKeyPlaintext) R.string.cd_hide_key else R.string.cd_show_key)
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable(role = Role.Button, onClickLabel = eyeCd) {
+                            showKeyPlaintext = !showKeyPlaintext
+                        }
+                        .semantics { contentDescription = eyeCd },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    EyeGlyph(visible = showKeyPlaintext, modifier = Modifier.size(18.dp))
+                }
             }
 
             if (showEmptyKeyHint) {
@@ -271,98 +421,119 @@ fun AiSetupSheet(
                     color = DaylightPalette.WarmGold,
                 )
             }
-        }
 
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                text = stringResource(R.string.ai_model_label),
-                style = MaterialTheme.typography.labelSmall,
-                color = DaylightPalette.MutedWhite,
-            )
-            AiDirectorProtocol.SUPPORTED_MODELS.forEach { option ->
-                val active = selectedModel == option.id
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (active) DaylightPalette.DarkroomElevated else DaylightPalette.PureBlack.copy(alpha = 0.5f))
-                        .border(
-                            width = 1.dp,
-                            color = if (active) DaylightPalette.WarmGold else DaylightPalette.HairlineWhite,
-                            shape = RoundedCornerShape(12.dp),
-                        )
-                        .clickable(role = Role.RadioButton) {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            selectedModel = option.id
-                        }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = option.label,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (active) DaylightPalette.WarmGold else DaylightPalette.PureWhite,
-                    )
-                    Text(
-                        text = option.tierNote,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = DaylightPalette.MutedWhite,
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(2.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
+            // Collapsible Advanced model picker (hides paid model codenames by default!)
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(DaylightPalette.WarmGold)
-                    .clickable(role = Role.Button) {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        val trimmed = apiKeyText.trim()
-                        if (trimmed.isEmpty()) {
-                            showEmptyKeyHint = true
-                        } else {
-                            onSave(trimmed, selectedModel)
-                        }
-                    }
-                    .padding(vertical = 12.dp),
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(role = Role.Button) { showAdvancedModels = !showAdvancedModels }
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = stringResource(R.string.ai_save_key),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = DaylightPalette.PureBlack,
+                    text = stringResource(R.string.ai_model_label),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DaylightPalette.MutedWhite,
                 )
+                ChevronGlyph(pointingUp = showAdvancedModels, modifier = Modifier.size(14.dp))
             }
 
-            if (currentApiKey.isNotBlank()) {
+            if (showAdvancedModels) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AiDirectorProtocol.SUPPORTED_MODELS.forEach { option ->
+                        val active = selectedModel == option.id
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (active) DaylightPalette.DarkroomSurface else DaylightPalette.PureBlack.copy(alpha = 0.5f))
+                                .border(
+                                    width = 1.dp,
+                                    color = if (active) DaylightPalette.WarmGold else DaylightPalette.HairlineWhite,
+                                    shape = RoundedCornerShape(12.dp),
+                                )
+                                .clickable(role = Role.RadioButton) {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    selectedModel = option.id
+                                }
+                                .semantics {
+                                    contentDescription = "${option.label}, ${option.tierNote}"
+                                    stateDescription = if (active) option.label else ""
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = option.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (active) DaylightPalette.WarmGold else DaylightPalette.PureWhite,
+                            )
+                            Text(
+                                text = option.tierNote,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DaylightPalette.MutedWhite,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Box(
                     modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(999.dp))
-                        .background(DaylightPalette.DarkroomElevated)
-                        .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
+                        .background(if (onTryOfflinePreview == null) DaylightPalette.WarmGold else DaylightPalette.PureWhite)
                         .clickable(role = Role.Button) {
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            apiKeyText = ""
-                            onClearKey()
+                            val trimmed = apiKeyText.trim()
+                            if (trimmed.isEmpty()) {
+                                showEmptyKeyHint = true
+                            } else {
+                                onSave(trimmed, selectedModel)
+                            }
                         }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(vertical = 12.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = stringResource(R.string.ai_clear_key),
+                        text = stringResource(R.string.ai_save_key),
                         style = MaterialTheme.typography.labelLarge,
-                        color = DaylightPalette.SoftWhite,
+                        color = DaylightPalette.PureBlack,
                     )
+                }
+
+                if (currentApiKey.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(DaylightPalette.DarkroomSurface)
+                            .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
+                            .clickable(role = Role.Button) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                apiKeyText = ""
+                                onClearKey()
+                            }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.ai_clear_key),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = DaylightPalette.SoftWhite,
+                        )
+                    }
                 }
             }
         }
@@ -370,13 +541,14 @@ fun AiSetupSheet(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(999.dp))
                 .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
                 .clickable(role = Role.Button) {
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     onUseRulesOffline()
                 }
-                .padding(vertical = 10.dp),
+                .padding(vertical = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(

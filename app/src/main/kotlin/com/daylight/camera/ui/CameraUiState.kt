@@ -52,10 +52,12 @@ data class CameraUiState(
     val selectedShotId: String? = null,
     val photoRevision: Long = 0L,
     val isSavingOriginal: Boolean = false,
+    val pendingDeleteShot: RecentShotRecord? = null,
     val lastPhotoUri: Uri? = null,
     val lastThumbnail: Bitmap? = null,
     val lastReport: RuleReport? = null,
     val lastAutoControls: GooglePhotosControls = GooglePhotosControls.ZERO,
+    val lastUserAdjustDelta: GooglePhotosControls = GooglePhotosControls.ZERO,
     val lastOriginalSidecarPath: String? = null,
     val lastReportSidecarPath: String? = null,
     val pendingPhotosHandoffUri: Uri? = null,
@@ -384,6 +386,7 @@ object CameraStateReducer {
             photoRevision = target.revision,
             lastOriginalSidecarPath = target.originalSidecarPath,
             lastReportSidecarPath = target.reportSidecarPath,
+            lastUserAdjustDelta = GooglePhotosControls.ZERO,
             lastAiRecipe = null,
             aiStrength = 1f,
             errorMessageRes = null,
@@ -408,6 +411,7 @@ object CameraStateReducer {
                 recentShots = emptyList(),
                 selectedShotId = null,
                 photoRevision = 0L,
+                lastUserAdjustDelta = GooglePhotosControls.ZERO,
             )
         }
         val nextIdx = removedIdx.coerceAtMost(remaining.lastIndex)
@@ -418,11 +422,41 @@ object CameraStateReducer {
             photoRevision = nextShot.revision,
             lastOriginalSidecarPath = nextShot.originalSidecarPath,
             lastReportSidecarPath = nextShot.reportSidecarPath,
+            lastUserAdjustDelta = GooglePhotosControls.ZERO,
             lastAiRecipe = null,
             aiStrength = 1f,
             errorMessageRes = null,
             statusMessageRes = null,
             statusMessageText = null,
         )
+    }
+
+    /**
+     * Stages a shot for 7-second undoable deletion: removes it from the visible filmstrip and
+     * steps smoothly to the adjacent shot while preserving [pendingDeleteShot] for instant Undo.
+     */
+    fun stageDeleteWithUndo(state: CameraUiState, shotId: String): CameraUiState {
+        val target = state.recentShots.firstOrNull { it.id == shotId } ?: return state
+        return removeShotAndStepToAdjacent(state, shotId).copy(
+            pendingDeleteShot = target,
+        )
+    }
+
+    /**
+     * Restores [pendingDeleteShot] back into the filmstrip and re-selects it cleanly.
+     */
+    fun undoPendingDelete(state: CameraUiState): CameraUiState {
+        val pending = state.pendingDeleteShot ?: return state
+        return upsertRecentShot(state, pending, selectRecord = true).copy(
+            pendingDeleteShot = null,
+            isReviewOpen = true,
+            errorMessageRes = null,
+            statusMessageRes = null,
+            statusMessageText = null,
+        )
+    }
+
+    fun clearPendingDelete(state: CameraUiState): CameraUiState {
+        return state.copy(pendingDeleteShot = null)
     }
 }

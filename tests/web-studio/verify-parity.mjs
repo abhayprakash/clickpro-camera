@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { processRgba, applyControlDeltaRgba, LOOKS } from "../../docs/studio-ai/engine/clickpro-engine.js";
+import { processRgba, applyControlDeltaRgba, LOOKS } from "../../docs/studio/engine/clickpro-engine.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../..");

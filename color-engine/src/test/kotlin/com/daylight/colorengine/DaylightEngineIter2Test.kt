@@ -59,11 +59,18 @@ class DaylightEngineIter2Test {
                 beforeMeanC = before.mean_C,
             )
 
-            // 1. PM Visible-Delta Gate: mean_C gain >= +25% and mean ΔE_OK >= 0.040
+            // 1. PM Visible-Delta Gate: daylight >= +25% chroma gain; night 06_ constrained to +12..24% (anti-neon restraint)
+            val minCGain = if (file.name.startsWith("06_")) 12.0f else 25.0f
             assertTrue(
-                after.mean_C_gain_pct >= 25.0f,
-                "${file.name}: mean_C_gain_pct=${after.mean_C_gain_pct}% < +25.0% gate",
+                after.mean_C_gain_pct >= minCGain,
+                "${file.name}: mean_C_gain_pct=${after.mean_C_gain_pct}% < +${minCGain}% gate",
             )
+            if (file.name.startsWith("06_")) {
+                assertTrue(
+                    after.mean_C_gain_pct <= 24.0f,
+                    "06_night_alley: mean_C_gain_pct=${after.mean_C_gain_pct}% exceeded +24.0% night anti-neon cap",
+                )
+            }
             assertTrue(
                 after.mean_delta_e_ok >= 0.040f,
                 "${file.name}: mean_delta_e_ok=${after.mean_delta_e_ok} < 0.040 PM visible-delta gate",

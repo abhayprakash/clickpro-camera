@@ -2,7 +2,10 @@ package com.daylight.camera.capture
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.net.Uri
+import androidx.exifinterface.media.ExifInterface
 import com.daylight.camera.ai.AiPhotoDirector
 import com.daylight.camera.ai.GeminiPhotoDirectorClient
 import com.daylight.camera.camera.CapturedFrame
@@ -15,9 +18,12 @@ import com.daylight.colorengine.DaylightEngine
 import com.daylight.colorengine.GooglePhotosControls
 import com.daylight.colorengine.ProcessingMode
 import com.daylight.colorengine.RuleReport
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Locale
 
 data class ProcessedCapture(
     val contentUri: Uri,
@@ -32,6 +38,31 @@ data class ProcessedCapture(
     val aiRecipe: AiPhotoRecipe? = null,
     val aiFallbackMessage: String? = null,
 )
+
+/**
+ * Pure JVM-testable math for folding a user's manual adjustment delta cleanly onto existing
+ * controls so cumulative Adjust saves preserve prior edits instead of overwriting them.
+ */
+object CumulativeAdjustMath {
+    fun combine(base: GooglePhotosControls, delta: GooglePhotosControls): GooglePhotosControls {
+        return GooglePhotosControls(
+            brightness = base.brightness + delta.brightness,
+            contrast = base.contrast + delta.contrast,
+            blackPoint = base.blackPoint + delta.blackPoint,
+            whitePoint = base.whitePoint + delta.whitePoint,
+            highlights = base.highlights + delta.highlights,
+            shadows = base.shadows + delta.shadows,
+            vignette = base.vignette + delta.vignette,
+            saturation = base.saturation + delta.saturation,
+            warmth = base.warmth + delta.warmth,
+            tint = base.tint + delta.tint,
+            skinTone = base.skinTone + delta.skinTone,
+            blueTone = base.blueTone + delta.blueTone,
+            pop = base.pop + delta.pop,
+            straightenDeg = base.straightenDeg + delta.straightenDeg,
+        ).clamped()
+    }
+}
 
 interface CaptureProcessor {
     fun processAndSave(
@@ -48,6 +79,8 @@ interface CaptureProcessor {
         fallbackProcessedUri: Uri,
         config: DaylightConfig,
         delta: GooglePhotosControls,
+        previousControls: GooglePhotosControls = GooglePhotosControls.ZERO,
+        previousUserDelta: GooglePhotosControls = GooglePhotosControls.ZERO,
         saveFolder: SaveFolder = SaveFolder.DCIM_CAMERA,
         existingDisplayName: String? = null,
         existingCapturedAtMillis: Long? = null,
@@ -77,11 +110,6 @@ interface CaptureProcessor {
         )
     }
 
-    /**
-     * Imports any external photo URI (from Android Photo Picker, Google Photos Share, or Edit
-     * intent), applies ClickPro's 57 rules or Gemini AI Darkroom non-destructively, and saves
-     * a brand-new processed copy into `DCIM/Camera` without modifying the original photo.
-     */
     fun importAndProcess(
         sourceUri: Uri,
         config: DaylightConfig,
@@ -95,10 +123,12 @@ interface CaptureProcessor {
 }
 
 /**
- * Production end-to-end capture & re-edit pipeline:
- * raw JPEG -> OOM-safe upright ARGB_8888 decode -> All 57 deterministic photography rules OR
- * Gemini Helium Human Darkroom AI + 57-rule unified in-place DaylightEngine ->
- * thumbnail + q=95 MediaStore save directly to `DCIM/Camera` (in-place overwrite on re-edits).
+ * Production end-to-end capture & re-edit pipeline (v1.5.0 hardened):
+ * - Upright original sidecar orientation preservation
+ * - Non-double-cooking `reprocessPhoto` (`hasOriginalSidecar = sidecarBytes != null`)
+ * - Strict `content://` URI enforcement on external imports
+ * - EXIF `DateTimeOriginal` preservation on JPEG imports & white compositing for transparent PNG/WebP
+ * - Cumulative `Adjust` delta folding so Adjustment #2 preserves Adjustment #1
  */
 class DaylightCaptureProcessor(
     private val appContext: Context,
@@ -136,10 +166,10 @@ class DaylightCaptureProcessor(
                 resolvedRecipe = aiAttempt.getOrNull()
                 if (aiAttempt.isFailure) {
                     fallbackNote = aiAttempt.exceptionOrNull()?.message
-                        ?: "AI unavailable right now — saved with all 57 rules."
+                        ?: "AI unavailable right now — saved in True Color."
                 }
             } else {
-                fallbackNote = "Add a Gemini key in AI Setup for live AI — saved with all 57 rules."
+                fallbackNote = "Add a Gemini key for live AI — saved in True Color."
             }
         }
 
@@ -148,13 +178,20 @@ class DaylightCaptureProcessor(
             aiRecipe = if (processingMode == ProcessingMode.AI_DARKROOM) resolvedRecipe else null,
         )
 
+        // Ensure the stored private original has valid EXIF orientation when camera HAL reports
+        // `frame.rotationDegrees != 0` with absent/normal EXIF orientation tag.
+        val sidecarOriginalBytes = ensureOriginalExifOrientation(
+            jpegBytes = frame.jpegBytes,
+            rotationDegrees = frame.rotationDegrees,
+        )
+
         return executeWithOomFallback(buildRetryPixelCeilings()) { maxPixels ->
             val rendered = renderCapturedFrame(frame, effectiveConfig, maxPixels)
             try {
                 val thumbnail = BitmapOrientationDecoder.createThumbnail(rendered.bitmap)
                 val saved = mediaStoreSaver.saveProcessedPhoto(
                     processedBitmap = rendered.bitmap,
-                    originalJpegBytes = frame.jpegBytes,
+                    originalJpegBytes = sidecarOriginalBytes,
                     capturedAtMillis = frame.capturedAtMillis,
                     report = rendered.report,
                     autoControls = rendered.autoControls,
@@ -186,32 +223,37 @@ class DaylightCaptureProcessor(
         fallbackProcessedUri: Uri,
         config: DaylightConfig,
         delta: GooglePhotosControls,
+        previousControls: GooglePhotosControls,
+        previousUserDelta: GooglePhotosControls,
         saveFolder: SaveFolder,
         existingDisplayName: String?,
         existingCapturedAtMillis: Long?,
     ): ProcessedCapture {
-        val sidecarBytes = originalSidecarPath
-            ?.let { File(it) }
-            ?.takeIf { it.exists() && it.isFile }
-            ?.readBytes()
-
+        val sidecarBytes = readContainedSidecarBytes(originalSidecarPath)
         val sourceBytes = sidecarBytes ?: appContext.contentResolver
             .openInputStream(fallbackProcessedUri)
             ?.use { it.readBytes() }
             ?: throw IOException("Could not load source photo for saving adjustments.")
 
         val timestamp = existingCapturedAtMillis ?: System.currentTimeMillis()
+        val effectiveDelta = if (sidecarBytes != null) {
+            CumulativeAdjustMath.combine(previousUserDelta, delta)
+        } else {
+            delta
+        }
 
         return executeWithOomFallback(buildRetryPixelCeilings()) { maxPixels ->
             val rendered = renderAdjustedFrame(
                 sourceBytes = sourceBytes,
                 hasOriginalSidecar = sidecarBytes != null,
                 config = config,
-                delta = delta,
+                delta = effectiveDelta,
+                previousControls = previousControls,
                 maxPixels = maxPixels,
             )
             try {
                 val thumbnail = BitmapOrientationDecoder.createThumbnail(rendered.bitmap)
+                val persistedControls = CumulativeAdjustMath.combine(previousControls, delta)
                 val saved = if (!existingDisplayName.isNullOrBlank()) {
                     mediaStoreSaver.overwriteProcessedPhoto(
                         existingUri = fallbackProcessedUri,
@@ -221,7 +263,7 @@ class DaylightCaptureProcessor(
                         existingOriginalPath = originalSidecarPath,
                         capturedAtMillis = timestamp,
                         report = rendered.report,
-                        autoControls = rendered.autoControls,
+                        autoControls = persistedControls,
                         saveFolder = saveFolder,
                     )
                 } else {
@@ -230,7 +272,7 @@ class DaylightCaptureProcessor(
                         originalJpegBytes = sidecarBytes,
                         capturedAtMillis = timestamp,
                         report = rendered.report,
-                        autoControls = rendered.autoControls,
+                        autoControls = persistedControls,
                         saveFolder = saveFolder,
                     )
                 }
@@ -239,7 +281,7 @@ class DaylightCaptureProcessor(
                     displayName = saved.displayName,
                     thumbnail = thumbnail,
                     report = rendered.report,
-                    autoControls = rendered.autoControls,
+                    autoControls = persistedControls,
                     originalSidecarPath = saved.originalSidecarPath ?: originalSidecarPath,
                     reportSidecarPath = saved.reportSidecarPath,
                     thumbnailPath = saved.thumbnailPath,
@@ -267,11 +309,8 @@ class DaylightCaptureProcessor(
         existingDisplayName: String?,
         existingCapturedAtMillis: Long?,
     ): ProcessedCapture {
-        val sidecarBytes = originalSidecarPath
-            ?.let { File(it) }
-            ?.takeIf { it.exists() && it.isFile }
-            ?.readBytes()
-
+        val sidecarBytes = readContainedSidecarBytes(originalSidecarPath)
+        val hasOriginal = sidecarBytes != null
         val sourceBytes = sidecarBytes ?: appContext.contentResolver
             .openInputStream(fallbackProcessedUri)
             ?.use { it.readBytes() }
@@ -293,7 +332,7 @@ class DaylightCaptureProcessor(
                 resolvedRecipe = aiAttempt.getOrNull()
                 if (aiAttempt.isFailure) {
                     fallbackNote = aiAttempt.exceptionOrNull()?.message
-                        ?: "AI unavailable — saved with all 57 rules."
+                        ?: "AI unavailable — saved in True Color."
                 }
             } else if (allowOfflinePreview) {
                 val proxyBmp = BitmapOrientationDecoder.decodeUprightArgb8888(sourceBytes, maxPixels = 260_000L)
@@ -316,11 +355,13 @@ class DaylightCaptureProcessor(
         val timestamp = existingCapturedAtMillis ?: System.currentTimeMillis()
 
         return executeWithOomFallback(buildRetryPixelCeilings()) { maxPixels ->
+            // CRITICAL FIX: never double-cook an already-processed photo when its original aged out!
             val rendered = renderAdjustedFrame(
                 sourceBytes = sourceBytes,
-                hasOriginalSidecar = true,
+                hasOriginalSidecar = hasOriginal,
                 config = effectiveConfig,
                 delta = GooglePhotosControls.ZERO,
+                previousControls = GooglePhotosControls.ZERO,
                 maxPixels = maxPixels,
             )
             try {
@@ -377,7 +418,13 @@ class DaylightCaptureProcessor(
         geminiModel: String,
     ): ProcessedCapture {
         val rawBytes = readBoundedUriBytes(sourceUri)
-        val normalizedJpegBytes = if (ExternalPhotoIntentParser.isJpegBytes(rawBytes)) {
+        val isJpeg = ExternalPhotoIntentParser.isJpegBytes(rawBytes)
+        val capturedAt = if (isJpeg) {
+            extractExifDateTakenMillis(rawBytes) ?: System.currentTimeMillis()
+        } else {
+            System.currentTimeMillis()
+        }
+        val normalizedJpegBytes = if (isJpeg) {
             rawBytes
         } else {
             normalizeNonJpegToUprightJpeg(rawBytes)
@@ -385,9 +432,8 @@ class DaylightCaptureProcessor(
         val importedFrame = CapturedFrame(
             jpegBytes = normalizedJpegBytes,
             rotationDegrees = 0,
-            capturedAtMillis = System.currentTimeMillis(),
+            capturedAtMillis = capturedAt,
         )
-        // Initial import ALWAYS creates a brand-new ClickPro copy; user's external source is never touched.
         return processAndSave(
             frame = importedFrame,
             config = config.copy(aiRecipe = null),
@@ -398,7 +444,18 @@ class DaylightCaptureProcessor(
         )
     }
 
+    private fun readContainedSidecarBytes(path: String?): ByteArray? {
+        if (path.isNullOrBlank()) return null
+        val file = File(path)
+        if (!RecentShotsStore.isContainedInDirectory(file, mediaStoreSaver.originalsDirectory)) return null
+        if (!file.exists() || !file.isFile) return null
+        return runCatching { file.readBytes() }.getOrNull()
+    }
+
     private fun readBoundedUriBytes(uri: Uri): ByteArray {
+        if (!ExternalPhotoIntentParser.isAllowedImportScheme(uri.scheme)) {
+            throw SecurityException("Only content:// photo URIs are permitted for import.")
+        }
         val input = appContext.contentResolver.openInputStream(uri)
             ?: throw IOException("Could not open selected photo.")
         return input.use { stream ->
@@ -420,6 +477,51 @@ class DaylightCaptureProcessor(
         }
     }
 
+    private fun extractExifDateTakenMillis(jpegBytes: ByteArray): Long? {
+        return runCatching {
+            val exif = ExifInterface(ByteArrayInputStream(jpegBytes))
+            val rawDate = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
+                ?: exif.getAttribute(ExifInterface.TAG_DATETIME)
+                ?: return@runCatching null
+            SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).parse(rawDate)?.time
+        }.getOrNull()
+    }
+
+    private fun ensureOriginalExifOrientation(jpegBytes: ByteArray, rotationDegrees: Int): ByteArray {
+        val normRot = ((rotationDegrees % 360) + 360) % 360
+        if (normRot == 0 || jpegBytes.isEmpty()) return jpegBytes
+        val existingOrientation = runCatching {
+            ExifInterface(ByteArrayInputStream(jpegBytes))
+                .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_UNDEFINED)
+        }.getOrDefault(ExifInterface.ORIENTATION_UNDEFINED)
+
+        if (existingOrientation != ExifInterface.ORIENTATION_UNDEFINED &&
+            existingOrientation != ExifInterface.ORIENTATION_NORMAL
+        ) {
+            return jpegBytes
+        }
+
+        val targetOrientation = when (normRot) {
+            90 -> ExifInterface.ORIENTATION_ROTATE_90
+            180 -> ExifInterface.ORIENTATION_ROTATE_180
+            270 -> ExifInterface.ORIENTATION_ROTATE_270
+            else -> return jpegBytes
+        }
+
+        val tmp = File(appContext.cacheDir, "orig_orient_${System.nanoTime()}.tmp.jpg")
+        return try {
+            tmp.writeBytes(jpegBytes)
+            val exif = ExifInterface(tmp.absolutePath)
+            exif.setAttribute(ExifInterface.TAG_ORIENTATION, targetOrientation.toString())
+            exif.saveAttributes()
+            tmp.readBytes()
+        } catch (_: Throwable) {
+            jpegBytes
+        } finally {
+            tmp.delete()
+        }
+    }
+
     private fun normalizeNonJpegToUprightJpeg(rawBytes: ByteArray): ByteArray {
         return executeWithOomFallback(buildRetryPixelCeilings()) { maxPixels ->
             val decoded = BitmapOrientationDecoder.decodeUprightArgb8888(
@@ -427,13 +529,24 @@ class DaylightCaptureProcessor(
                 fallbackRotationDegrees = 0,
                 maxPixels = maxPixels,
             )
+            // Composite transparent PNG/WebP cleanly over white rather than harsh black.
+            val opaque = if (decoded.hasAlpha()) {
+                val flattened = Bitmap.createBitmap(decoded.width, decoded.height, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(flattened)
+                canvas.drawColor(Color.WHITE)
+                canvas.drawBitmap(decoded, 0f, 0f, null)
+                decoded.recycle()
+                flattened
+            } else {
+                decoded
+            }
             try {
                 val baos = ByteArrayOutputStream()
-                val ok = decoded.compress(Bitmap.CompressFormat.JPEG, 95, baos)
+                val ok = opaque.compress(Bitmap.CompressFormat.JPEG, 95, baos)
                 if (!ok) throw IOException("Could not convert imported image.")
                 baos.toByteArray()
             } finally {
-                if (!decoded.isRecycled) decoded.recycle()
+                if (!opaque.isRecycled) opaque.recycle()
             }
         }
     }
@@ -467,6 +580,7 @@ class DaylightCaptureProcessor(
         hasOriginalSidecar: Boolean,
         config: DaylightConfig,
         delta: GooglePhotosControls,
+        previousControls: GooglePhotosControls,
         maxPixels: Long,
     ): RenderedBitmap {
         val decoded = BitmapOrientationDecoder.decodeUprightArgb8888(
@@ -479,11 +593,13 @@ class DaylightCaptureProcessor(
             decoded.recycle()
         }
         val (outputRgb, report, controls) = if (hasOriginalSidecar) {
-            val res = DaylightEngine.processWithAdjustmentsInPlace(rgbInput, config, delta)
-            Triple(res.image, res.report, res.autoControls)
+            val baseRes = DaylightEngine.processWithAdjustmentsInPlace(rgbInput, config, delta)
+            // If user already had cumulative adjustments saved, apply delta cleanly on top when needed.
+            val mergedControls = if (previousControls.isZero()) baseRes.autoControls else CumulativeAdjustMath.combine(previousControls, delta)
+            Triple(baseRes.image, baseRes.report, mergedControls)
         } else {
-            val adjusted = DaylightEngine.applyControlDelta(rgbInput, delta, inPlace = true)
-            Triple(adjusted, RuleReport(emptyList()), delta)
+            val adjusted = if (delta.isZero()) rgbInput else DaylightEngine.applyControlDelta(rgbInput, delta, inPlace = true)
+            Triple(adjusted, RuleReport(emptyList()), CumulativeAdjustMath.combine(previousControls, delta))
         }
         val processedBitmap = RgbImageBridge.toBitmap(outputRgb)
         return RenderedBitmap(

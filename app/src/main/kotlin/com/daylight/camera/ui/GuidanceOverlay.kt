@@ -134,8 +134,24 @@ fun GuidanceOverlay(
                     cap = StrokeCap.Round,
                 )
 
-                // Rotating horizon hairline.
+                // Rotating horizon hairline with subtle dark outer halo for bright skies.
+                val haloColor = DaylightPalette.PureBlack.copy(alpha = animatedLevelAlpha * 0.48f)
+                val haloWidth = strokeWidth + 2.dp.toPx()
                 rotate(degrees = -animatedAngle, pivot = Offset(cx, cy)) {
+                    drawLine(
+                        color = haloColor,
+                        start = Offset(cx - halfLength, cy),
+                        end = Offset(cx - gapHalf, cy),
+                        strokeWidth = haloWidth,
+                        cap = StrokeCap.Round,
+                    )
+                    drawLine(
+                        color = haloColor,
+                        start = Offset(cx + gapHalf, cy),
+                        end = Offset(cx + halfLength, cy),
+                        strokeWidth = haloWidth,
+                        cap = StrokeCap.Round,
+                    )
                     drawLine(
                         color = lineColor,
                         start = Offset(cx - halfLength, cy),
@@ -152,6 +168,11 @@ fun GuidanceOverlay(
                     )
                     if (isGold) {
                         drawCircle(
+                            color = haloColor,
+                            radius = 3.4.dp.toPx(),
+                            center = Offset(cx, cy),
+                        )
+                        drawCircle(
                             color = lineColor,
                             radius = 2.4.dp.toPx(),
                             center = Offset(cx, cy),
@@ -160,10 +181,16 @@ fun GuidanceOverlay(
                 }
             }
 
-            // 3. Single tiny translucent Phi/Thirds power-point ring (never a full grid).
+            // 3. Single tiny translucent Phi/Thirds power-point ring with subtle dark halo.
             if (animatedTargetAlpha > 0.01f) {
                 val px = guidance.powerPoint.target.x * size.width
                 val py = guidance.powerPoint.target.y * size.height
+                drawCircle(
+                    color = DaylightPalette.PureBlack.copy(alpha = animatedTargetAlpha * 0.45f),
+                    radius = 7.dp.toPx(),
+                    center = Offset(px, py),
+                    style = Stroke(width = 3.dp.toPx()),
+                )
                 drawCircle(
                     color = DaylightPalette.WarmGold.copy(alpha = animatedTargetAlpha),
                     radius = 7.dp.toPx(),

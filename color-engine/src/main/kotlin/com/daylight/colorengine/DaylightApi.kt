@@ -78,6 +78,7 @@ data class DaylightConfig @JvmOverloads constructor(
     val applyAiPerspective: Boolean = true,
     val applyAiSpotlight: Boolean = true,
     val applyAiDof: Boolean = true,
+    val applyAutoCompositionCrop: Boolean = false,
 )
 
 /**
@@ -116,6 +117,7 @@ data class RuleReport(
     val aiModel: String? = null,
     val aiAppliedRules: List<AiAppliedRule> = emptyList(),
     val usedAiDarkroom: Boolean = false,
+    val suggestedCrop: CropRect? = null,
 )
 
 /**

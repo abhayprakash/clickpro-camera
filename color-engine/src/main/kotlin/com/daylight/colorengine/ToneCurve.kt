@@ -87,7 +87,7 @@ object ToneCurve {
         val extraDarkPort = highFlarePort * ColorSpace.smoothstep(0.535f, 0.555f, stats.p50L)
         val dayBlackTarget = 0.102f - 0.017f * wFlatHighKey + 0.013f * highFlarePort - 0.043f * extraDarkPort + lowFlareMargin
         val targetL1 = ColorSpace.lerp(dayBlackTarget, 0.090f, wNight)
-        val y0 = ColorSpace.lerp(0.0125f, 0.0122f, wNight)
+        val y0 = ColorSpace.lerp(0.0155f, 0.0165f, wNight)
 
         val k1 = (p1 - 0.005f).coerceIn(0.04f, 0.33f)
         val k2 = k1 + ColorSpace.lerp(0.028f, 0.021f, extraDarkPort)
@@ -186,7 +186,7 @@ object ToneCurve {
         val maxYK4Top = yTopDes - 0.375f * (k5 - k4)
         val shoulderPull = 0.020f * (1f - ColorSpace.smoothstep(0.012f, 0.042f, hiBoost)) *
             (1f - 0.85f * wFlatHighKey) * (1f - 0.80f * wNight)
-        val yK4Des = (k4 + hiBoost + 0.018f * wNight + 0.047f * wFlatHighKey - shoulderPull - wbHeadroom * 0.85f)
+        val yK4Des = (k4 + hiBoost + 0.008f * wNight + 0.047f * wFlatHighKey - shoulderPull - wbHeadroom * 0.85f)
             .coerceIn(yK3 + 0.40f * (k4 - k3), min(0.954f - wbHeadroom * 0.85f, maxYK4Top))
 
         val maxS4ForTop = (2.0f * (yTopDes - yK3) - s3 * (k4 - k3) - DESIGN_SLOPE_MIN * (k5 - k4)) / (k5 - k3)

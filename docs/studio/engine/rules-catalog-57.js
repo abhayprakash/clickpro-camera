@@ -1115,7 +1115,7 @@ export function evaluateAll57Rules(ctx) {
     const enabled = isOn(r.id);
     if (enabled) enabledCount++;
     const ev = evalMap[r.id] ? evalMap[r.id]() : { status: enabled ? "VERIFIED" : "OFF", detail: "" };
-    const status = !enabled && !["S1", "S2", "S3", "S4", "S5", "S6"].includes(r.id) ? "OFF" : ev.status;
+    const status = !enabled ? "OFF" : ev.status;
     if (status === "APPLIED") appliedCount++;
     else if (status === "VERIFIED") verifiedCount++;
     else if (status === "STANDBY") standbyCount++;

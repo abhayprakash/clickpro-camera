@@ -22,12 +22,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
@@ -40,10 +38,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -71,11 +71,18 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -87,15 +94,12 @@ import com.daylight.camera.R
 import com.daylight.camera.camera.CameraController
 import com.daylight.camera.camera.CameraControlsMath
 import com.daylight.camera.camera.PreviewAnalyzer
-import com.daylight.camera.data.CaptureWorkflow
 import com.daylight.camera.gl.DaylightGlRenderer
 import com.daylight.camera.gl.DaylightGlViewfinder
 import com.daylight.camera.guidance.GuidanceEngine
 import com.daylight.camera.guidance.GuidanceInput
 import com.daylight.camera.guidance.GuidanceOutput
 import com.daylight.camera.guidance.HorizonSensorTracker
-import com.daylight.camera.photos.GooglePhotosBridge
-import com.daylight.camera.photos.PhotosLaunchOutcome
 import com.daylight.camera.ui.theme.DaylightPalette
 import com.daylight.colorengine.PreviewAnalysis
 import kotlinx.coroutines.delay
@@ -103,16 +107,18 @@ import java.util.Locale
 import kotlin.math.abs
 
 /**
- * Pure darkroom, full-bleed ClickPro viewfinder powered by real-time OpenGL ES 3.0
- * shader parity (`DaylightGlViewfinder`), whisper-quiet guidance (incl. Looking Room),
- * Tap-to-Focus & Meter, Pinch-to-Zoom, Flash toggle, silent Brilliance hairline, and
- * slim 3-Look strip (`True Bright` / `Golden` / `Crisp`).
- * Zero Material 3 top app bars, zero FABs, zero settings gears, zero jargon, zero rule badges.
+ * Pure darkroom, 100% offline True Color viewfinder:
+ * - Zero AI toggles, zero workflow switches, zero settings gears, zero Material 3 chrome.
+ * - Real-time 60 fps OpenGL ES 3.0 shader parity + whisper-quiet guidance (incl. Looking Room).
+ * - Top-left minimal 48dp Flash toggle, Tap-to-Focus with dark-haloed warm-gold reticle,
+ *   Pinch-to-Zoom + 1×/2× quick chips, silent Brilliance edge rail, slim 3-Look bar, and
+ *   accessible bottom dock (Last Photo + visible Import button | Tactile Shutter | Flip).
  */
 @Composable
 fun CameraScreen(
     viewModel: CameraViewModel,
     onPickExternalPhoto: () -> Unit = {},
+    volumeShutterToken: Long = 0L,
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -125,6 +131,9 @@ fun CameraScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val view = LocalView.current
+    val density = LocalDensity.current
+    val touchSlopPx = LocalViewConfiguration.current.touchSlop
+    val lookSwipeThresholdPx = with(density) { 42.dp.toPx() }
 
     val cameraController = remember(context) { CameraController(context.applicationContext) }
     val sensorTracker = remember(context) { HorizonSensorTracker(context.applicationContext) }
@@ -159,11 +168,29 @@ fun CameraScreen(
         )
     }
 
+    // Pause background camera analysis & GL rendering cleanly while Review is open.
+    LaunchedEffect(uiState.isReviewOpen, glSurfaceView) {
+        previewAnalyzer.paused = uiState.isReviewOpen
+        if (uiState.isReviewOpen) {
+            glSurfaceView?.onPause()
+        } else {
+            glSurfaceView?.onResume()
+            previewAnalyzer.requestImmediateNextFrame()
+        }
+    }
+
+    // Hardware Volume Up / Volume Down shutter trigger.
+    LaunchedEffect(volumeShutterToken) {
+        if (volumeShutterToken > 0L && !uiState.isReviewOpen) {
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            viewModel.onShutterPressed { cameraController.captureJpeg() }
+        }
+    }
+
     LaunchedEffect(uiState.selectedLook) {
         previewAnalyzer.requestImmediateNextFrame()
     }
 
-    // Lifecycle-safe IMU sensor registration and orientation updates for landscape capture rotation.
     DisposableEffect(lifecycleOwner, sensorTracker, cameraController) {
         val orientationListener = object : OrientationEventListener(context.applicationContext) {
             override fun onOrientationChanged(deg: Int) {
@@ -206,7 +233,6 @@ fun CameraScreen(
         onDispose { cameraController.release() }
     }
 
-    // Bind CameraX Preview -> DaylightGlRenderer SurfaceProvider + ImageAnalysis + ImageCapture.
     LaunchedEffect(glRenderer, glSurfaceView, uiState.lensFacing, lifecycleOwner) {
         val renderer = glRenderer ?: return@LaunchedEffect
         val surfaceView = glSurfaceView ?: return@LaunchedEffect
@@ -243,7 +269,6 @@ fun CameraScreen(
         cameraController.applyBrillianceExposureHint(uiState.brilliance)
     }
 
-    // Auto-dissolve focus reticle after 900ms.
     LaunchedEffect(uiState.focusReticle?.token) {
         if (uiState.focusReticle != null) {
             delay(900L)
@@ -251,7 +276,6 @@ fun CameraScreen(
         }
     }
 
-    // Auto-fade smoked-glass zoom pill 1.5s after pinch release.
     LaunchedEffect(zoomPillToken) {
         if (zoomPillToken > 0L) {
             zoomPillVisible = true
@@ -260,8 +284,9 @@ fun CameraScreen(
         }
     }
 
-    // Drive Whisper-Quiet Guidance state machine smoothly (~20 Hz) incl. Looking Room gaze bias.
-    LaunchedEffect(guidanceEngine) {
+    // Drive Whisper-Quiet Guidance loop (~20 Hz) ONLY while live viewfinder is visible.
+    LaunchedEffect(guidanceEngine, uiState.isReviewOpen) {
+        if (uiState.isReviewOpen) return@LaunchedEffect
         while (true) {
             val reading = sensorTracker.reading.value
             val analysis = latestAnalysis
@@ -284,28 +309,16 @@ fun CameraScreen(
         }
     }
 
-    // Auto-handoff to Google Photos Editor when CaptureWorkflow.GOOGLE_PHOTOS_EDIT is selected.
-    LaunchedEffect(uiState.pendingPhotosHandoffUri) {
-        val uri = uiState.pendingPhotosHandoffUri ?: return@LaunchedEffect
-        viewModel.onPhotosHandoffConsumed()
-        when (GooglePhotosBridge.launchEditInGooglePhotos(context, uri)) {
-            PhotosLaunchOutcome.OPENED_GOOGLE_PHOTOS -> Unit
-            PhotosLaunchOutcome.OPENED_FALLBACK_APP ->
-                viewModel.onShowStatusMessage(R.string.info_photos_fallback)
-            PhotosLaunchOutcome.NO_APP_AVAILABLE ->
-                viewModel.onShowStatusMessage(R.string.error_no_editor)
-        }
-    }
-
+    // Keep error banners readable for >= 6 s (or tap to dismiss); status banners 3 s.
     LaunchedEffect(uiState.errorMessageRes) {
         if (uiState.errorMessageRes != null) {
-            delay(3200L)
+            delay(6500L)
             viewModel.onDismissError()
         }
     }
     LaunchedEffect(uiState.statusMessageRes, uiState.statusMessageText) {
         if (uiState.statusMessageRes != null || !uiState.statusMessageText.isNullOrBlank()) {
-            delay(3000L)
+            delay(3200L)
             viewModel.onDismissStatusMessage()
         }
     }
@@ -326,11 +339,7 @@ fun CameraScreen(
             .fillMaxSize()
             .background(DaylightPalette.PureBlack)
             .onSizeChanged { viewfinderSize = it }
-            // Unified multi-touch gesture handler:
-            // - 2-finger pinch -> smooth Pinch-to-Zoom
-            // - 1-finger horizontal swipe -> step 3 Looks (True Bright / Golden / Crisp)
-            // - 1-finger tap -> Tap-to-Focus & Meter with animated warm-gold reticle
-            .pointerInput(Unit) {
+            .pointerInput(touchSlopPx, lookSwipeThresholdPx) {
                 awaitEachGesture {
                     val firstDown = awaitFirstDown(requireUnconsumed = false)
                     val downPos = firstDown.position
@@ -369,13 +378,14 @@ fun CameraScreen(
                                 val delta = change.position - change.previousPosition
                                 totalDx += delta.x
                                 totalDy += delta.y
-                                if (abs(totalDx) > 18f || abs(totalDy) > 18f) {
+                                if (abs(totalDx) > touchSlopPx || abs(totalDy) > touchSlopPx) {
                                     movedBeyondTap = true
                                 }
                                 if (!swipedLook && abs(totalDx) > abs(totalDy) * 1.2f) {
                                     val nextLook = LookNavigationMath.resolveSwipe(
                                         current = latestLook,
                                         totalDragX = totalDx,
+                                        thresholdPx = lookSwipeThresholdPx,
                                     )
                                     if (nextLook != null) {
                                         swipedLook = true
@@ -400,7 +410,6 @@ fun CameraScreen(
                 }
             },
     ) {
-        // Real-time OpenGL ES 3.0 live viewfinder sharing exact ClickPro color math.
         DaylightGlViewfinder(
             onRendererReady = { renderer, viewRef ->
                 glRenderer = renderer
@@ -409,14 +418,12 @@ fun CameraScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Whisper-quiet live guidance: magnetic level line, Looking Room ring, <=2-word cue.
         GuidanceOverlay(
             guidance = guidanceOutput,
             suppressCueForError = uiState.errorMessageRes != null || uiState.statusMessageRes != null || zoomPillVisible,
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Razor-clean warm-gold Tap-to-Focus reticle (locks smoothly and dissolves after 900ms).
         uiState.focusReticle?.let { reticle ->
             FocusReticleOverlay(
                 reticle = reticle,
@@ -424,7 +431,6 @@ fun CameraScreen(
             )
         }
 
-        // Subtle shutter curtain pulse.
         if (flashAlpha.value > 0.001f) {
             Box(
                 modifier = Modifier
@@ -433,7 +439,7 @@ fun CameraScreen(
             )
         }
 
-        // Top-left minimal Flash bolt toggle (balanced opposite top-right Auto/Photos pill).
+        // Top-left minimal 48dp Flash toggle (pure glass — zero top-center or top-right clutter!).
         if (uiState.hasFlashUnit) {
             FlashToggleButton(
                 mode = uiState.flashOption,
@@ -444,42 +450,10 @@ fun CameraScreen(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .statusBarsPadding()
-                    .padding(top = 14.dp, start = 18.dp),
+                    .padding(top = 12.dp, start = 14.dp),
             )
         }
 
-        // Top-center whisper-quiet 57 Rules | AI toggle pill (yields cleanly while pinching zoom).
-        AnimatedVisibility(
-            visible = !zoomPillVisible,
-            enter = fadeIn(tween(150)),
-            exit = fadeOut(tween(120)),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(top = 14.dp),
-        ) {
-            ProcessingModeTogglePill(
-                mode = uiState.processingMode,
-                hasApiKey = uiState.hasGeminiApiKey,
-                onSelectMode = viewModel::onSelectProcessingMode,
-                onConfigureAi = viewModel::onOpenAiSetup,
-            )
-        }
-
-        // Top-right ultra-minimal floating workflow pill: Auto vs Photos auto-handoff.
-        WorkflowModePill(
-            workflow = uiState.captureWorkflow,
-            onToggle = {
-                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                viewModel.onToggleCaptureWorkflow()
-            },
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .statusBarsPadding()
-                .padding(top = 16.dp, end = 18.dp),
-        )
-
-        // Silent unitless Brilliance hairline along right edge (auto-fades after 1.5 s idle).
         BrillianceControl(
             value = uiState.brilliance,
             onValueChange = viewModel::onBrillianceChanged,
@@ -490,7 +464,7 @@ fun CameraScreen(
                 .padding(end = DaylightLayoutSpec.BRILLIANCE_END_PADDING_DP.dp),
         )
 
-        // Smoked-glass zoom ratio badge shown ONLY while pinching (auto-fades 1.5s after release).
+        // Smoked-glass zoom readout shown ONLY while pinching (auto-fades 1.5s after release).
         AnimatedVisibility(
             visible = zoomPillVisible,
             enter = fadeIn(tween(120)),
@@ -505,7 +479,7 @@ fun CameraScreen(
                     .clip(RoundedCornerShape(999.dp))
                     .background(DaylightPalette.RichGlassScrim)
                     .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
-                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
             ) {
                 Text(
                     text = String.format(Locale.US, "%.1f×", uiState.zoomRatio),
@@ -515,7 +489,7 @@ fun CameraScreen(
             }
         }
 
-        // Gentle error or status capsule only when relevant.
+        // Gentle error/status capsule with TalkBack liveRegion and tap-to-dismiss.
         val bannerText = when {
             uiState.errorMessageRes != null -> stringResource(uiState.errorMessageRes!!)
             !uiState.statusMessageText.isNullOrBlank() -> uiState.statusMessageText
@@ -529,15 +503,20 @@ fun CameraScreen(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
-                .padding(top = 56.dp, start = 24.dp, end = 24.dp),
+                .padding(top = 60.dp, start = 24.dp, end = 24.dp),
         ) {
             bannerText?.let { msg ->
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(DaylightPalette.ScrimDark)
+                        .background(DaylightPalette.RichGlassScrim)
                         .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .clickable(role = Role.Button) {
+                            viewModel.onDismissError()
+                            viewModel.onDismissStatusMessage()
+                        }
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                 ) {
                     Text(
                         text = msg,
@@ -548,7 +527,7 @@ fun CameraScreen(
             }
         }
 
-        // Bottom minimalist chrome: ultra-slim 3-Look strip + Last-Photo | Shutter | Flip dock.
+        // Bottom minimalist chrome: optional 1×/2× chips + 3-Look strip + Thumbnail/+Import | Shutter | Flip.
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -557,6 +536,19 @@ fun CameraScreen(
                 .padding(bottom = DaylightLayoutSpec.DOCK_BOTTOM_PADDING_DP.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            if (uiState.maxZoomRatio >= 2f) {
+                QuickZoomChips(
+                    currentZoom = uiState.zoomRatio,
+                    onSelectZoom = { target ->
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        val applied = cameraController.setZoomRatio(target)
+                        viewModel.onZoomRatioChanged(applied)
+                        zoomPillToken = System.nanoTime()
+                    },
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+
             LookStrip(
                 selectedLook = uiState.selectedLook,
                 onSelectLook = viewModel::onSelectLook,
@@ -567,19 +559,33 @@ fun CameraScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = DaylightLayoutSpec.DOCK_HORIZONTAL_PADDING_DP.dp),
+                    .padding(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                LastPhotoThumbnail(
-                    thumbnail = uiState.lastThumbnail,
-                    isProcessing = uiState.pendingCaptures > 0 || uiState.isImportingPhoto,
-                    onOpenReview = viewModel::onOpenReview,
-                    onPickExternalPhoto = {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        onPickExternalPhoto()
-                    },
-                )
+                // Left cluster: Persisted Last-Photo thumbnail + visible 48dp Import button
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LastPhotoThumbnail(
+                        thumbnail = uiState.lastThumbnail,
+                        isProcessing = uiState.pendingCaptures > 0 || uiState.isImportingPhoto,
+                        onOpenReview = viewModel::onOpenReview,
+                        onPickExternalPhoto = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            onPickExternalPhoto()
+                        },
+                    )
+                    if (uiState.lastThumbnail != null && !uiState.lastThumbnail!!.isRecycled) {
+                        ImportPhotoButton(
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                onPickExternalPhoto()
+                            },
+                        )
+                    }
+                }
 
                 TactileShutterButton(
                     onPressChanged = { pressed -> isShutterPressed = pressed },
@@ -589,18 +595,91 @@ fun CameraScreen(
                     },
                 )
 
-                if (uiState.canSwitchCamera) {
-                    CameraFlipButton(
-                        onClick = {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            viewModel.onFlipCamera()
-                        },
-                    )
-                } else {
-                    Spacer(modifier = Modifier.size(DaylightLayoutSpec.FLIP_BUTTON_DP.dp))
+                // Right cluster balanced cleanly with left cluster
+                Box(
+                    modifier = Modifier.widthIn(min = 104.dp),
+                    contentAlignment = Alignment.CenterEnd,
+                ) {
+                    if (uiState.canSwitchCamera) {
+                        CameraFlipButton(
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                viewModel.onFlipCamera()
+                            },
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.size(DaylightLayoutSpec.FLIP_BUTTON_DP.dp))
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun QuickZoomChips(
+    currentZoom: Float,
+    onSelectZoom: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val zoomCd = stringResource(R.string.cd_zoom_preset)
+    val presets = listOf(1f to "1×", 2f to "2×")
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(DaylightPalette.RichGlassScrim)
+            .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        presets.forEach { (ratio, label) ->
+            val selected = abs(currentZoom - ratio) < 0.25f
+            Box(
+                modifier = Modifier
+                    .size(width = 44.dp, height = 36.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) DaylightPalette.PureWhite.copy(alpha = 0.16f) else DaylightPalette.PureBlack.copy(alpha = 0f))
+                    .clickable(role = Role.Button, onClickLabel = "$zoomCd $label") {
+                        onSelectZoom(ratio)
+                    }
+                    .semantics {
+                        contentDescription = "$zoomCd $label"
+                        stateDescription = if (selected) label else ""
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (selected) DaylightPalette.WarmGold else DaylightPalette.LookUnselectedWhite,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ImportPhotoButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cd = stringResource(R.string.cd_add_photo)
+    Box(
+        modifier = modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .background(DaylightPalette.RichGlassScrim)
+            .border(1.dp, DaylightPalette.HairlineWhite, CircleShape)
+            .clickable(role = Role.Button, onClickLabel = cd, onClick = onClick)
+            .semantics { contentDescription = cd },
+        contentAlignment = Alignment.Center,
+    ) {
+        ImportPhotoGlyph(
+            tint = DaylightPalette.SoftWhite,
+            accent = DaylightPalette.WarmGold,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 
@@ -618,18 +697,29 @@ private fun FlashToggleButton(
 
     Box(
         modifier = modifier
-            .size(36.dp)
+            .size(48.dp)
             .clip(CircleShape)
-            .background(DaylightPalette.RichGlassScrim)
-            .border(
-                width = 1.dp,
-                color = if (mode == FlashOption.ON) DaylightPalette.WarmGoldSoft else DaylightPalette.HairlineWhite,
-                shape = CircleShape,
-            )
-            .clickable(role = Role.Button, onClickLabel = cd, onClick = onClick),
+            .clickable(role = Role.Button, onClickLabel = cd, onClick = onClick)
+            .semantics {
+                contentDescription = cd
+                stateDescription = cd
+            },
         contentAlignment = Alignment.Center,
     ) {
-        FlashBoltGlyph(mode = mode, modifier = Modifier.size(18.dp))
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(DaylightPalette.RichGlassScrim)
+                .border(
+                    width = 1.dp,
+                    color = if (mode == FlashOption.ON) DaylightPalette.WarmGoldSoft else DaylightPalette.HairlineWhite,
+                    shape = CircleShape,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            FlashBoltGlyph(mode = mode, modifier = Modifier.size(18.dp))
+        }
     }
 }
 
@@ -657,19 +747,24 @@ private fun FocusReticleOverlay(
         val cx = reticle.normalizedX * size.width
         val cy = reticle.normalizedY * size.height
         val baseRadius = 28.dp.toPx() * scale.value
+        val halo = DaylightPalette.PureBlack.copy(alpha = alpha.value * 0.48f)
         val color = DaylightPalette.WarmGold.copy(alpha = alpha.value)
-
-        drawCircle(
-            color = color,
-            radius = baseRadius,
-            center = Offset(cx, cy),
-            style = Stroke(width = 1.5.dp.toPx()),
-        )
+        val strokePx = 1.5.dp.toPx()
+        val haloPx = strokePx + 2.dp.toPx()
         val tick = 5.dp.toPx()
-        drawLine(color, Offset(cx - baseRadius, cy), Offset(cx - baseRadius + tick, cy), 1.5.dp.toPx(), StrokeCap.Round)
-        drawLine(color, Offset(cx + baseRadius - tick, cy), Offset(cx + baseRadius, cy), 1.5.dp.toPx(), StrokeCap.Round)
-        drawLine(color, Offset(cx, cy - baseRadius), Offset(cx, cy - baseRadius + tick), 1.5.dp.toPx(), StrokeCap.Round)
-        drawLine(color, Offset(cx, cy + baseRadius - tick), Offset(cx, cy + baseRadius), 1.5.dp.toPx(), StrokeCap.Round)
+
+        // Dark outer halo ensures gold reticle remains crisp over bright white skies.
+        drawCircle(color = halo, radius = baseRadius, center = Offset(cx, cy), style = Stroke(width = haloPx))
+        drawLine(halo, Offset(cx - baseRadius, cy), Offset(cx - baseRadius + tick, cy), haloPx, StrokeCap.Round)
+        drawLine(halo, Offset(cx + baseRadius - tick, cy), Offset(cx + baseRadius, cy), haloPx, StrokeCap.Round)
+        drawLine(halo, Offset(cx, cy - baseRadius), Offset(cx, cy - baseRadius + tick), haloPx, StrokeCap.Round)
+        drawLine(halo, Offset(cx, cy + baseRadius - tick), Offset(cx, cy + baseRadius), haloPx, StrokeCap.Round)
+
+        drawCircle(color = color, radius = baseRadius, center = Offset(cx, cy), style = Stroke(width = strokePx))
+        drawLine(color, Offset(cx - baseRadius, cy), Offset(cx - baseRadius + tick, cy), strokePx, StrokeCap.Round)
+        drawLine(color, Offset(cx + baseRadius - tick, cy), Offset(cx + baseRadius, cy), strokePx, StrokeCap.Round)
+        drawLine(color, Offset(cx, cy - baseRadius), Offset(cx, cy - baseRadius + tick), strokePx, StrokeCap.Round)
+        drawLine(color, Offset(cx, cy + baseRadius - tick), Offset(cx, cy + baseRadius), strokePx, StrokeCap.Round)
     }
 }
 
@@ -715,6 +810,12 @@ private fun TactileShutterButton(
             .size(DaylightLayoutSpec.SHUTTER_TOUCH_DP.dp)
             .semantics {
                 contentDescription = cd
+                role = Role.Button
+                onClick(label = cd) {
+                    ringPulseToken++
+                    onCapture()
+                    true
+                }
             }
             .pointerInput(onCapture) {
                 detectTapGestures(
@@ -753,7 +854,6 @@ private fun TactileShutterButton(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LastPhotoThumbnail(
     thumbnail: Bitmap?,
@@ -783,15 +883,16 @@ private fun LastPhotoThumbnail(
             .clip(shape)
             .background(DaylightPalette.DarkroomElevated)
             .border(1.dp, DaylightPalette.HairlineWhite, shape)
-            .combinedClickable(
+            .clickable(
                 role = Role.Button,
                 onClickLabel = if (hasPhoto) reviewCd else importCd,
-                onLongClickLabel = importCd,
                 onClick = {
                     if (hasPhoto) onOpenReview() else onPickExternalPhoto()
                 },
-                onLongClick = onPickExternalPhoto,
-            ),
+            )
+            .semantics {
+                contentDescription = if (hasPhoto) reviewCd else importCd
+            },
         contentAlignment = Alignment.Center,
     ) {
         AnimatedContent(
@@ -864,52 +965,14 @@ private fun CameraFlipButton(
                     targetRotation += 180f
                     onClick()
                 },
-            ),
+            )
+            .semantics { contentDescription = cd },
         contentAlignment = Alignment.Center,
     ) {
         FlipCameraGlyph(
             modifier = Modifier
                 .size(22.dp)
                 .rotate(animatedRotation),
-        )
-    }
-}
-
-@Composable
-private fun WorkflowModePill(
-    workflow: CaptureWorkflow,
-    onToggle: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val isPhotosMode = workflow == CaptureWorkflow.GOOGLE_PHOTOS_EDIT
-    val cd = stringResource(R.string.cd_workflow_toggle)
-
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(DaylightPalette.RichGlassScrim)
-            .border(
-                width = 1.dp,
-                color = if (isPhotosMode) DaylightPalette.WarmGoldSoft else DaylightPalette.HairlineWhite,
-                shape = RoundedCornerShape(999.dp),
-            )
-            .clickable(role = Role.Switch, onClickLabel = cd, onClick = onToggle)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        if (isPhotosMode) {
-            Box(
-                modifier = Modifier
-                    .size(5.dp)
-                    .clip(CircleShape)
-                    .background(DaylightPalette.WarmGold),
-            )
-        }
-        Text(
-            text = stringResource(if (isPhotosMode) R.string.workflow_photos else R.string.workflow_auto),
-            style = MaterialTheme.typography.labelSmall,
-            color = if (isPhotosMode) DaylightPalette.PureWhite else DaylightPalette.SoftWhite,
         )
     }
 }

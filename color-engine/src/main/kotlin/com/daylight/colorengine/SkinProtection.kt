@@ -102,8 +102,11 @@ object SkinProtection : SkinProtectionStage {
         val targetC = min(cIn * finalScale + melaninLift, darkShadowCap)
         val finalRatio = if (cIn > 1e-5f) targetC / cIn else finalScale
 
+        val specRolloff = 0.022f * wFaceInterior * ColorSpace.smoothstep(0.73f, 0.89f, lMapped)
+        val lOut = (lMapped - specRolloff).coerceAtLeast(0.01f)
+
         return PerceptualColorOutput(
-            l = lMapped,
+            l = lOut,
             a = aRot * finalRatio,
             b = bRot * finalRatio,
             skinWeight = wSkin,

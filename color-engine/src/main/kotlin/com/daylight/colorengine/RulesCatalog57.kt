@@ -389,47 +389,119 @@ object RulesCatalog57 {
         val eRight = bRight.toFloat() / max(1, nRight)
         val eMax = max(max(eTop, eBot), max(eLeft, eRight))
 
-        // 4. C4 Portrait Eye-Line, C8 Face Box & Headroom, L6/P8 Backlit Face Deficit
+        // 4. C4 Portrait Eye-Line, C8 Face Box & Headroom, L6/P8 Backlit Eye-Band p25 Deficit
         var faceBox: FaceBox57? = null
         var eyeLineY = -1f
         var headroomFrac = -1f
         var faceMedianL = stats.p50L
         var faceDeficit = 0f
+        var hasPortrait = false
         val skinField = stats.skinField
-        val hasPortrait = skinField.coverageFraction >= 0.022f && stats.nightWeight < 0.45f
-        if (hasPortrait) {
+        if (skinField.coverageFraction >= 0.024f && stats.nightWeight < 0.45f) {
+            val scx = skinField.centroidX
+            val scy = skinField.centroidY
             var minX = 1f; var maxX = 0f; var minY = 1f; var maxY = 0f
             val faceLs = ArrayList<Float>(128)
+            var trueSkinPx = 0
+            var headSkinPx = 0
             for (y in 0 until ph) {
                 val ny = (y + 0.5f) / ph
                 val row = y * pw
                 for (x in 0 until pw) {
                     val nx = (x + 0.5f) / pw
-                    if (skinField.sample(nx, ny) >= 0.35f) {
-                        if (nx < minX) minX = nx
-                        if (nx > maxX) maxX = nx
-                        if (ny < minY) minY = ny
-                        if (ny > maxY) maxY = ny
-                        faceLs += okL[row + x]
+                    val sp = skinField.sample(nx, ny)
+                    if (sp >= 0.24f) {
+                        val sLik = SceneAnalyzer.skinLikelihood(okL[row + x], okC[row + x], okH[row + x])
+                        if (sLik >= 0.22f) {
+                            trueSkinPx++
+                            if (abs(nx - scx) <= 0.22f && abs(ny - scy) <= 0.24f) {
+                                headSkinPx++
+                                if (nx < minX) minX = nx
+                                if (nx > maxX) maxX = nx
+                                if (ny < minY) minY = ny
+                                if (ny > maxY) maxY = ny
+                                faceLs += okL[row + x]
+                            }
+                        }
                     }
                 }
             }
-            if (faceLs.size >= 12 && maxX > minX && maxY > minY) {
+            val rawW = maxX - minX
+            val rawH = maxY - minY
+            val trueSkinFrac = trueSkinPx.toFloat() / max(1, n).toFloat()
+            val headSkinFrac = headSkinPx.toFloat() / max(1, n).toFloat()
+            val boxArea = max(1e-4f, rawW * rawH)
+            val fillRatio = headSkinFrac / boxArea
+            val aspect = if (rawW > 1e-4f) rawH / rawW else 0f
+            val isPlausibleFace = trueSkinFrac >= 0.026f &&
+                headSkinFrac >= 0.020f &&
+                faceLs.size >= 14 &&
+                rawW in 0.07f..0.44f &&
+                rawH >= 0.09f &&
+                aspect in 0.65f..2.25f &&
+                fillRatio >= 0.26f
+            if (isPlausibleFace) {
+                hasPortrait = true
+                val eyeMinY = minY + rawH * 0.20f
+                val eyeMaxY = minY + rawH * 0.60f
+                val eyeMinX = minX + rawW * 0.14f
+                val eyeMaxX = maxX - rawW * 0.14f
+                val eyeBandLs = ArrayList<Float>(64)
+                for (y in 0 until ph) {
+                    val ny = (y + 0.5f) / ph
+                    if (ny !in eyeMinY..eyeMaxY) continue
+                    val row = y * pw
+                    for (x in 0 until pw) {
+                        val nx = (x + 0.5f) / pw
+                        val lPx = okL[row + x]
+                        if (nx in eyeMinX..eyeMaxX && lPx >= 0.14f) {
+                            eyeBandLs += lPx
+                        }
+                    }
+                }
                 faceLs.sort()
                 faceMedianL = faceLs[faceLs.size / 2]
-                val faceH = maxY - minY
-                val estHeadTop = (minY - faceH * 0.18f).coerceIn(0f, minY)
+                val faceP25L = if (eyeBandLs.size >= 8) {
+                    eyeBandLs.sort()
+                    eyeBandLs[(eyeBandLs.size * 0.25f).toInt().coerceIn(0, eyeBandLs.lastIndex)]
+                } else {
+                    faceLs[(faceLs.size * 0.25f).toInt().coerceIn(0, faceLs.lastIndex)]
+                }
+
+                // Compare eye/p25 face luminance against upper background 85th percentile (outside faceBox)
+                val upperBgLs = ArrayList<Float>(ph * pw / 2)
+                for (y in 0 until max(2, (ph * 0.45f).toInt())) {
+                    val ny = (y + 0.5f) / ph
+                    val row = y * pw
+                    for (x in 0 until pw) {
+                        val nx = (x + 0.5f) / pw
+                        if (nx !in minX..maxX || ny !in minY..maxY) {
+                            upperBgLs += okL[row + x]
+                        }
+                    }
+                }
+                val upperBgP85 = if (upperBgLs.size >= 16) {
+                    upperBgLs.sort()
+                    upperBgLs[(upperBgLs.size * 0.85f).toInt().coerceIn(0, upperBgLs.lastIndex)]
+                } else {
+                    stats.p50L
+                }
+                val wBacklitSurround = ColorSpace.smoothstep(0.58f, 0.72f, upperBgP85)
+                val surroundRefL = ColorSpace.lerp(stats.p50L, max(stats.p50L, upperBgP85), wBacklitSurround)
+
+                val estHeadTop = (minY - rawH * 0.18f).coerceIn(0f, minY)
                 headroomFrac = round3(estHeadTop)
-                eyeLineY = round3(minY + faceH * 0.34f)
+                eyeLineY = round3(minY + rawH * 0.34f)
                 faceBox = FaceBox57(
                     minX = round3(minX),
                     maxX = round3(maxX),
                     minY = round3(minY),
                     maxY = round3(maxY),
                     headTopY = round3(estHeadTop),
-                    areaFrac = round3((maxX - minX) * (maxY - minY)),
+                    areaFrac = round3(rawW * rawH),
                 )
-                val ratio = max(0.02f, faceMedianL) / max(0.08f, stats.p50L)
+                val refFaceL = ColorSpace.lerp(faceMedianL, faceP25L, wBacklitSurround)
+                val ratio = max(0.02f, refFaceL) / max(0.10f, surroundRefL)
                 faceDeficit = if (ratio < 1f) round2((-3.0 * (ln(ratio.toDouble()) / ln(2.0))).toFloat()) else 0f
             }
         }
@@ -592,6 +664,8 @@ object RulesCatalog57 {
         val doD4Depth: Boolean,
         val doD6Sharp: Boolean,
         val guardSpec: Boolean,
+        val d6Gain: Float,
+        val c7BurnAmt: Float,
         val signals: Signals57,
         val skinField: SpatialSkinField,
         val hasSkinField: Boolean,
@@ -599,6 +673,7 @@ object RulesCatalog57 {
         val subCy: Float,
         val faceCx: Float,
         val faceCy: Float,
+        val eyeCy: Float,
         val invFaceRx: Float,
         val invFaceRy: Float,
         val faceLiftAmt: Float,
@@ -635,44 +710,44 @@ object RulesCatalog57 {
                 }
             }
 
-            // L7: Night Twilight Sky Depth
-            if (doL7Night && ny < 0.42f) {
-                val wSky = 1f - ColorSpace.smoothstep(0.05f, 0.40f, ny)
-                val notLight = 1f - ColorSpace.smoothstep(0.76f, 0.90f, lOut)
+            // L7: Night Twilight Sky Depth (light touch on top of PerceptualColor's primary sky pull — never double-crushes!)
+            if (doL7Night && ny < 0.40f) {
+                val wSky = 1f - ColorSpace.smoothstep(0.05f, 0.38f, ny)
+                val notLight = 1f - ColorSpace.smoothstep(0.74f, 0.88f, lOut)
                 val wEff = wSky * notLight
                 if (wEff > 0.01f) {
-                    lOut -= 0.048f * wEff * ColorSpace.smoothstep(0.14f, 0.44f, lOut)
-                    bOut -= 0.006f * wEff
+                    lOut -= 0.014f * wEff * ColorSpace.smoothstep(0.22f, 0.46f, lOut)
                     modified = true
                 }
             }
 
-            // C7: Edge Patrol Bright-Blob Burn
-            if (doC7Edge && lOut > 0.66f) {
+            // C7: Gentle Edge Patrol Bright-Blob Burn (strictly capped; halved at night)
+            if (doC7Edge && lOut > 0.70f) {
                 var wEdge = 0f
-                if (signals.edgeLeftBright > 0.04f && nx < 0.10f) wEdge = max(wEdge, 1f - ColorSpace.smoothstep(0.01f, 0.10f, nx))
-                if (signals.edgeRightBright > 0.04f && nx > 0.90f) wEdge = max(wEdge, ColorSpace.smoothstep(0.90f, 0.99f, nx))
-                if (signals.edgeTopBright > 0.04f && ny < 0.08f) wEdge = max(wEdge, 1f - ColorSpace.smoothstep(0.01f, 0.08f, ny))
-                if (signals.edgeBotBright > 0.04f && ny > 0.92f) wEdge = max(wEdge, ColorSpace.smoothstep(0.92f, 0.99f, ny))
+                if (signals.edgeLeftBright > 0.10f && nx < 0.08f) wEdge = max(wEdge, 1f - ColorSpace.smoothstep(0.01f, 0.08f, nx))
+                if (signals.edgeRightBright > 0.10f && nx > 0.92f) wEdge = max(wEdge, ColorSpace.smoothstep(0.92f, 0.99f, nx))
+                if (signals.edgeTopBright > 0.10f && ny < 0.06f) wEdge = max(wEdge, 1f - ColorSpace.smoothstep(0.01f, 0.06f, ny))
+                if (signals.edgeBotBright > 0.10f && ny > 0.94f) wEdge = max(wEdge, ColorSpace.smoothstep(0.94f, 0.99f, ny))
                 if (wEdge > 0.01f) {
                     val sp = if (hasSkinField) skinField.sample(nx, ny) else 0f
-                    val wEff = wEdge * (1f - sp * 0.9f) * ColorSpace.smoothstep(0.66f, 0.86f, lOut)
+                    val wEff = wEdge * (1f - sp * 0.9f) * ColorSpace.smoothstep(0.70f, 0.88f, lOut)
                     if (wEff > 0.01f) {
-                        lOut -= 0.052f * wEff
+                        lOut -= c7BurnAmt * wEff
                         modified = true
                     }
                 }
             }
 
-            // L6 / P8: Backlit Face Catchlight Bounce
+            // L6 / P8: Backlit Eye-Band & Mid-Face Shadow Catchlight Lift (preserves forehead speculars!)
             if (doL6Face) {
                 val dfx = (nx - faceCx) * invFaceRx
-                val dfy = (ny - faceCy) * invFaceRy
+                val dfy = (ny - eyeCy) * invFaceRy
                 val dFace = sqrt(dfx * dfx + dfy * dfy)
-                val wFace = 1f - ColorSpace.smoothstep(0.35f, 1.20f, dFace)
+                val wFace = 1f - ColorSpace.smoothstep(0.32f, 1.12f, dFace)
                 if (wFace > 0.01f) {
-                    val hiSafe = (1f - ColorSpace.smoothstep(0.74f, 0.94f, lOut)) * ColorSpace.smoothstep(0.06f, 0.20f, lOut)
-                    lOut += faceLiftAmt * wFace * hiSafe
+                    val midShadowBand = (1f - ColorSpace.smoothstep(0.46f, 0.68f, lOut)) *
+                        ColorSpace.smoothstep(0.07f, 0.22f, lOut)
+                    lOut += faceLiftAmt * wFace * midShadowBand
                     modified = true
                 }
             }
@@ -692,21 +767,21 @@ object RulesCatalog57 {
                 }
             }
 
-            // D4: Foreground Depth Anchor
-            if (doD4Depth && ny > 0.76f) {
-                val wFg = ColorSpace.smoothstep(0.76f, 0.98f, ny)
+            // D4: Foreground Depth Anchor (strictly safe above L=0.24 so dark crevices/blueberries never crush!)
+            if (doD4Depth && ny > 0.78f) {
+                val wFg = ColorSpace.smoothstep(0.78f, 0.98f, ny)
                 if (wFg > 0.01f) {
-                    lOut -= 0.024f * wFg * ColorSpace.smoothstep(0.14f, 0.45f, lOut)
+                    lOut -= 0.020f * wFg * ColorSpace.smoothstep(0.24f, 0.50f, lOut)
                     modified = true
                 }
             }
 
-            // D6: Localized Hero / Eye Micro-Acutance (skin-pore safe, zero halos)
+            // D6: Localized Portrait Eye/Feature Micro-Acutance (never fires on crunchy cobbles; halved when M5 active)
             if (doD6Sharp && l16 != null && x > 0 && x < w - 1 && y > 0 && y < h - 1) {
-                val dhx = (nx - subCx) * (1f / 0.26f)
-                val dhy = (ny - subCy) * (1f / 0.32f)
+                val dhx = (nx - faceCx) * invFaceRx
+                val dhy = (ny - eyeCy) * invFaceRy
                 val dHero = sqrt(dhx * dhx + dhy * dhy)
-                val wHero = 1f - ColorSpace.smoothstep(0.45f, 1.15f, dHero)
+                val wHero = 1f - ColorSpace.smoothstep(0.35f, 1.05f, dHero)
                 if (wHero > 0.01f) {
                     val cL = LocalClarity.decodeL16(l16[idx])
                     val avg = 0.25f * (
@@ -715,12 +790,12 @@ object RulesCatalog57 {
                             LocalClarity.decodeL16(l16[idx - w]) +
                             LocalClarity.decodeL16(l16[idx + w])
                         )
-                    val hp = (cL - avg).coerceIn(-0.045f, 0.045f)
+                    val hp = (cL - avg).coerceIn(-0.040f, 0.040f)
                     if (abs(hp) > 0.002f) {
                         val sp = if (hasSkinField) skinField.sample(nx, ny) else 0f
                         val skinDamp = 1f - sp * 0.65f
                         val specGuard = if (guardSpec) 1f - ColorSpace.smoothstep(0.86f, 0.96f, lOut) else 1f
-                        lOut += hp * 0.36f * wHero * skinDamp * specGuard
+                        lOut += hp * d6Gain * wHero * skinDamp * specGuard
                         modified = true
                     }
                 }
@@ -742,6 +817,7 @@ object RulesCatalog57 {
         signals: Signals57,
         rule57: Map<String, Boolean>,
         darkroomSummary: DarkroomSummary? = null,
+        clarityActive: Boolean = true,
     ): CompiledRules57Optical? {
         val isOn = { id: String -> rule57[id] != false }
         val drLin = darkroomSummary?.linearMasks.orEmpty()
@@ -751,13 +827,14 @@ object RulesCatalog57 {
         val aiHasFaceDodge = drRad.any { it.exp > 0.02f || it.sh > 0.04f }
 
         val doT6Sky = isOn("T6") && !aiHasTopSkyNd && signals.hasSky && stats.nightWeight < 0.45f
-        val doL7Night = isOn("L7") && !aiHasTopSkyNd && stats.nightWeight >= 0.40f && signals.upperBandL > 0.39f
-        val doC7Edge = isOn("C7") && signals.edgeMaxBright > 0.04f
+        val doL7Night = isOn("L7") && !aiHasTopSkyNd && stats.nightWeight >= 0.40f && signals.upperBandL > 0.44f
+        val doC7Edge = isOn("C7") && signals.edgeMaxBright > 0.10f
         val doL6Face = (isOn("L6") || isOn("P8")) && !aiHasFaceDodge && signals.hasPortrait &&
-            signals.faceBox != null && signals.faceLumaDeficitStops >= 0.65f
-        val doD3BgQuiet = isOn("D3") && stats.subjectConfidence >= 0.45f
+            signals.faceBox != null && signals.faceLumaDeficitStops >= 0.45f
+        val doD3BgQuiet = isOn("D3") && (signals.hasPortrait || (stats.subjectConfidence >= 0.65f && stats.nightWeight < 0.35f))
         val doD4Depth = isOn("D4") && !aiHasBottomAnchor && !signals.hasPortrait && signals.depthSpread >= 0.08f
-        val doD6Sharp = isOn("D6") && stats.subjectConfidence >= 0.45f && width >= 16 && height >= 16
+        val doD6Sharp = isOn("D6") && signals.hasPortrait && signals.faceBox != null &&
+            stats.subjectConfidence >= 0.45f && width >= 16 && height >= 16
         val guardSpec = isOn("L8") || isOn("P6")
 
         if (!doT6Sky && !doL7Night && !doC7Edge && !doL6Face && !doD3BgQuiet && !doD4Depth && !doD6Sharp) {
@@ -769,8 +846,9 @@ object RulesCatalog57 {
         val subCy = stats.subjectCenterY
         val faceCx = if (fb != null) 0.5f * (fb.minX + fb.maxX) else subCx
         val faceCy = if (fb != null) 0.5f * (fb.minY + fb.maxY) else subCy
+        val eyeCy = if (fb != null) fb.minY + (fb.maxY - fb.minY) * 0.42f else faceCy
         val faceRx = if (fb != null) max(0.12f, (fb.maxX - fb.minX) * 0.72f) else 0.18f
-        val faceRy = if (fb != null) max(0.14f, (fb.maxY - fb.minY) * 0.72f) else 0.22f
+        val faceRy = if (fb != null) max(0.14f, (fb.maxY - fb.minY) * 0.68f) else 0.22f
         val ops = Applied57Ops(
             skyDensityApplied = doT6Sky,
             nightSkyDeepened = doL7Night,
@@ -789,6 +867,8 @@ object RulesCatalog57 {
             doD4Depth = doD4Depth,
             doD6Sharp = doD6Sharp,
             guardSpec = guardSpec,
+            d6Gain = if (clarityActive) 0.18f else 0.34f,
+            c7BurnAmt = 0.028f * (1f - 0.50f * stats.nightWeight),
             signals = signals,
             skinField = stats.skinField,
             hasSkinField = stats.skinField.coverageFraction >= 0.015f,
@@ -796,9 +876,10 @@ object RulesCatalog57 {
             subCy = subCy,
             faceCx = faceCx,
             faceCy = faceCy,
+            eyeCy = eyeCy,
             invFaceRx = 1f / faceRx,
             invFaceRy = 1f / faceRy,
-            faceLiftAmt = (signals.faceLumaDeficitStops * 0.028f).coerceIn(0.012f, 0.055f),
+            faceLiftAmt = (signals.faceLumaDeficitStops * 0.022f).coerceIn(0.014f, 0.036f),
             skyEndY = signals.skyHorizonY.coerceIn(0.24f, 0.65f),
             ops = ops,
         )
@@ -903,8 +984,11 @@ object RulesCatalog57 {
         height: Int,
         signals: Signals57,
         rule57: Map<String, Boolean>,
+        priorRetainedAreaFrac: Float = 1.0f,
     ): CropRect {
         if (width < 48 || height < 48) return CropRect(enabled = false)
+        // Enforce cumulative >= 85% area budget after C1 horizon rotation
+        if (priorRetainedAreaFrac < 0.89f) return CropRect(enabled = false)
         val isOn = { id: String -> rule57[id] != false }
 
         // C5 Symmetry / 1-Point Perspective Override: preserve centered framing!
@@ -924,36 +1008,37 @@ object RulesCatalog57 {
         var ruleName = ""
         var reason = ""
 
-        if (hasPortrait && isOn("C12") && abs(stats.gazeBiasX) >= 0.08f) {
-            // C12 Looking Room + C4 Eyes on Upper Third
-            cw = 0.88f
-            ch = 0.88f
+        if (hasPortrait && isOn("C12") && abs(stats.gazeBiasX) > 0.25f) {
+            // C12 Looking Room + C4 Eyes on Upper Third (strictly only when side gaze is genuinely directional!)
+            cw = 0.93f
+            ch = 0.93f
             val targetX = if (stats.gazeBiasX > 0f) 0.36f else 0.64f
             x = (sx - targetX * cw).coerceIn(0f, 1f - cw)
             val targetY = 0.35f
             val eyeY = if (signals.eyeLineY > 0.1f) signals.eyeLineY else sy
             y = (eyeY - targetY * ch).coerceIn(0f, 1f - ch)
             ruleName = "Looking Room & Upper Third"
-            reason = "Opens breathing space ahead of gaze while placing eyes cleanly on the upper third."
-        } else if (hasPortrait && isOn("C4") && signals.eyeLineY > 0.44f) {
-            cw = 0.90f
-            ch = 0.88f
+            reason = "Opens breathing space ahead of gaze while keeping original aspect ratio."
+        } else if (hasPortrait && isOn("C4") && signals.eyeLineY > 0.48f) {
+            cw = 0.93f
+            ch = 0.93f
             x = (sx - 0.50f * cw).coerceIn(0f, 1f - cw)
-            y = (signals.eyeLineY - 0.36f * ch).coerceIn(0f, 1f - ch)
+            y = (signals.eyeLineY - 0.38f * ch).coerceIn(0f, 1f - ch)
             ruleName = "Eyes on Upper Third"
-            reason = "Trims excess overhead space so portrait eyes land in the 30–42% upper third."
+            reason = "Trims excess overhead space so portrait eyes land comfortably in the upper third."
         } else if (!hasPortrait && isOn("C3") && horizonEst != null && horizonEst.horizonNormY in 0.42f..0.58f && horizonEst.spanFraction >= 0.26f) {
-            // C3 Horizon Thirds: nudge dead-center horizon cleanly toward upper or lower third
-            cw = 0.92f
-            ch = 0.86f
-            x = 0.04f
-            y = if (signals.hasSky) 0.02f else 0.12f
+            // C3 Horizon Thirds: lock aspect ratio (cw == ch) and stay >= 85% cumulative area
+            val side = 0.93f
+            cw = side
+            ch = side
+            x = (1f - cw) * 0.5f
+            y = if (signals.hasSky) 0.015f else (1f - ch - 0.015f).coerceAtLeast(0f)
             ruleName = "Horizon Thirds Framing"
-            reason = "Moves centered horizon cleanly onto classic Rule-of-Thirds proportions."
-        } else if (isOn("C3") && stats.subjectConfidence >= 0.55f && sx in 0.42f..0.58f && sy in 0.40f..0.60f && stats.nightWeight < 0.45f) {
-            // Subtle off-center Rule-of-Thirds balance on asymmetric subjects
-            cw = 0.88f
-            ch = 0.88f
+            reason = "Moves centered horizon onto classic third proportions while preserving aspect ratio."
+        } else if (!hasPortrait && isOn("C3") && stats.subjectConfidence >= 0.55f && sx in 0.42f..0.58f && sy in 0.40f..0.60f && stats.nightWeight < 0.45f) {
+            // Never push direct-gaze centered portraits off-center! Non-portrait asymmetric subjects only.
+            cw = 0.93f
+            ch = 0.93f
             val targetX = if (sx >= 0.50f) 0.62f else 0.38f
             x = (sx - targetX * cw).coerceIn(0f, 1f - cw)
             y = (sy - 0.39f * ch).coerceIn(0f, 1f - ch)
@@ -963,12 +1048,20 @@ object RulesCatalog57 {
             return CropRect(enabled = false)
         }
 
-        // C8 Don't Amputate safety guard: never slice a detected portrait face or headroom!
+        if (priorRetainedAreaFrac * cw * ch < 0.85f) {
+            return CropRect(enabled = false)
+        }
+
+        // C8 Don't Amputate safety guard: protect head, face, AND upper torso/arms!
         if (isOn("C8") && fb != null) {
+            val fh = max(0.08f, fb.maxY - fb.minY)
             val safeTop = max(0f, fb.headTopY - 0.04f)
-            val safeBot = min(1f, fb.maxY + 0.03f)
-            val safeLeft = max(0f, fb.minX - 0.03f)
-            val safeRight = min(1f, fb.maxX + 0.03f)
+            val safeBot = min(1f, max(fb.maxY + 0.04f, fb.minY + fh * 2.10f))
+            val safeLeft = max(0f, fb.minX - 0.05f)
+            val safeRight = min(1f, fb.maxX + 0.05f)
+            if (safeBot - safeTop > ch || safeRight - safeLeft > cw) {
+                return CropRect(enabled = false)
+            }
             if (y > safeTop) y = safeTop.coerceIn(0f, 1f - ch)
             if (y + ch < safeBot) y = (safeBot - ch).coerceIn(0f, 1f - ch)
             if (x > safeLeft) x = safeLeft.coerceIn(0f, 1f - cw)
@@ -988,17 +1081,18 @@ object RulesCatalog57 {
     }
 
     /**
-     * Guards any AI-proposed crop against Rule `C8` (never slicing a detected portrait face/headroom).
+     * Guards any AI-proposed crop against Rule `C8` (never slicing a detected portrait face/headroom/torso).
      */
     fun applyC8SafetyGuard(rect: CropRect, signals: Signals57?, rule57: Map<String, Boolean>): CropRect {
         if (!rect.enabled || rule57["C8"] == false || signals?.faceBox == null) return rect
         val fb = signals.faceBox
+        val fh = max(0.08f, fb.maxY - fb.minY)
         val cw = rect.width.coerceIn(0.50f, 1f)
         val ch = rect.height.coerceIn(0.50f, 1f)
         var cx = rect.x.coerceIn(0f, 1f - cw)
         var cy = rect.y.coerceIn(0f, 1f - ch)
         val safeTop = max(0f, fb.headTopY - 0.04f)
-        val safeBot = min(1f, fb.maxY + 0.03f)
+        val safeBot = min(1f, max(fb.maxY + 0.04f, min(1f, fb.minY + fh * 1.45f)))
         val safeLeft = max(0f, fb.minX - 0.03f)
         val safeRight = min(1f, fb.maxX + 0.03f)
         if (cy > safeTop) cy = safeTop.coerceIn(0f, 1f - ch)
@@ -1016,6 +1110,7 @@ object RulesCatalog57 {
         orig: RgbImage,
         out: RgbImage,
         stats: SceneStats,
+        cropRetainedAreaFrac: Float = 1.0f,
     ): OutputMetrics57 {
         data class Sampled(
             val p05Y: Float,
@@ -1122,6 +1217,10 @@ object RulesCatalog57 {
         if (outM.meanC in 0.032f..0.115f && newClip <= 1.2f) gasp += 10 else if (outM.meanC >= 0.025f) gasp += 5
         if (outM.yGe254Pct <= if (isNight) 2.5f else 1.0f) gasp += 5
         if (outM.whiteC <= 0.025f && skinDrift <= 4.5f) gasp += 5
+        // Honest penalties for excessive shadow crush, neon over-saturation, or >20% crop loss
+        if (outM.yLt5Pct > (if (isNight) 4.2f else 1.8f)) gasp -= 8
+        if (cropRetainedAreaFrac < 0.80f) gasp -= 8
+        if (chromaUplift > 38) gasp -= 6
 
         return OutputMetrics57(
             origP05Y = origM.p05Y,
@@ -1174,7 +1273,7 @@ object RulesCatalog57 {
     ): Pair<List<Rule57Evaluation>, Summary57> {
         val isOn = { id: String -> rule57[id] != false }
         val isNight = stats.nightWeight >= 0.40f
-        val hasPortrait = signals.hasPortrait || (!isNight && skinCoverage >= 0.02f)
+        val hasPortrait = signals.hasPortrait || (!isNight && skinCoverage >= 0.032f)
         val isAiCrop = cropMeta?.enabled == true && cropMeta.source == "ai"
 
         val drLin = appliedDarkroom?.linearMasks.orEmpty()
@@ -1203,7 +1302,7 @@ object RulesCatalog57 {
                 cropMeta?.enabled == true && Regex("Thirds|Phi|Horizon", RegexOption.IGNORE_CASE).containsMatchIn(cropMeta.ruleApplied) ->
                     Rule57Status.APPLIED to "${if (isAiCrop) "AI · " else ""}${cropMeta.ruleApplied}"
                 signals.hasSymmetryOverride && isOn("C5") -> Rule57Status.STANDBY to "Yielded to centered symmetry"
-                else -> Rule57Status.VERIFIED to "Subject naturally balanced"
+                else -> Rule57Status.VERIFIED to "Original framing respected"
             }
             "C4" -> when {
                 !isOn("C4") -> Rule57Status.OFF to "Turned off"
@@ -1263,13 +1362,13 @@ object RulesCatalog57 {
             "L4" -> if (!isOn("L4")) Rule57Status.OFF to "Turned off" else Rule57Status.APPLIED to "Natural light mood preserved"
             "L5" -> when {
                 !isOn("L5") -> Rule57Status.OFF to "Turned off"
-                signals.hasBacklitFoliage || signals.faceLumaDeficitStops >= 0.5f -> Rule57Status.APPLIED to "Backlit rim & glowing leaves preserved"
+                signals.hasBacklitFoliage || signals.faceLumaDeficitStops >= 0.45f -> Rule57Status.APPLIED to "Backlit rim & glowing leaves preserved"
                 else -> Rule57Status.STANDBY to "No strong backlight rim"
             }
             "L6" -> when {
                 !isOn("L6") -> Rule57Status.OFF to "Turned off"
                 aiFaceDodge != null && hasPortrait -> Rule57Status.APPLIED to "AI bounce brush (${aiFaceDodge.label}) lifted face"
-                applied57Ops.backlitFaceRescued -> Rule57Status.APPLIED to "Under-lit face softly opened"
+                applied57Ops.backlitFaceRescued -> Rule57Status.APPLIED to "Under-lit eye & cheek shadows softly opened"
                 hasPortrait -> Rule57Status.VERIFIED to "Face cleanly illuminated"
                 else -> Rule57Status.STANDBY to "No shadowed portrait face"
             }
@@ -1279,9 +1378,10 @@ object RulesCatalog57 {
                     "${if (aiTopSky != null) "AI ${aiTopSky.label} · " else ""}Deep velvety night sky preserved"
                 else -> Rule57Status.STANDBY to "Daylight scene"
             }
-            "L8" -> if (!isOn("L8")) Rule57Status.OFF to "Turned off" else Rule57Status.VERIFIED to "Specular sparkle & catchlights guarded"
+            "L8" -> if (!isOn("L8")) Rule57Status.OFF to "Turned off" else (if (metrics.newClipPct <= 0.6f) Rule57Status.VERIFIED else Rule57Status.STANDBY) to
+                if (metrics.newClipPct <= 0.6f) "Specular sparkle & catchlights guarded" else "Bright specular highlights near ceiling (${metrics.newClipPct}%)"
             "L9" -> if (!isOn("L9")) Rule57Status.OFF to "Turned off" else Rule57Status.APPLIED to "Natural shadow edge depth kept crisp"
-            "W1" -> if (!isOn("W1")) Rule57Status.OFF to "Turned off" else Rule57Status.APPLIED to "Clean neutral whites restored"
+            "W1" -> if (!isOn("W1")) Rule57Status.OFF to "Turned off" else (if (metrics.outWhiteC <= 0.028f) Rule57Status.APPLIED else Rule57Status.VERIFIED) to "Clean neutral whites restored"
             "W2" -> if (!isOn("W2")) Rule57Status.OFF to "Turned off" else Rule57Status.APPLIED to "Tint cleaned while keeping natural atmosphere"
             "W3" -> if (!isOn("W3")) Rule57Status.OFF to "Turned off" else Rule57Status.APPLIED to
                 if (appliedDarkroom?.hslBands?.isNotEmpty() == true) {
@@ -1300,7 +1400,12 @@ object RulesCatalog57 {
                 else -> Rule57Status.APPLIED to "Gentle welcoming daylight warmth"
             }
             "T1" -> if (!isOn("T1")) Rule57Status.OFF to "Turned off" else Rule57Status.APPLIED to "Grey haze removed · deep blacks anchored"
-            "T2" -> if (!isOn("T2")) Rule57Status.OFF to "Turned off" else Rule57Status.VERIFIED to "Shadow textures cleanly preserved"
+            "T2" -> when {
+                !isOn("T2") -> Rule57Status.OFF to "Turned off"
+                metrics.outYLt5Pct <= (if (isNight) 3.8f else 1.6f) ->
+                    Rule57Status.VERIFIED to "Shadow textures cleanly preserved (${metrics.outYLt5Pct}% near black)"
+                else -> Rule57Status.STANDBY to "Deep shadow contrast (${metrics.outYLt5Pct}% near black)"
+            }
             "T3" -> if (!isOn("T3")) Rule57Status.OFF to "Turned off" else Rule57Status.APPLIED to "Full tonal ladder balanced"
             "T4" -> if (!isOn("T4")) Rule57Status.OFF to "Turned off" else Rule57Status.APPLIED to "Bright contrast paired with rich color"
             "T5" -> if (!isOn("T5") || !useClarity) Rule57Status.OFF to "Turned off" else Rule57Status.APPLIED to "Edge-aware halo-free clarity"
@@ -1332,11 +1437,11 @@ object RulesCatalog57 {
             "D5" -> when {
                 !isOn("D5") -> Rule57Status.OFF to "Turned off"
                 appliedDof != null -> Rule57Status.APPLIED to "Skin-protected shallow background softness"
-                else -> Rule57Status.VERIFIED to "Wide scene kept crisp front-to-back"
+                else -> Rule57Status.VERIFIED to "Scene kept sharp front-to-back"
             }
             "D6" -> when {
                 !isOn("D6") -> Rule57Status.OFF to "Turned off"
-                applied57Ops.subjectSharpened -> Rule57Status.APPLIED to "Hero & eyes gently sharpened (skin protected)"
+                applied57Ops.subjectSharpened -> Rule57Status.APPLIED to "Portrait eyes gently sharpened (skin protected)"
                 else -> Rule57Status.VERIFIED to "Subject detail naturally crisp"
             }
             "P1" -> when {
@@ -1367,7 +1472,11 @@ object RulesCatalog57 {
             "P6" -> when {
                 !isOn("P6") -> Rule57Status.OFF to "Turned off"
                 !hasPortrait -> Rule57Status.STANDBY to "No portrait face in scene"
-                else -> Rule57Status.VERIFIED to "Clean eye whites & catchlights guarded"
+                applied57Ops.backlitFaceRescued || aiFaceDodge != null ->
+                    Rule57Status.APPLIED to "Shadowed eye catchlights & whites brightened"
+                metrics.outWhiteC <= 0.028f ->
+                    Rule57Status.VERIFIED to "Clean neutral whites & eye catchlights"
+                else -> Rule57Status.STANDBY to "Warm ambient tint in whites"
             }
             "P7" -> when {
                 !isOn("P7") -> Rule57Status.OFF to "Turned off"
@@ -1389,8 +1498,13 @@ object RulesCatalog57 {
                 signals.warmCoolBalance >= 0.25f -> Rule57Status.APPLIED to "Warm-vs-cool dual-light story preserved"
                 else -> Rule57Status.VERIFIED to "Natural single-light atmosphere preserved"
             }
-            "S5" -> Rule57Status.VERIFIED to "Surrounding context stays clearly readable"
-            "S6" -> Rule57Status.VERIFIED to "Editorial restraint enforced · zero over-filtering"
+            "S5" -> (if (metrics.outYLt5Pct <= (if (isNight) 3.8f else 1.8f)) Rule57Status.VERIFIED else Rule57Status.STANDBY) to
+                "Surrounding context readable (${metrics.outYLt5Pct}% near black)"
+            "S6" -> if (metrics.chromaUpliftPct in -5..36 && metrics.newClipPct <= 0.6f) {
+                Rule57Status.VERIFIED to "Editorial restraint enforced (${metrics.chromaUpliftPct}% uplift)"
+            } else {
+                Rule57Status.STANDBY to "Vivid tonal boost (${metrics.chromaUpliftPct}% uplift, ${metrics.newClipPct}% new clip)"
+            }
             else -> Rule57Status.VERIFIED to ""
         }
 

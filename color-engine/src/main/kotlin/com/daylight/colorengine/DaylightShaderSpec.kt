@@ -367,7 +367,7 @@ void main() {
         wCeruleanMid
     );
 
-    float cDecayScale = mix(0.058, 0.088, $UNIFORM_NIGHT_WEIGHT);
+    float cDecayScale = mix(0.058, 0.042, $UNIFORM_NIGHT_WEIGHT);
     float cRatio = pow(cIn / cDecayScale, 1.60);
     float vBoost = ($UNIFORM_VIBRANCE_STRENGTH * 1.62) * wChroma * hiVibranceTaper * exp(-cRatio);
     float sC = 1.0 + vBoost + 0.22 * wCeruleanMid * smoothstep(0.005, 0.014, cIn);
@@ -445,6 +445,7 @@ void main() {
             float targetC = min(cIn * finalScale + melaninLift, darkShadowCap);
             float finalRatio = targetC / max(1e-5, cIn);
 
+            lOut = max(0.01, lMapped - 0.022 * wFaceInterior * smoothstep(0.73, 0.89, lMapped));
             aOut = aRot * finalRatio;
             bOut = bRot * finalRatio;
             hDeg = mod(atan(bOut, aOut) * RAD_TO_DEG + 360.0, 360.0);
@@ -453,12 +454,12 @@ void main() {
         }
     }
 
-    // Twilight indigo sky density
+    // Single controlled twilight indigo sky density pull (<= 0.070)
     if ($UNIFORM_NIGHT_WEIGHT > 0.05 && wSkin < 0.2) {
         float wCoolHue = 1.0 - smoothstep(18.0, 38.0, angleDiffDeg(hIn, 256.0));
         if (wCoolHue > 0.0) {
             float wSkyBand = smoothstep(0.26, 0.42, lIn) * (1.0 - smoothstep(0.66, 0.80, lIn));
-            lOut = max(0.032, lOut - 0.114 * $UNIFORM_NIGHT_WEIGHT * wCoolHue * wSkyBand);
+            lOut = max(0.036, lOut - 0.095 * $UNIFORM_NIGHT_WEIGHT * wCoolHue * wSkyBand);
         }
     }
 
@@ -487,7 +488,7 @@ void main() {
     float tShadowDay = 0.24 + 0.76 * smoothstep(0.11, 0.25, lOut);
     float tShadowNight = 0.38 + 0.62 * smoothstep(0.025, 0.12, lOut);
     float tShadow = mix(tShadowDay, tShadowNight, $UNIFORM_NIGHT_WEIGHT);
-    float effectiveCap = min($UNIFORM_CHROMA_CAP, 0.26);
+    float effectiveCap = min($UNIFORM_CHROMA_CAP, mix(0.26, 0.22, $UNIFORM_NIGHT_WEIGHT));
     float bgChromaFactor = 1.0 - (0.06 * clamp($UNIFORM_VIGNETTE_STRENGTH / 0.065, 0.0, 1.15)) * wVig;
     float taper = tShadow * bgChromaFactor;
 
@@ -504,9 +505,17 @@ void main() {
     }
 
     if ($UNIFORM_WARM_HIGHLIGHT > 1e-5) {
-        float wHi = smoothstep(0.58, 0.74, outLab.x) * (1.0 - smoothstep(0.76, 0.88, outLab.x)) * (1.0 - 0.80 * wSkin);
-        outLab.y += $UNIFORM_WARM_HIGHLIGHT * 0.45 * wHi;
-        outLab.z += $UNIFORM_WARM_HIGHLIGHT * 1.10 * wHi;
+        float wNeutralWhite = smoothstep(0.70, 0.85, outLab.x) * (1.0 - smoothstep(0.015, 0.035, cIn));
+        float wWarmPrint = smoothstep(0.26, 0.48, outLab.x) *
+            (1.0 - smoothstep(0.76, 0.90, outLab.x)) *
+            (1.0 - wNeutralWhite) *
+            (1.0 - 0.65 * wSkin);
+        outLab.y += $UNIFORM_WARM_HIGHLIGHT * 0.34 * wWarmPrint;
+        outLab.z += $UNIFORM_WARM_HIGHLIGHT * 0.88 * wWarmPrint;
+        if ($UNIFORM_WARM_HIGHLIGHT >= 0.008) {
+            float wShadowSplit = (1.0 - smoothstep(0.10, 0.24, outLab.x)) * (1.0 - 0.80 * wSkin);
+            outLab.z -= 0.0025 * wShadowSplit;
+        }
     }
     float wSunNeutral = smoothstep(0.68, 0.78, lIn) *
         smoothstep(0.70, 0.76, lMapped) *

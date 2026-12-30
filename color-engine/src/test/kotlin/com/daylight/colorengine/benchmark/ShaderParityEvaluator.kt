@@ -306,7 +306,7 @@ object ShaderParityEvaluator {
                     wCeruleanMid,
                 )
 
-                val cDecayScale = glslMix(0.058f, 0.088f, nightW)
+                val cDecayScale = glslMix(0.058f, 0.042f, nightW)
                 val cRatio = (cIn / cDecayScale).pow(1.60f)
                 val vBoost = (vibranceStr * 1.62f) * wChroma * hiVibranceTaper * exp(-cRatio)
                 var sC = 1f + vBoost + 0.22f * wCeruleanMid * glslSmoothstep(0.005f, 0.014f, cIn)
@@ -384,6 +384,7 @@ object ShaderParityEvaluator {
                         val targetC = min(cIn * finalScale + melaninLift, darkShadowCap)
                         val finalRatio = targetC / max(1e-5f, cIn)
 
+                        lOut = max(0.01f, lMapped - 0.022f * wFaceInterior * glslSmoothstep(0.73f, 0.89f, lMapped))
                         aOut = aRot * finalRatio
                         bOut = bRot * finalRatio
                         hDeg = ((atan2(bOut, aOut) * RAD_TO_DEG) % 360f + 360f) % 360f
@@ -396,7 +397,7 @@ object ShaderParityEvaluator {
                     val wCoolHue = 1f - glslSmoothstep(18f, 38f, glslAngleDiffDeg(hIn, 256f))
                     if (wCoolHue > 0f) {
                         val wSkyBand = glslSmoothstep(0.26f, 0.42f, lIn) * (1f - glslSmoothstep(0.66f, 0.80f, lIn))
-                        lOut = max(0.032f, lOut - 0.114f * nightW * wCoolHue * wSkyBand)
+                        lOut = max(0.036f, lOut - 0.095f * nightW * wCoolHue * wSkyBand)
                     }
                 }
 
@@ -424,7 +425,7 @@ object ShaderParityEvaluator {
                 val tShadowDay = 0.24f + 0.76f * glslSmoothstep(0.11f, 0.25f, lOut)
                 val tShadowNight = 0.38f + 0.62f * glslSmoothstep(0.025f, 0.12f, lOut)
                 val tShadow = glslMix(tShadowDay, tShadowNight, nightW)
-                val effectiveCap = min(chromaCap, 0.26f)
+                val effectiveCap = min(chromaCap, glslMix(0.26f, 0.22f, nightW))
                 val bgChromaFactor = 1f - (0.06f * (vigStr / 0.065f).coerceIn(0f, 1.15f)) * wVig
                 val taper = tShadow * bgChromaFactor
 
@@ -445,11 +446,17 @@ object ShaderParityEvaluator {
                 }
 
                 if (warmHi > 1e-5f) {
-                    val wHi = glslSmoothstep(0.58f, 0.74f, finalL) *
-                        (1f - glslSmoothstep(0.76f, 0.88f, finalL)) *
-                        (1f - 0.80f * wSkin)
-                    finalA += warmHi * 0.45f * wHi
-                    finalB += warmHi * 1.10f * wHi
+                    val wNeutralWhite = glslSmoothstep(0.70f, 0.85f, finalL) * (1f - glslSmoothstep(0.015f, 0.035f, cIn))
+                    val wWarmPrint = glslSmoothstep(0.26f, 0.48f, finalL) *
+                        (1f - glslSmoothstep(0.76f, 0.90f, finalL)) *
+                        (1f - wNeutralWhite) *
+                        (1f - 0.65f * wSkin)
+                    finalA += warmHi * 0.34f * wWarmPrint
+                    finalB += warmHi * 0.88f * wWarmPrint
+                    if (warmHi >= 0.008f) {
+                        val wShadowSplit = (1f - glslSmoothstep(0.10f, 0.24f, finalL)) * (1f - 0.80f * wSkin)
+                        finalB -= 0.0025f * wShadowSplit
+                    }
                 }
                 val wSunNeutral = glslSmoothstep(0.68f, 0.78f, lIn) *
                     glslSmoothstep(0.70f, 0.76f, lMapped) *

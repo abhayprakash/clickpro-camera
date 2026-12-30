@@ -3,15 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ClickPro — Privacy Policy</title>
+  <title>ClickPro — Privacy Policy (v1.5.0)</title>
+  <link rel="icon" type="image/png" href="play-store/assets/icon_512x512.png" />
   <style>
     :root {
-      --bg: #0e1015;
-      --surface: #171b24;
-      --text: #eef1f6;
-      --muted: #9aa3b2;
-      --gold: #f2d080;
-      --border: #262c3a;
+      --bg: #000000;
+      --surface: #101012;
+      --surface-2: #1b1b1e;
+      --text: #f5f5f7;
+      --muted: #a1a1aa;
+      --gold: #e9c46a;
+      --border: rgba(255, 255, 255, 0.14);
     }
     * { box-sizing: border-box; }
     body {
@@ -22,71 +24,165 @@
       line-height: 1.65;
     }
     main {
-      max-width: 760px;
+      max-width: 780px;
       margin: 0 auto;
-      padding: 48px 24px 80px;
+      padding: 40px 20px 80px;
     }
+    .nav-back {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 44px;
+      padding: 8px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      text-decoration: none;
+      font-size: 13.5px;
+      font-weight: 600;
+      margin-bottom: 24px;
+    }
+    .nav-back:hover { border-color: rgba(233, 196, 106, 0.55); color: var(--gold); }
     .badge {
       display: inline-block;
-      padding: 4px 12px;
+      padding: 5px 12px;
       border-radius: 999px;
-      border: 1px solid var(--gold);
+      border: 1px solid rgba(233, 196, 106, 0.55);
+      background: rgba(233, 196, 106, 0.1);
       color: var(--gold);
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 600;
-      margin-bottom: 16px;
+      margin-bottom: 14px;
     }
-    h1 { font-size: 32px; margin: 0 0 8px; }
-    h2 { font-size: 20px; margin: 32px 0 10px; color: var(--gold); }
-    p, li { color: var(--text); }
-    .meta { color: var(--muted); font-size: 14px; margin-bottom: 28px; }
+    h1 { font-size: clamp(28px, 5vw, 36px); margin: 0 0 8px; letter-spacing: -0.02em; }
+    h2 { font-size: 19px; margin: 34px 0 10px; color: var(--gold); letter-spacing: -0.01em; }
+    p, li { color: var(--text); font-size: 15px; }
+    ul { padding-left: 20px; }
+    li { margin-bottom: 10px; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.9em;
+      background: var(--surface-2);
+      padding: 2px 6px;
+      border-radius: 6px;
+      color: var(--gold);
+    }
+    .meta { color: var(--muted); font-size: 13.5px; margin-bottom: 24px; }
     .card {
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 20px 24px;
-      margin: 24px 0;
+      border-radius: 18px;
+      padding: 20px 22px;
+      margin: 22px 0;
+    }
+    .card-gold {
+      border-color: rgba(233, 196, 106, 0.35);
+      background: linear-gradient(180deg, rgba(233, 196, 106, 0.08), var(--surface));
     }
     a { color: var(--gold); }
-    footer { margin-top: 48px; padding-top: 20px; border-top: 1px solid var(--border); color: var(--muted); font-size: 13px; }
+    a:focus-visible, button:focus-visible {
+      outline: 2px solid var(--gold);
+      outline-offset: 2px;
+    }
+    footer {
+      margin-top: 48px;
+      padding-top: 20px;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 13px;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
   </style>
 </head>
 <body>
   <main>
-    <span class="badge">ClickPro · Privacy Policy</span>
+    <a class="nav-back" href="./">&#x2190; Back to ClickPro</a>
+    <div><span class="badge">ClickPro v1.5.0 · Privacy Policy</span></div>
     <h1>ClickPro Privacy Policy</h1>
-    <p class="meta">Effective Date: December 27, 2026 · Package ID: <code>com.abhayprakash.clickpro</code></p>
+    <p class="meta">
+      Effective Date: December 30, 2026 · App Version: <code>v1.5.0</code> · Package ID: <code>com.abhayprakash.clickpro</code>
+    </p>
 
-    <div class="card">
-      <strong>Short version:</strong> ClickPro processes every photograph 100% locally on your Android device. We do not collect, transmit, store, sell, or share any personal data, photos, usage analytics, or device identifiers.
+    <div class="card card-gold">
+      <strong>Short version:</strong> By default, ClickPro processes every photograph <strong>100% locally on your device</strong> with zero cloud uploads, zero accounts, zero ads, and zero analytics. If—and only if—you explicitly trigger the optional <strong>&#x2726; AI Second Opinion</strong> feature using your own Google Gemini API key, ClickPro sends a small (~45&nbsp;KB), EXIF-stripped preview JPEG plus compact numeric scene metrics directly to Google's Gemini API (<code>generativelanguage.googleapis.com</code>) to generate a non-generative editing recipe.
     </div>
 
-    <h2>1. Information We Collect</h2>
-    <p><strong>None.</strong> ClickPro does not require an account, does not contain advertisements, does not integrate third-party tracking or analytics SDKs, and never transmits your photos or personal information to any developer server.</p>
-
-    <h2>2. Camera &amp; Storage Permissions</h2>
+    <h2>1. Default On-Device True Color Processing (Zero Uploads)</h2>
+    <p>
+      ClickPro's core camera and True Color photography engine runs <strong>100% on-device</strong>. When you shoot photos or edit imported photos in the default True Color mode (and when you use the Pure Zero-AI Web Tester at <code>studio-rules/</code>):
+    </p>
     <ul>
-      <li><strong>Camera (<code>android.permission.CAMERA</code>):</strong> Used solely to display the live camera preview and capture photographs when you tap the shutter button. Live camera frames are processed in real time in device memory and are never recorded or uploaded.</li>
-      <li><strong>Photo Storage (Android MediaStore):</strong> Captured photographs are saved directly to your device's camera roll (<code>DCIM/Camera</code> or <code>DCIM/ClickPro</code>) using Android Scoped Storage so they appear immediately in your gallery and Google Photos. On Android 9 (API 28) and earlier, <code>WRITE_EXTERNAL_STORAGE</code> is used exclusively to save captured photos.</li>
-      <li><strong>App-Private Temporary Comparison Files:</strong> ClickPro keeps a small bounded cache (up to 20 most recent captures) in your device's app-private storage to power the instant Before/After comparison wipe and Adjust controls in Review. Deleting a photo from Review deletes both the saved photo and its temporary comparison file.</li>
+      <li><strong>Zero network calls:</strong> Your photos never leave your device.</li>
+      <li><strong>Zero accounts &amp; zero tracking:</strong> ClickPro requires no login, contains no advertisements, embeds no third-party analytics or crash-tracking SDKs, and operates no developer backend servers.</li>
+      <li><strong>100% real optical pixels:</strong> No generative AI models run on your camera shutter or replace pixels in your photographs.</li>
     </ul>
 
-    <h2>3. Google Photos &amp; Sharing Integration</h2>
-    <p>When you choose to tap <em>Edit in Photos</em>, <em>Open in Photos</em>, <em>Share</em>, or enable automatic handoff to Google Photos, ClickPro invokes standard Android system intents (<code>ACTION_EDIT</code>, <code>ACTION_VIEW</code>, <code>ACTION_SEND</code>) on your device to hand the locally saved photograph directly to Google Photos or the app you choose. Once handed off, any cloud backup or editing inside Google Photos is governed by your Google Account settings and Google's Privacy Policy.</p>
+    <h2>2. Optional &#x2726; AI Second Opinion (User-Triggered BYOK Gemini API)</h2>
+    <p>
+      ClickPro includes an <strong>optional, user-triggered</strong> darkroom assistant (<em>&#x2726; AI Second Opinion</em>) that uses your own Google AI Studio Gemini API key (Bring Your Own Key). The Android <code>INTERNET</code> permission is used <strong>exclusively</strong> when you explicitly invoke this feature:
+    </p>
+    <ul>
+      <li><strong>What is sent:</strong> Only when you tap <em>&#x2726; AI Second Opinion</em>, ClickPro encodes a compact, downscaled preview JPEG (~45&nbsp;KB, &le;&nbsp;380,000 pixels) freshly from pixel data—<strong>stripping all EXIF metadata, GPS coordinates, and device serial numbers</strong>—along with compact numeric scene telemetry (luminance percentiles, color temperature, framing metrics).</li>
+      <li><strong>Where it is sent:</strong> Directly over HTTPS from your device to Google's Gemini API endpoint (<code>https://generativelanguage.googleapis.com</code>), authenticated with your API key in the <code>x-goog-api-key</code> request header. Nothing passes through any ClickPro developer server.</li>
+      <li><strong>What comes back:</strong> Structured mathematical editing parameters (crop, horizon/perspective, local light masks, HSL, and split-tone values) applied locally on your device to your original optical pixels.</li>
+      <li><strong>How your API key is protected:</strong>
+        <ul>
+          <li>On <strong>Android</strong>, your Gemini API key is encrypted at rest using <strong>Android Keystore</strong> and excluded from Android cloud Auto Backup and device-to-device transfer (<code>android:allowBackup="false"</code>).</li>
+          <li>In the optional <strong>Web AI Studio</strong> (<code>studio-ai/</code>), your API key defaults to tab-scoped <code>sessionStorage</code> (automatically cleared when the browser tab closes), with an opt-in checkbox if you choose to remember it in your browser on your own device.</li>
+        </ul>
+      </li>
+      <li><strong>Third-party terms:</strong> Requests sent under your own Gemini API key are governed by Google's Gemini API Terms of Service and Google's Privacy Policy.</li>
+    </ul>
 
-    <h2>4. Data Retention &amp; Deletion</h2>
-    <p>Because ClickPro stores everything strictly on your own device and operates without servers, you remain in complete control of your photos at all times. You can delete individual photos directly from Review or your phone's gallery, or uninstall ClickPro to remove all app-private files and preferences.</p>
+    <h2>3. Camera, Local Storage, Vault &amp; Photo Imports</h2>
+    <ul>
+      <li><strong>Camera (<code>android.permission.CAMERA</code>):</strong> Used strictly for the live viewfinder preview and capturing photographs when you press the shutter. Live preview frames stay in transient device memory and are never recorded or transmitted.</li>
+      <li><strong>Gallery Saves (Android MediaStore):</strong> Finished photographs are saved directly into your device's camera roll (<code>DCIM/Camera</code> or <code>DCIM/ClickPro</code>) via Android Scoped Storage so they appear immediately in your gallery and Google Photos. On Android 9 (API 28) and earlier, <code>WRITE_EXTERNAL_STORAGE</code> is used solely to save photos.</li>
+      <li><strong>EXIF &amp; GPS Metadata Preservation (Local Only):</strong> When saving finished photos to your device gallery or exporting originals locally, ClickPro preserves standard EXIF photo metadata—including GPS coordinates if present on the original capture or imported file—strictly on your device. ClickPro never collects, logs, or transmits your location. As noted in Section 2, optional AI preview uploads re-encode pixels from memory and strip all EXIF/GPS metadata.</li>
+      <li><strong>Private On-Device Before/After Vault:</strong> ClickPro maintains a bounded on-device cache of up to <code>min(100 shots, 400 MB)</code> in app-private storage (original captures, rule telemetry sidecars, and small thumbnails) to enable instant 60&nbsp;fps Before/After comparisons and non-destructive re-edits without cluttering your camera roll. This vault is excluded from Android cloud Auto Backup (<code>android:allowBackup="false"</code>).</li>
+      <li><strong>On-Demand Original Export (<code>Pictures/ClickPro Originals</code>):</strong> Only when you explicitly tap <em>Save original</em>, ClickPro copies the unmodified original photo (preserving original EXIF) into <code>Pictures/ClickPro Originals</code> on your device.</li>
+      <li><strong>Incoming Photo Imports (Photo Picker, <code>Share &rarr; ClickPro</code>, <code>Edit in ClickPro</code>):</strong> When you import an existing photo via Android's system Photo Picker or invoke ClickPro via Android <code>ACTION_SEND</code> or <code>ACTION_EDIT</code> intents, ClickPro reads only the specific <code>content://</code> image URI you explicitly selected, processes it locally on-device, and saves your finished edit to your gallery.</li>
+    </ul>
 
-    <h2>5. Children's Privacy</h2>
-    <p>ClickPro does not knowingly collect personal information from anyone, including children under 13.</p>
+    <h2>4. Outgoing Sharing &amp; Google Photos Handoff</h2>
+    <p>
+      When you tap <em>Share</em>, <em>Open in Photos</em>, or <em>Edit in Photos</em>, ClickPro invokes standard Android system intents (<code>ACTION_SEND</code>, <code>ACTION_VIEW</code>, <code>ACTION_EDIT</code>) to hand your locally saved photograph to the app you choose. Any subsequent cloud backup or editing inside Google Photos or another app is governed by that app's settings and privacy policy.
+    </p>
 
-    <h2>6. Changes to This Policy</h2>
-    <p>If ClickPro's privacy practices ever change in a future update, we will update this page with a new effective date before releasing the update on Google Play.</p>
+    <h2>5. Data Retention &amp; Deletion</h2>
+    <p>
+      ClickPro's developer stores zero user data on any server. Everything remains under your control on your device:
+    </p>
+    <ul>
+      <li>Deleting a photo in ClickPro Review deletes both the saved gallery photo and its matching private Before/After vault entry.</li>
+      <li>Clearing your Gemini API key in AI Setup immediately removes the encrypted key from Android Keystore (or browser storage on Web).</li>
+      <li>Uninstalling ClickPro permanently deletes the entire app-private vault, sidecars, and encrypted preferences from your device.</li>
+    </ul>
 
-    <h2>7. Contact</h2>
-    <p>If you have questions about ClickPro or this Privacy Policy, please reach out via the developer support link on the Google Play listing or open an issue on <a href="https://github.com/abhayprakash/clickpro-camera">github.com/abhayprakash/clickpro-camera</a>.</p>
+    <h2>6. Children's Privacy</h2>
+    <p>
+      ClickPro does not knowingly collect personal information from anyone, including children under 13.
+    </p>
 
-    <footer>&copy; 2026 Abhay Prakash · ClickPro Camera</footer>
+    <h2>7. Changes to This Policy</h2>
+    <p>
+      If ClickPro's privacy practices ever change, we will update this policy with a new effective date and version before releasing the corresponding update.
+    </p>
+
+    <h2>8. Contact</h2>
+    <p>
+      Questions about ClickPro or this Privacy Policy? Reach out via the developer support contact on Google Play or open an issue at
+      <a href="https://github.com/abhayprakash/clickpro-camera" rel="noopener noreferrer">github.com/abhayprakash/clickpro-camera</a>.
+    </p>
+
+    <footer>
+      <span>&copy; 2026 Abhay Prakash · ClickPro Camera</span>
+      <span><a href="./">ClickPro Home</a> · <a href="studio-rules/">Offline Tester</a> · <a href="studio-ai/">AI Studio</a></span>
+    </footer>
   </main>
 </body>
 </html>

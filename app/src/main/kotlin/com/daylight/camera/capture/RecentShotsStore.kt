@@ -3,12 +3,19 @@ package com.daylight.camera.capture
 import java.io.File
 
 /**
+ * Tri-state result for verifying whether a MediaStore URI still exists.
+ * Distinguishes confirmed external deletion (`FileNotFoundException`) from transient errors
+ * (`SecurityException`, unmounted storage) so transient failures NEVER wipe private originals.
+ */
+enum class UriPresenceStatus {
+    EXISTS,
+    CONFIRMED_MISSING,
+    TRANSIENT_ERROR,
+}
+
+/**
  * Persisted metadata entry for a photo processed by ClickPro (either captured via camera or
  * imported via Edit Any Photo / Share -> ClickPro).
- *
- * Google Photos (`DCIM/Camera`) holds ONLY the final processed photo; this private vault entry
- * links it to ClickPro's bounded private original JPEG, `.report.json`, and compact thumbnail
- * so Before/After wipe, 57-rule inspection, and non-destructive re-edits survive app restarts.
  */
 data class RecentShotRecord(
     val id: String,
@@ -36,108 +43,140 @@ data class RecentShotRecord(
  * Zero-dependency, atomic JSON-manifest store for ClickPro's private Recent Shots vault at
  * `filesDir/originals/recent_shots.json`.
  *
- * Enforces a smart dual FIFO cap (`min(100 shots, 400 MB)`):
- * - Total persisted records are bounded at [maxShots] (default 100); evicted oldest records have
- *   their private original JPEG, `.report.json`, and compact thumbnail deleted cleanly.
- * - Total bytes of private original JPEGs are bounded at [maxOriginalBytes] (default 400 MB);
- *   when exceeded, the oldest original JPEG files are deleted first while setting
- *   `originalSidecarPath = null` so the finished photo still appears cleanly in Recent without
- *   any error banner (graceful aging).
- * - [pruneDeletedEntries] silently syncs against external deletions in Google Photos and
- *   immediately reclaims orphaned private files.
+ * Hardening guarantees:
+ * - Enforces `min(100 shots, 400 MB)` dual FIFO cap with graceful aging (`originalSidecarPath = null`).
+ * - Sanitizes `displayName` to basename-only and enforces canonical vault containment before ALL
+ *   file reads and deletes (blocks path traversal).
+ * - Never holds the manifest lock across binder/ContentResolver I/O during external-delete sync,
+ *   and ONLY deletes private files on [UriPresenceStatus.CONFIRMED_MISSING].
  */
 class RecentShotsStore(
     val originalsDir: File,
     private val maxShots: Int = MAX_ORIGINALS_COUNT,
     private val maxOriginalBytes: Long = MAX_ORIGINALS_BYTES,
 ) {
+    private val manifestLock = Any()
     private val manifestFile: File = File(originalsDir, MANIFEST_FILENAME)
     val thumbsDir: File = File(originalsDir, THUMBS_SUBDIR)
 
-    @Synchronized
-    fun loadAll(): List<RecentShotRecord> {
+    fun loadAll(): List<RecentShotRecord> = synchronized(manifestLock) {
+        loadAllLocked()
+    }
+
+    fun upsert(record: RecentShotRecord): List<RecentShotRecord> = synchronized(manifestLock) {
+        val cleanRecord = sanitizeRecordPaths(record)
+        val current = loadAllLocked().toMutableList()
+        val existingIdx = current.indexOfFirst { it.id == cleanRecord.id || it.contentUri == cleanRecord.contentUri }
+        if (existingIdx >= 0) {
+            val previous = current[existingIdx]
+            if (previous.originalSidecarPath != null && previous.originalSidecarPath != cleanRecord.originalSidecarPath) {
+                deleteIfContained(previous.originalSidecarPath)
+            }
+            if (previous.reportSidecarPath != null && previous.reportSidecarPath != cleanRecord.reportSidecarPath) {
+                deleteIfContained(previous.reportSidecarPath)
+            }
+            if (previous.thumbnailPath != null && previous.thumbnailPath != cleanRecord.thumbnailPath) {
+                deleteIfContained(previous.thumbnailPath)
+            }
+            current[existingIdx] = cleanRecord
+        } else {
+            current.add(0, cleanRecord)
+        }
+
+        val sorted = current.sortedByDescending { it.capturedAtMillis }
+        val bounded = enforceDualCapLocked(sorted)
+        writeManifestAtomicallyLocked(bounded)
+        bounded
+    }
+
+    fun remove(shotId: String, deletePrivateFiles: Boolean = true): List<RecentShotRecord> =
+        synchronized(manifestLock) {
+            val current = loadAllLocked()
+            val target = current.firstOrNull { it.id == shotId } ?: return@synchronized current
+            if (deletePrivateFiles) {
+                deleteRecordPrivateFilesLocked(target)
+            }
+            val remaining = current.filterNot { it.id == shotId }
+            writeManifestAtomicallyLocked(remaining)
+            remaining
+        }
+
+    /**
+     * Backward-compatible boolean presence sync. Runs [existsCheck] OUTSIDE [manifestLock] so
+     * concurrent captures/re-edits are never blocked on ContentResolver binder IPC.
+     */
+    fun pruneDeletedEntries(existsCheck: (String) -> Boolean): List<RecentShotRecord> {
+        return pruneDeletedEntriesByStatus { uri ->
+            if (runCatching { existsCheck(uri) }.getOrDefault(false)) {
+                UriPresenceStatus.EXISTS
+            } else {
+                UriPresenceStatus.CONFIRMED_MISSING
+            }
+        }
+    }
+
+    /**
+     * Lock-free binder sync: snapshots records under lock, checks MediaStore presence OUTSIDE lock,
+     * and ONLY evicts records confirmed missing ([UriPresenceStatus.CONFIRMED_MISSING]). Any
+     * record added/updated concurrently while binder I/O ran is preserved safely.
+     */
+    fun pruneDeletedEntriesByStatus(statusCheck: (String) -> UriPresenceStatus): List<RecentShotRecord> {
+        val snapshot = loadAll()
+        if (snapshot.isEmpty()) return emptyList()
+
+        val confirmedMissingIds = mutableSetOf<String>()
+        for (record in snapshot) {
+            val status = runCatching { statusCheck(record.contentUri) }
+                .getOrDefault(UriPresenceStatus.TRANSIENT_ERROR)
+            if (status == UriPresenceStatus.CONFIRMED_MISSING) {
+                confirmedMissingIds += record.id
+            }
+        }
+
+        return synchronized(manifestLock) {
+            val latest = loadAllLocked()
+            if (confirmedMissingIds.isEmpty()) {
+                return@synchronized latest
+            }
+            val surviving = mutableListOf<RecentShotRecord>()
+            var changed = false
+            for (record in latest) {
+                if (record.id in confirmedMissingIds) {
+                    deleteRecordPrivateFilesLocked(record)
+                    changed = true
+                } else {
+                    surviving += record
+                }
+            }
+            val bounded = enforceDualCapLocked(surviving)
+            if (changed || bounded != latest) {
+                writeManifestAtomicallyLocked(bounded)
+            }
+            bounded
+        }
+    }
+
+    fun thumbnailFileFor(displayName: String): File {
+        thumbsDir.mkdirs()
+        return File(thumbsDir, sanitizeDisplayName(displayName))
+    }
+
+    fun isContainedInVault(path: String?): Boolean {
+        if (path.isNullOrBlank()) return false
+        return isContainedInDirectory(File(path), originalsDir)
+    }
+
+    private fun loadAllLocked(): List<RecentShotRecord> {
         if (!manifestFile.exists() || !manifestFile.isFile) return emptyList()
         val parsed = runCatching {
             deserialize(manifestFile.readText(Charsets.UTF_8))
         }.getOrDefault(emptyList())
         return parsed
-            .map { sanitizeMissingFiles(it) }
+            .map { sanitizeMissingFilesLocked(sanitizeRecordPaths(it)) }
             .sortedByDescending { it.capturedAtMillis }
     }
 
-    @Synchronized
-    fun upsert(record: RecentShotRecord): List<RecentShotRecord> {
-        val current = loadAll().toMutableList()
-        val existingIdx = current.indexOfFirst { it.id == record.id || it.contentUri == record.contentUri }
-        if (existingIdx >= 0) {
-            val previous = current[existingIdx]
-            // Clean up replaced private files only if paths changed
-            if (previous.originalSidecarPath != null && previous.originalSidecarPath != record.originalSidecarPath) {
-                runCatching { File(previous.originalSidecarPath).delete() }
-            }
-            if (previous.reportSidecarPath != null && previous.reportSidecarPath != record.reportSidecarPath) {
-                runCatching { File(previous.reportSidecarPath).delete() }
-            }
-            if (previous.thumbnailPath != null && previous.thumbnailPath != record.thumbnailPath) {
-                runCatching { File(previous.thumbnailPath).delete() }
-            }
-            current[existingIdx] = record
-        } else {
-            current.add(0, record)
-        }
-
-        val sorted = current.sortedByDescending { it.capturedAtMillis }
-        val bounded = enforceDualCap(sorted)
-        writeManifestAtomically(bounded)
-        return bounded
-    }
-
-    @Synchronized
-    fun remove(shotId: String, deletePrivateFiles: Boolean = true): List<RecentShotRecord> {
-        val current = loadAll()
-        val target = current.firstOrNull { it.id == shotId } ?: return current
-        if (deletePrivateFiles) {
-            deleteRecordPrivateFiles(target)
-        }
-        val remaining = current.filterNot { it.id == shotId }
-        writeManifestAtomically(remaining)
-        return remaining
-    }
-
-    /**
-     * Silently removes any persisted record whose MediaStore URI no longer exists (e.g., deleted
-     * externally in Google Photos) and immediately deletes its orphaned private original, report,
-     * and thumbnail files.
-     */
-    @Synchronized
-    fun pruneDeletedEntries(existsCheck: (String) -> Boolean): List<RecentShotRecord> {
-        val current = loadAll()
-        if (current.isEmpty()) return emptyList()
-
-        val surviving = mutableListOf<RecentShotRecord>()
-        var changed = false
-        for (record in current) {
-            val exists = runCatching { existsCheck(record.contentUri) }.getOrDefault(false)
-            if (exists) {
-                surviving += record
-            } else {
-                deleteRecordPrivateFiles(record)
-                changed = true
-            }
-        }
-        val bounded = enforceDualCap(surviving)
-        if (changed || bounded != current) {
-            writeManifestAtomically(bounded)
-        }
-        return bounded
-    }
-
-    fun thumbnailFileFor(displayName: String): File {
-        thumbsDir.mkdirs()
-        return File(thumbsDir, displayName)
-    }
-
-    private fun enforceDualCap(sortedNewestFirst: List<RecentShotRecord>): List<RecentShotRecord> {
+    private fun enforceDualCapLocked(sortedNewestFirst: List<RecentShotRecord>): List<RecentShotRecord> {
         val keepLimit = maxShots.coerceAtLeast(1)
         val kept = sortedNewestFirst.take(keepLimit).toMutableList()
         val evicted = if (sortedNewestFirst.size > keepLimit) {
@@ -145,10 +184,8 @@ class RecentShotsStore(
         } else {
             emptyList()
         }
-        evicted.forEach { deleteRecordPrivateFiles(it) }
+        evicted.forEach { deleteRecordPrivateFilesLocked(it) }
 
-        // Enforce 400 MB byte cap across original JPEGs by aging out the oldest originals first
-        // while keeping the finished shot's Recent entry intact (originalSidecarPath = null).
         var totalOriginalBytes = kept.sumOf { originalFileSize(it.originalSidecarPath) }
         var idx = kept.lastIndex
         while (totalOriginalBytes > maxOriginalBytes && idx >= 0) {
@@ -156,8 +193,8 @@ class RecentShotsStore(
             val origPath = rec.originalSidecarPath
             if (!origPath.isNullOrBlank()) {
                 val file = File(origPath)
-                val size = if (file.exists() && file.isFile) file.length() else 0L
-                runCatching { file.delete() }
+                val size = if (isContainedInVault(origPath) && file.exists() && file.isFile) file.length() else 0L
+                deleteIfContained(origPath)
                 totalOriginalBytes = (totalOriginalBytes - size).coerceAtLeast(0L)
                 kept[idx] = rec.copy(originalSidecarPath = null)
             }
@@ -167,10 +204,32 @@ class RecentShotsStore(
         return kept
     }
 
-    private fun sanitizeMissingFiles(record: RecentShotRecord): RecentShotRecord {
-        val orig = record.originalSidecarPath?.takeIf { File(it).isFile }
-        val rep = record.reportSidecarPath?.takeIf { File(it).isFile }
-        val thumb = record.thumbnailPath?.takeIf { File(it).isFile }
+    private fun sanitizeRecordPaths(record: RecentShotRecord): RecentShotRecord {
+        val cleanName = sanitizeDisplayName(record.displayName)
+        val safeOrig = record.originalSidecarPath?.takeIf { isContainedInVault(it) }
+        val safeRep = record.reportSidecarPath?.takeIf { isContainedInVault(it) }
+        val safeThumb = record.thumbnailPath?.takeIf { isContainedInVault(it) }
+        return if (
+            cleanName == record.displayName &&
+            safeOrig == record.originalSidecarPath &&
+            safeRep == record.reportSidecarPath &&
+            safeThumb == record.thumbnailPath
+        ) {
+            record
+        } else {
+            record.copy(
+                displayName = cleanName,
+                originalSidecarPath = safeOrig,
+                reportSidecarPath = safeRep,
+                thumbnailPath = safeThumb,
+            )
+        }
+    }
+
+    private fun sanitizeMissingFilesLocked(record: RecentShotRecord): RecentShotRecord {
+        val orig = record.originalSidecarPath?.takeIf { isContainedInVault(it) && File(it).isFile }
+        val rep = record.reportSidecarPath?.takeIf { isContainedInVault(it) && File(it).isFile }
+        val thumb = record.thumbnailPath?.takeIf { isContainedInVault(it) && File(it).isFile }
         return if (orig == record.originalSidecarPath && rep == record.reportSidecarPath && thumb == record.thumbnailPath) {
             record
         } else {
@@ -179,18 +238,24 @@ class RecentShotsStore(
     }
 
     private fun originalFileSize(path: String?): Long {
-        if (path.isNullOrBlank()) return 0L
-        val file = File(path)
+        if (!isContainedInVault(path)) return 0L
+        val file = File(path!!)
         return if (file.exists() && file.isFile) file.length() else 0L
     }
 
-    private fun deleteRecordPrivateFiles(record: RecentShotRecord) {
-        record.originalSidecarPath?.let { runCatching { File(it).delete() } }
-        record.reportSidecarPath?.let { runCatching { File(it).delete() } }
-        record.thumbnailPath?.let { runCatching { File(it).delete() } }
+    private fun deleteRecordPrivateFilesLocked(record: RecentShotRecord) {
+        deleteIfContained(record.originalSidecarPath)
+        deleteIfContained(record.reportSidecarPath)
+        deleteIfContained(record.thumbnailPath)
     }
 
-    private fun writeManifestAtomically(records: List<RecentShotRecord>) {
+    private fun deleteIfContained(path: String?) {
+        if (path.isNullOrBlank()) return
+        if (!isContainedInVault(path)) return
+        runCatching { File(path).delete() }
+    }
+
+    private fun writeManifestAtomicallyLocked(records: List<RecentShotRecord>) {
         originalsDir.mkdirs()
         val tempFile = File(originalsDir, "$MANIFEST_FILENAME.tmp")
         tempFile.writeText(serialize(records), Charsets.UTF_8)
@@ -206,6 +271,27 @@ class RecentShotsStore(
         const val MAX_ORIGINALS_COUNT = 100
         const val MAX_ORIGINALS_BYTES = 400L * 1024L * 1024L
         const val THUMBNAIL_MAX_EDGE_PX = 160
+
+        /**
+         * Strips directory separators and traversal segments so filenames stay strictly single-level basenames.
+         */
+        fun sanitizeDisplayName(rawName: String): String {
+            val base = rawName
+                .replace('\\', '/')
+                .substringAfterLast('/')
+                .replace("..", "")
+                .trim()
+                .filter { it.isLetterOrDigit() || it == '_' || it == '-' || it == '.' }
+            return if (base.isEmpty() || base == ".") "CLICKPRO_PHOTO.jpg" else base
+        }
+
+        fun isContainedInDirectory(candidate: File, rootDir: File): Boolean {
+            return runCatching {
+                val rootPath = rootDir.canonicalFile.path
+                val candidatePath = candidate.canonicalFile.path
+                candidatePath.startsWith(rootPath + File.separator)
+            }.getOrDefault(false)
+        }
 
         internal fun serialize(records: List<RecentShotRecord>): String {
             val sb = StringBuilder(records.size * 240 + 32)

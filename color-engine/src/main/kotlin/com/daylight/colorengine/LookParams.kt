@@ -31,12 +31,12 @@ data class LookParams(
 
         val GOLDEN = LookParams(
             look = Look.GOLDEN,
-            wbWarmBias = 0.024f,
+            wbWarmBias = 0.010f,
             midtoneLiftOffset = 0.011f,
-            contrastSlopeDelta = -0.02f,
+            contrastSlopeDelta = -0.05f,
             clarityStrength = 0.24f,
             vibranceStrength = 0.58f,
-            highlightWarmth = 0.012f,
+            highlightWarmth = 0.018f,
             blackTargetDay = 0.062f,
             blackTargetNight = 0.048f,
         )

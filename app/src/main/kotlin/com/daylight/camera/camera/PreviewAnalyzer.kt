@@ -63,6 +63,8 @@ class PreviewAnalyzer(
 
     @Volatile
     private var lastAnalyzedAtMs: Long = 0L
+    @Volatile
+    var paused: Boolean = false
     private var reusableBuffer: ByteArray = ByteArray(0)
 
     fun requestImmediateNextFrame() {
@@ -71,6 +73,7 @@ class PreviewAnalyzer(
 
     override fun analyze(image: ImageProxy) {
         try {
+            if (paused) return
             val now = SystemClock.elapsedRealtime()
             if (now - lastAnalyzedAtMs < minIntervalMs) return
             lastAnalyzedAtMs = now

@@ -4,6 +4,7 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -37,9 +39,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.daylight.camera.R
 import com.daylight.camera.ui.theme.DaylightPalette
@@ -51,9 +58,12 @@ import com.daylight.colorengine.RulesCatalog57
 import kotlin.math.roundToInt
 
 /**
- * Interactive All-57 Photography Rules & Human Darkroom AI Inspector Sheet inside Last-Photo Review.
- * Lets the user inspect & toggle every single one of the 57 rules across all 7 disciplines, review
- * Gemini Helium's non-generative edit plan, adjust Edit Strength, and switch 57 Rules <-> AI mode.
+ * Human-first "What we did" sheet inside Last-Photo Review (single LazyColumn for smooth 2x-font
+ * and landscape scrolling):
+ * 1. Plain-English 3–5 bullet summary of what actually improved + "On this phone · nothing uploaded".
+ * 2. Optional Second Opinion card (Try Offline Preview with zero key OR live Gemini AI).
+ * 3. Collapsible "All 57 checks" section tucked cleanly below for enthusiasts.
+ * 4. 48dp footer with quiet on-demand "Save original" (when available) + "Apply & Save".
  */
 @Composable
 fun Rules57Sheet(
@@ -77,16 +87,23 @@ fun Rules57Sheet(
     onSaveOriginal: () -> Unit = {},
 ) {
     val view = LocalView.current
+    var showAll57Checks by remember { mutableStateOf(false) }
     var selectedCategory by remember { mutableStateOf("ALL") }
+    val closeCd = stringResource(R.string.cd_close)
 
-    val summary = report?.summary57
+    val humanSummaryBullets = remember(report) {
+        report?.rules
+            ?.map { it.label.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.distinct()
+            ?.take(6)
+            .orEmpty()
+    }
+
     val allEvals = remember(report, disabledRules57) {
         val fromReport = report?.rules57.orEmpty()
         if (fromReport.size == 57) {
-            fromReport.map { ev ->
-                val isEnabled = ev.id !in disabledRules57
-                ev.copy(enabled = isEnabled)
-            }
+            fromReport.map { ev -> ev.copy(enabled = ev.id !in disabledRules57) }
         } else {
             RulesCatalog57.RULES_57.map { def ->
                 val isEnabled = def.id !in disabledRules57
@@ -119,271 +136,324 @@ fun Rules57Sheet(
                 color = DaylightPalette.HairlineWhite,
                 shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
             )
+            .semantics { isTraversalGroup = true }
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
-        // Header row: Title + Polish Score + Close
+        // Drag-to-dismiss grab handle
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(22.dp)
+                .pointerInput(onClose) {
+                    var dragY = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { dragY = 0f },
+                        onVerticalDrag = { _, dy ->
+                            dragY += dy
+                            if (dragY > 84f) onClose()
+                        },
+                    )
+                }
+                .clickable(role = Role.Button, onClickLabel = closeCd, onClick = onClose),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(DaylightPalette.HairlineWhite),
+            )
+        }
+
+        // Header: "What we did" + "On this phone · nothing uploaded" + 48dp CloseGlyph
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = stringResource(R.string.review_57_rules_title),
+                    text = stringResource(R.string.review_what_we_did),
                     style = MaterialTheme.typography.titleMedium,
                     color = DaylightPalette.PureWhite,
                 )
-                val statsLine = if (summary != null) {
-                    "${summary.appliedCount} applied · ${summary.verifiedCount} verified · ${summary.standbyCount} standby"
-                } else {
-                    "${57 - disabledRules57.size} of 57 active"
-                }
                 Text(
-                    text = statsLine,
+                    text = stringResource(R.string.review_on_device_caption),
                     style = MaterialTheme.typography.labelSmall,
                     color = DaylightPalette.MutedWhite,
                 )
             }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, onClickLabel = closeCd, onClick = onClose)
+                    .semantics { contentDescription = closeCd },
+                contentAlignment = Alignment.Center,
             ) {
-                if (summary != null) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(DaylightPalette.WarmGold)
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
-                        Text(
-                            text = "Polish ${summary.gaspScore}/100",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = DaylightPalette.PureBlack,
-                        )
-                    }
-                }
-                Text(
-                    text = "✕",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = DaylightPalette.MutedWhite,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable(role = Role.Button, onClick = onClose)
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                )
+                CloseGlyph(tint = DaylightPalette.SoftWhite, modifier = Modifier.size(18.dp))
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Quick AI Darkroom card (shows AI edit plan, rulebook codes, Edit Strength slider & 1-tap triggers)
-        Column(
+        // Single scrollable LazyColumn so 2x font scale & landscape never clip!
+        LazyColumn(
             modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(DaylightPalette.DarkroomElevated)
-                .border(
-                    width = 1.dp,
-                    color = if (report?.usedAiDarkroom == true) DaylightPalette.WarmGoldSoft else DaylightPalette.HairlineWhite,
-                    shape = RoundedCornerShape(14.dp),
-                )
-                .padding(12.dp),
+                .weight(1f)
+                .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    SparkleGlyph(tint = DaylightPalette.WarmGold, modifier = Modifier.size(14.dp))
-                    Text(
-                        text = if (report?.usedAiDarkroom == true) {
-                            "${stringResource(R.string.review_ai_plan_title)} · ${report.aiModel ?: "Gemini"}"
-                        } else {
-                            stringResource(R.string.ai_setup_title)
-                        },
-                        style = MaterialTheme.typography.labelLarge,
-                        color = DaylightPalette.WarmGold,
-                    )
-                }
-
-                Text(
-                    text = stringResource(R.string.review_ai_setup_btn),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = DaylightPalette.SoftWhite,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
-                        .clickable(role = Role.Button, onClick = onOpenAiSetup)
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                )
-            }
-
-            if (!report?.aiSummary.isNullOrBlank()) {
-                Text(
-                    text = report!!.aiSummary!!,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = DaylightPalette.PureWhite,
-                )
-            }
-
-            if (!report?.aiAppliedRules.isNullOrEmpty()) {
-                Row(
+            // 1. Plain-English 3–5 bullet summary
+            item(key = "human_summary") {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(DaylightPalette.DarkroomElevated.copy(alpha = 0.72f))
+                        .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(14.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
-                    report!!.aiAppliedRules.forEach { r ->
-                        val label = if (r.ruleId.isNotEmpty()) "${r.ruleId} · ${r.rule}" else r.rule
+                    if (humanSummaryBullets.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.review_captured_naturally),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = DaylightPalette.SoftWhite,
+                        )
+                    } else {
+                        humanSummaryBullets.forEach { bullet ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(DaylightPalette.WarmGold),
+                                )
+                                Text(
+                                    text = bullet,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = DaylightPalette.PureWhite,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Quiet Optional Second Opinion card (Try Offline Preview + optional Gemini AI)
+            item(key = "second_opinion_card") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(DaylightPalette.DarkroomElevated)
+                        .border(
+                            width = 1.dp,
+                            color = if (report?.usedAiDarkroom == true) DaylightPalette.WarmGoldSoft else DaylightPalette.HairlineWhite,
+                            shape = RoundedCornerShape(14.dp),
+                        )
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            SparkleGlyph(tint = DaylightPalette.WarmGold, modifier = Modifier.size(14.dp))
+                            Text(
+                                text = stringResource(R.string.review_ai_second_opinion),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = DaylightPalette.PureWhite,
+                            )
+                        }
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(DaylightPalette.PureBlack.copy(alpha = 0.65f))
-                                .border(1.dp, DaylightPalette.WarmGoldSoft, RoundedCornerShape(8.dp))
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                                .heightIn(min = 44.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(role = Role.Button, onClick = onOpenAiSetup)
+                                .padding(horizontal = 8.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = label,
+                                text = stringResource(R.string.review_ai_setup_btn),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = DaylightPalette.WarmGold,
+                            )
+                        }
+                    }
+
+                    val aiPlan = report?.aiSummary
+                    if (!aiPlan.isNullOrBlank()) {
+                        Text(
+                            text = aiPlan,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DaylightPalette.SoftWhite,
+                        )
+                    }
+
+                    if (report?.usedAiDarkroom == true) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.review_ai_strength),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DaylightPalette.MutedWhite,
+                            )
+                            Slider(
+                                value = aiStrength,
+                                onValueChange = onAiStrengthChange,
+                                valueRange = 0f..1f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = DaylightPalette.WarmGold,
+                                    activeTrackColor = DaylightPalette.WarmGold,
+                                    inactiveTrackColor = DaylightPalette.HairlineWhite,
+                                ),
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "${(aiStrength * 100f).roundToInt()}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DaylightPalette.WarmGold,
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        // Always-available zero-key offline preview!
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(DaylightPalette.DarkroomSurface)
+                                .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
+                                .clickable(enabled = !isReprocessing, role = Role.Button) {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    onRunAiPreview()
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.review_ai_try_offline),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DaylightPalette.SoftWhite,
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(DaylightPalette.WarmGold)
+                                .clickable(enabled = !isReprocessing, role = Role.Button) {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    if (hasApiKey) onRunAiLive() else onOpenAiSetup()
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (hasApiKey) R.string.review_ai_run_live else R.string.review_ai_add_key,
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DaylightPalette.PureBlack,
                             )
                         }
                     }
                 }
             }
 
-            if (report?.usedAiDarkroom == true) {
+            // 3. Collapsible "All 57 checks" disclosure row (collapsed by default!)
+            item(key = "all_57_toggle") {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "${stringResource(R.string.review_ai_strength)} ${(aiStrength * 100f).roundToInt()}%",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = DaylightPalette.SoftWhite,
-                    )
-                    Slider(
-                        value = aiStrength,
-                        onValueChange = onAiStrengthChange,
-                        valueRange = 0f..1f,
-                        steps = 19,
-                        colors = SliderDefaults.colors(
-                            thumbColor = DaylightPalette.WarmGold,
-                            activeTrackColor = DaylightPalette.WarmGold,
-                            inactiveTrackColor = DaylightPalette.HairlineWhite,
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(start = 10.dp)
-                            .height(26.dp),
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(DaylightPalette.WarmGold)
-                        .clickable(enabled = !isReprocessing, role = Role.Button) {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            if (hasApiKey) onRunAiLive() else onOpenAiSetup()
-                        }
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = when {
-                            isReprocessing -> stringResource(R.string.review_reprocessing)
-                            hasApiKey -> stringResource(R.string.review_ai_run_live)
-                            else -> stringResource(R.string.review_ai_add_key)
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = DaylightPalette.PureBlack,
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(DaylightPalette.DarkroomSurface)
-                        .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
-                        .clickable(enabled = !isReprocessing, role = Role.Button) {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            onRunRules57()
-                        }
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = stringResource(R.string.mode_rules_57),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = DaylightPalette.PureWhite,
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // 7-Discipline Category Filter Chips + All 57 On reset
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            CategoryChip("All 57", selectedCategory == "ALL") { selectedCategory = "ALL" }
-            RulesCatalog57.CATEGORIES_7.forEach { cat ->
-                CategoryChip("${cat.id} (${cat.count})", selectedCategory == cat.id) {
-                    selectedCategory = cat.id
-                }
-            }
-            if (disabledRules57.isNotEmpty()) {
-                Text(
-                    text = stringResource(R.string.review_all_57_on),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = DaylightPalette.WarmGold,
-                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(DaylightPalette.DarkroomElevated.copy(alpha = 0.55f))
+                        .border(1.dp, DaylightPalette.HairlineWhite.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
                         .clickable(role = Role.Button) {
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            onAll57On()
+                            showAll57Checks = !showAll57Checks
                         }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                )
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.review_all_57_checks),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = DaylightPalette.SoftWhite,
+                    )
+                    ChevronGlyph(pointingUp = showAll57Checks, modifier = Modifier.size(16.dp))
+                }
             }
-        }
 
-        Spacer(modifier = Modifier.height(8.dp))
+            if (showAll57Checks) {
+                item(key = "category_chips") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CategoryChip("All", selectedCategory == "ALL") { selectedCategory = "ALL" }
+                        RulesCatalog57.CATEGORIES_7.forEach { cat ->
+                            CategoryChip("${cat.label} (${cat.count})", selectedCategory == cat.id) {
+                                selectedCategory = cat.id
+                            }
+                        }
+                        if (disabledRules57.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 44.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable(role = Role.Button) {
+                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                        onAll57On()
+                                    }
+                                    .padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.review_all_57_on),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DaylightPalette.WarmGold,
+                                )
+                            }
+                        }
+                    }
+                }
 
-        // Scrollable 57-rule checklist
-        LazyColumn(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            items(filteredRules, key = { it.id }) { rule ->
-                Rule57Row(
-                    rule = rule,
-                    onToggle = {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        onToggleRule(rule.id)
-                    },
-                )
+                items(filteredRules, key = { it.id }) { rule ->
+                    Rule57Row(
+                        rule = rule,
+                        onToggle = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            onToggleRule(rule.id)
+                        },
+                    )
+                }
             }
         }
 
@@ -453,6 +523,7 @@ private fun CategoryChip(
 ) {
     Box(
         modifier = Modifier
+            .heightIn(min = 44.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(if (active) DaylightPalette.WarmGoldSoft.copy(alpha = 0.22f) else DaylightPalette.DarkroomElevated)
             .border(
@@ -461,7 +532,12 @@ private fun CategoryChip(
                 shape = RoundedCornerShape(999.dp),
             )
             .clickable(role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .semantics {
+                contentDescription = text
+                stateDescription = if (active) text else ""
+            }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
@@ -478,19 +554,20 @@ private fun Rule57Row(
 ) {
     val (badgeBg, badgeFg, badgeText) = when (rule.status) {
         Rule57Status.APPLIED -> Triple(DaylightPalette.WarmGold, DaylightPalette.PureBlack, "Applied")
-        Rule57Status.VERIFIED -> Triple(Color(0xFF1A3A28), Color(0xFF8CE5A6), "Verified")
-        Rule57Status.STANDBY -> Triple(Color(0xFF232732), DaylightPalette.MutedWhite, "Standby")
+        Rule57Status.VERIFIED -> Triple(Color(0xFF1A3A28), Color(0xFF8CE5A6), "Checked")
+        Rule57Status.STANDBY -> Triple(Color(0xFF232732), DaylightPalette.MutedWhite, "Ready")
         Rule57Status.OFF -> Triple(Color(0xFF3A1F24), Color(0xFFF87171), "Off")
     }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(DaylightPalette.DarkroomElevated.copy(alpha = 0.72f))
             .border(1.dp, DaylightPalette.HairlineWhite.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
             .clickable(role = Role.Checkbox, onClick = onToggle)
-            .padding(horizontal = 8.dp, vertical = 8.dp),
+            .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Checkbox(
@@ -501,7 +578,7 @@ private fun Rule57Row(
                 checkmarkColor = DaylightPalette.PureBlack,
                 uncheckedColor = DaylightPalette.MutedWhite,
             ),
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier.size(24.dp),
         )
         Spacer(modifier = Modifier.width(8.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -510,22 +587,13 @@ private fun Rule57Row(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                Text(
+                    text = rule.name,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = DaylightPalette.PureWhite,
                     modifier = Modifier.weight(1f),
-                ) {
-                    Text(
-                        text = rule.id,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = DaylightPalette.WarmGold,
-                    )
-                    Text(
-                        text = rule.name,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = DaylightPalette.PureWhite,
-                    )
-                }
+                )
+                Spacer(modifier = Modifier.width(8.dp))
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))

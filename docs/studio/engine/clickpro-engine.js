@@ -198,12 +198,12 @@ export const LOOKS = Object.freeze({
   GOLDEN: Object.freeze({
     look: "GOLDEN",
     label: "Golden",
-    wbWarmBias: 0.024,
+    wbWarmBias: 0.010,
     midtoneLiftOffset: 0.011,
-    contrastSlopeDelta: -0.02,
+    contrastSlopeDelta: -0.05,
     clarityStrength: 0.24,
     vibranceStrength: 0.58,
-    highlightWarmth: 0.012,
+    highlightWarmth: 0.018,
     blackTargetDay: 0.062,
     blackTargetNight: 0.048,
     chromaCap: 0.28,
@@ -974,7 +974,7 @@ function computeToneCurveParams(stats, lookParams, userBrilliance) {
   const dayBlackTarget =
     0.102 - 0.017 * wFlatHighKey + 0.013 * highFlarePort - 0.043 * extraDarkPort + lowFlareMargin;
   const targetL1 = lerp(dayBlackTarget, 0.090, wNight);
-  const y0 = lerp(0.0125, 0.0122, wNight);
+  const y0 = lerp(0.0155, 0.0165, wNight);
 
   const k1 = clamp(p1 - 0.005, 0.04, 0.33);
   const k2 = k1 + lerp(0.028, 0.021, extraDarkPort);
@@ -1052,7 +1052,7 @@ function computeToneCurveParams(stats, lookParams, userBrilliance) {
   const shoulderPull =
     0.020 * (1.0 - smoothstep(0.012, 0.042, hiBoost)) * (1.0 - 0.85 * wFlatHighKey) * (1.0 - 0.80 * wNight);
   const yK4Des = clamp(
-    k4 + hiBoost + 0.018 * wNight + 0.047 * wFlatHighKey - shoulderPull - wbHeadroom * 0.85,
+    k4 + hiBoost + 0.008 * wNight + 0.047 * wFlatHighKey - shoulderPull - wbHeadroom * 0.85,
     yK3 + 0.40 * (k4 - k3),
     Math.min(0.954 - wbHeadroom * 0.85, maxYK4Top)
   );
@@ -1407,6 +1407,10 @@ function vignetteStrengthForConfidence(subjectConfidence) {
   return lerp(0.028, 0.079, wConf);
 }
 
+function vignetteStrengthForScene(subjectConfidence, nightWeight) {
+  return vignetteStrengthForConfidence(subjectConfidence) * (1.0 - 0.50 * clamp(nightWeight || 0.0, 0.0, 1.0));
+}
+
 // ---------------------------------------------------------------------------
 // Stage 6 (M1-C + M4): Skin Protection & Perceptual Color
 // ---------------------------------------------------------------------------
@@ -1482,7 +1486,10 @@ function applySkinProtectionCartesian(lIn, aIn, bIn, cIn, hIn, lMapped, baseChro
   const targetC = Math.min(cIn * finalScale + melaninLift, darkShadowCap);
   const finalRatio = cIn > 1e-5 ? targetC / cIn : finalScale;
 
-  out.l = lMapped;
+  const specRolloff = 0.022 * wFaceInterior * smoothstep(0.73, 0.89, lMapped);
+  const lOut = Math.max(0.01, lMapped - specRolloff);
+
+  out.l = lOut;
   out.a = aRot * finalRatio;
   out.b = bRot * finalRatio;
   out.skinWeight = wSkin;
@@ -1508,10 +1515,17 @@ function applyPerceptualColorInto(
     let a0 = 0.0;
     let b0 = 0.0;
     if (enableTrueColor && lookParams.highlightWarmth > 1e-5) {
-      const wHi = smoothstep(0.58, 0.74, lMapped) * (1.0 - smoothstep(0.76, 0.88, lMapped));
-      if (wHi > 0.0) {
-        a0 = lookParams.highlightWarmth * 0.45 * wHi;
-        b0 = lookParams.highlightWarmth * 1.10 * wHi;
+      const hw = lookParams.highlightWarmth;
+      const wNeutralWhite = smoothstep(0.70, 0.85, lMapped);
+      const wMidWarm =
+        smoothstep(0.28, 0.48, lMapped) * (1.0 - smoothstep(0.74, 0.88, lMapped)) * (1.0 - wNeutralWhite);
+      if (wMidWarm > 0.0) {
+        a0 = hw * 0.34 * wMidWarm;
+        b0 = hw * 0.88 * wMidWarm;
+      }
+      if (hw >= 0.008) {
+        const wShadowSplit = 1.0 - smoothstep(0.10, 0.24, lMapped);
+        b0 -= 0.0025 * wShadowSplit;
       }
     }
     out.l = lMapped;
@@ -1558,7 +1572,7 @@ function applyPerceptualColorInto(
       wCeruleanMid
     );
 
-    const cDecayScale = lerp(0.058, 0.088, nightWeight);
+    const cDecayScale = lerp(0.058, 0.042, nightWeight);
     const cRatio = Math.pow(cIn / cDecayScale, 1.60);
     const vBoost = lookParams.vibranceStrength * 1.62 * wChroma * hiVibranceTaper * Math.exp(-cRatio);
     sC = 1.0 + vBoost + 0.22 * wCeruleanMid * smoothstep(0.005, 0.014, cIn);
@@ -1607,7 +1621,7 @@ function applyPerceptualColorInto(
       const wCoolHue = 1.0 - smoothstep(18.0, 38.0, angleDiffDeg(hIn, 256.0));
       if (wCoolHue > 0.0) {
         const wSkyBand = smoothstep(0.26, 0.42, lIn) * (1.0 - smoothstep(0.66, 0.80, lIn));
-        lOut = Math.max(0.032, lOut - 0.114 * nightWeight * wCoolHue * wSkyBand);
+        lOut = Math.max(0.036, lOut - 0.095 * nightWeight * wCoolHue * wSkyBand);
       }
     }
 
@@ -1635,7 +1649,7 @@ function applyPerceptualColorInto(
   const tShadowDay = 0.24 + 0.76 * smoothstep(0.11, 0.25, lOut);
   const tShadowNight = 0.38 + 0.62 * smoothstep(0.025, 0.12, lOut);
   const tShadow = enableTrueColor ? lerp(tShadowDay, tShadowNight, nightWeight) : 1.0;
-  const effectiveCap = Math.min(lookParams.chromaCap, 0.26);
+  const effectiveCap = Math.min(lookParams.chromaCap, lerp(0.26, 0.22, nightWeight));
   const bgChromaFactor = 1.0 - 0.06 * clamp(vigStrength / 0.065, 0.0, 1.15) * vigW;
   const taper = tShadow * bgChromaFactor;
 
@@ -1654,11 +1668,21 @@ function applyPerceptualColorInto(
   }
 
   if (enableTrueColor && lookParams.highlightWarmth > 1e-5) {
-    const wHi =
-      smoothstep(0.58, 0.74, lOut) * (1.0 - smoothstep(0.76, 0.88, lOut)) * (1.0 - 0.80 * skinW);
-    if (wHi > 0.0) {
-      outA += lookParams.highlightWarmth * 0.45 * wHi;
-      outB += lookParams.highlightWarmth * 1.10 * wHi;
+    const hw = lookParams.highlightWarmth;
+    const wNeutralWhite =
+      smoothstep(0.70, 0.85, lOut) * (1.0 - smoothstep(0.015, 0.035, cIn));
+    const wWarmPrint =
+      smoothstep(0.26, 0.48, lOut) *
+      (1.0 - smoothstep(0.76, 0.90, lOut)) *
+      (1.0 - wNeutralWhite) *
+      (1.0 - 0.65 * skinW);
+    if (wWarmPrint > 0.0) {
+      outA += hw * 0.34 * wWarmPrint;
+      outB += hw * 0.88 * wWarmPrint;
+    }
+    if (hw >= 0.008) {
+      const wShadowSplit = (1.0 - smoothstep(0.10, 0.24, lOut)) * (1.0 - 0.80 * skinW);
+      outB -= 0.0025 * wShadowSplit;
     }
   }
 
@@ -3712,7 +3736,7 @@ export function processRgba(rgba, width, height, options = {}) {
 
   const vigStrength =
     toggles.m7SubjectLifted && (!rule57 || rule57.D2 !== false)
-      ? vignetteStrengthForConfidence(stats.subjectConfidence)
+      ? vignetteStrengthForScene(stats.subjectConfidence, stats.nightWeight)
       : 0.0;
 
   const n = width * height;

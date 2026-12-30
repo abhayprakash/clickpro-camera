@@ -6,58 +6,86 @@
     <string name="permission_camera_message">ClickPro needs your camera to capture every moment in true, natural light.</string>
     <string name="permission_camera_action">Allow camera</string>
     <string name="permission_camera_settings">Open settings</string>
-    <string name="permission_pick_photo">Or edit an existing photo</string>
+    <string name="permission_pick_photo">Or fix a photo you already took</string>
     <string name="intent_edit_in_clickpro">Edit in ClickPro</string>
 
     <!-- Minimal Viewfinder Controls -->
     <string name="cd_shutter">Take photo</string>
     <string name="cd_flip_camera">Switch camera</string>
     <string name="cd_last_photo">View last photo</string>
-    <string name="cd_import_photo">Edit a photo from library</string>
+    <string name="cd_import_photo">Fix a photo from library</string>
+    <string name="cd_add_photo">Import a photo to fix</string>
     <string name="cd_brilliance">Adjust brightness</string>
     <string name="cd_workflow_toggle">Switch capture workflow</string>
     <string name="cd_flash_off">Flash off</string>
     <string name="cd_flash_auto">Flash auto</string>
     <string name="cd_flash_on">Flash on</string>
+    <string name="cd_close">Close</string>
+    <string name="cd_show_key">Show key</string>
+    <string name="cd_hide_key">Hide key</string>
+    <string name="cd_zoom_preset">Set zoom level</string>
 
-    <!-- Calm Workflow Pill (Auto save vs Google Photos auto-handoff) -->
+    <!-- Accessibility Actions -->
+    <string name="a11y_show_original">Show original</string>
+    <string name="a11y_show_clickpro">Show ClickPro</string>
+    <string name="a11y_center_split">Center comparison split</string>
+    <string name="a11y_brighter">Brighter</string>
+    <string name="a11y_darker">Darker</string>
+    <string name="a11y_reset_brightness">Reset brightness</string>
+
+    <!-- Calm Workflow Pill -->
     <string name="workflow_auto">Auto</string>
     <string name="workflow_photos">Photos</string>
 
-    <!-- Processing Engine Toggle (All 57 Rules offline vs Gemini AI Darkroom) -->
-    <string name="mode_rules_57">57 Rules</string>
+    <!-- Quiet Optional AI Second Opinion (strictly in Review, never on viewfinder) -->
+    <string name="mode_rules_57">True Color</string>
     <string name="mode_ai">AI</string>
-    <string name="cd_mode_toggle">Switch between 57 Rules and AI</string>
-    <string name="ai_setup_title">Gemini AI Darkroom</string>
-    <string name="ai_setup_subtitle">Uses your own free Google AI Studio key (stored only on this phone — billed only to your Google AI Studio quota). Evaluates all 57 photography rules while keeping 100% original pixels.</string>
-    <string name="ai_key_label">Your Gemini API key (on-device only)</string>
+    <string name="cd_mode_toggle">Switch between True Color and optional AI</string>
+    <string name="ai_setup_title">AI Second Opinion</string>
+    <string name="ai_setup_subtitle">Try an instant on-device preview anytime, or add your own free Google AI Studio key for a tailored darkroom second opinion. Nothing is uploaded unless you tap AI.</string>
+    <string name="ai_free_note">Free in Google AI Studio · No credit card</string>
+    <string name="ai_byok_title">Use your own free Gemini key (optional)</string>
+    <string name="ai_key_label">Your Gemini key (encrypted on this phone)</string>
     <string name="ai_key_placeholder">Paste AIza… key</string>
-    <string name="ai_key_required_hint">Paste your Gemini key above, or tap Get free Gemini key.</string>
-    <string name="ai_model_label">Vision model</string>
-    <string name="ai_get_free_key">Get free Gemini key</string>
+    <string name="ai_paste_clipboard">Paste</string>
+    <string name="ai_key_required_hint">Paste your key above, or tap Try Offline Preview below.</string>
+    <string name="ai_model_label">Advanced model</string>
+    <string name="ai_get_free_key">Get free key</string>
     <string name="ai_save_key">Save &amp; enable AI</string>
     <string name="ai_clear_key">Clear key</string>
-    <string name="ai_use_rules_offline">Use 57 Rules offline</string>
-    <string name="review_57_rules_title">57 Photography Rules</string>
-    <string name="review_ai_plan_title">Darkroom edit plan</string>
-    <string name="review_ai_strength">Edit strength</string>
-    <string name="review_ai_run_live">Edit with Gemini AI</string>
-    <string name="review_ai_add_key">Add Gemini API key</string>
-    <string name="review_ai_preview">Preview AI darkroom</string>
+    <string name="ai_use_rules_offline">Stay on True Color (offline)</string>
+    <string name="review_ai_try_offline">Try Offline Preview</string>
+    <string name="review_ai_second_opinion">Second Opinion</string>
+    <string name="review_what_we_did">What we did</string>
+    <string name="review_on_device_caption">On this phone · nothing uploaded</string>
+    <string name="review_all_57_checks">All 57 checks</string>
+    <string name="review_57_rules_title">What we did</string>
+    <string name="review_ai_plan_title">Second opinion plan</string>
+    <string name="review_ai_strength">Strength</string>
+    <string name="review_ai_run_live">Run AI Second Opinion</string>
+    <string name="review_ai_add_key">Add free Gemini key</string>
+    <string name="review_ai_preview">Try Offline Preview</string>
     <string name="review_ai_setup_btn">AI key</string>
-    <string name="review_all_57_on">All 57 on</string>
+    <string name="review_all_57_on">Reset checks</string>
     <string name="review_apply_rules">Apply &amp; Save</string>
     <string name="review_reprocessing">Applying…</string>
-    <string name="review_asking_gemini">Asking Gemini AI…</string>
+    <string name="review_asking_gemini">Asking Gemini…</string>
     <string name="review_importing_photo">Opening photo…</string>
-    <string name="review_import_photo">Edit another photo</string>
+    <string name="review_import_photo">Fix another photo</string>
     <string name="review_save_original">Save original</string>
     <string name="review_saving_original">Saving original…</string>
     <string name="cd_recent_shot">Recent photo</string>
-    <string name="status_ai_key_saved">Gemini AI ready on device</string>
-    <string name="status_ai_applied">Saved with AI Darkroom + 57 rules</string>
-    <string name="status_rules_applied">Saved with all 57 rules</string>
+    <string name="status_ai_key_saved">AI Second Opinion ready on this phone</string>
+    <string name="status_ai_applied">Saved with AI Second Opinion</string>
+    <string name="status_rules_applied">Saved in True Color</string>
     <string name="status_original_saved">Original saved to ClickPro Originals</string>
+
+    <!-- Share Options & Delete Undo -->
+    <string name="share_option_photo">Share photo</string>
+    <string name="share_option_before_after">Share Before / After card</string>
+    <string name="share_creating_card">Creating comparison card…</string>
+    <string name="delete_undo_banner">Photo deleted</string>
+    <string name="delete_undo_action">Undo</string>
 
     <!-- Whisper-Quiet Live Coaching Cues (closed vocabulary, strictly <= 2 words) -->
     <string name="cue_level">Level</string>
@@ -72,11 +100,12 @@
     <string name="look_crisp">Crisp</string>
 
     <!-- Last-Photo Review (NEVER shown on live viewfinder) -->
-    <string name="review_rules_applied">Rules applied</string>
-    <string name="review_captured_naturally">Captured naturally</string>
+    <string name="review_rules_applied">What we did</string>
+    <string name="review_captured_naturally">Captured in natural light</string>
     <string name="review_original">Original</string>
     <string name="review_clickpro">ClickPro</string>
     <string name="review_adjust">Adjust</string>
+    <string name="review_share">Share</string>
     <string name="review_edit_in_photos">Edit in Photos</string>
     <string name="review_view_in_photos">Open in Photos</string>
     <string name="cd_compare_divider">Compare before and after</string>

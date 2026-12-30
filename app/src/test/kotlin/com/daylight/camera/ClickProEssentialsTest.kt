@@ -121,12 +121,17 @@ class ClickProEssentialsTest {
         assertTrue("Manifest must support Android Edit -> ClickPro for external photos", manifest.contains("android.intent.action.EDIT"))
         assertTrue("Manifest must use singleTop launchMode for clean external intent delivery", manifest.contains("android:launchMode=\"singleTop\""))
 
+        assertTrue("Manifest must disable Auto Backup so API keys and private vault never leak to Drive", manifest.contains("android:allowBackup=\"false\""))
+        assertTrue("Manifest must wire dataExtractionRules", manifest.contains("android:dataExtractionRules=\"@xml/data_extraction_rules\""))
+        assertTrue("Manifest must wire fullBackupContent", manifest.contains("android:fullBackupContent=\"@xml/backup_rules\""))
+        assertTrue("Manifest must declare scoped FileProvider for Before/After share cards", manifest.contains("androidx.core.content.FileProvider"))
+
         val gradle = resolveAppFile("build.gradle.kts").readText()
         assertTrue(gradle.contains("applicationId = \"com.abhayprakash.clickpro\""))
         assertTrue(gradle.contains("compileSdk = 36"))
         assertTrue(gradle.contains("targetSdk = 36"))
-        assertTrue(gradle.contains("versionCode = 6"))
-        assertTrue(gradle.contains("versionName = \"1.4.0\""))
+        assertTrue(gradle.contains("versionCode = 7"))
+        assertTrue(gradle.contains("versionName = \"1.5.0\""))
         assertTrue(gradle.contains("isMinifyEnabled = true"))
         assertTrue(gradle.contains("isShrinkResources = true"))
         assertFalse(

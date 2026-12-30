@@ -328,11 +328,11 @@ object HumanDarkroom {
         val convergence = rightS - leftS
 
         // Require genuinely opposite inward or outward lean (not uniform tilt)
-        if (leftS * rightS >= 0f || abs(convergence) < 0.065f) {
+        if (leftS * rightS >= 0f || abs(convergence) < 0.045f) {
             return KeystoneEstimate(0, round3(leftS), round3(rightS), 0f)
         }
-        val ks = (convergence * 75f).roundToInt().coerceIn(-20, 20)
-        if (abs(ks) < 3) return KeystoneEstimate(0, round3(leftS), round3(rightS), 0f)
+        val ks = (convergence * 75f).roundToInt().coerceIn(-8, 8)
+        if (abs(ks) < 2) return KeystoneEstimate(0, round3(leftS), round3(rightS), 0f)
         val conf = (min(sumLeftW, sumRightW) / 60f).coerceIn(0f, 1f)
         return KeystoneEstimate(ks, round3(leftS), round3(rightS), round3(conf))
     }
@@ -523,14 +523,15 @@ object HumanDarkroom {
         val bG = FloatArray(bn)
         val bB = FloatArray(bn)
 
+        val lut = ColorSpace.SRGB8_TO_LINEAR
         for (y in 0 until bh) {
             val sy = min(h - 1, (y * h) / bh) * w
             val row = y * bw
             for (x in 0 until bw) {
                 val p = src[sy + min(w - 1, (x * w) / bw)]
-                bR[row + x] = ((p ushr 16) and 0xFF).toFloat()
-                bG[row + x] = ((p ushr 8) and 0xFF).toFloat()
-                bB[row + x] = (p and 0xFF).toFloat()
+                bR[row + x] = lut[(p ushr 16) and 0xFF]
+                bG[row + x] = lut[(p ushr 8) and 0xFF]
+                bB[row + x] = lut[p and 0xFF]
             }
         }
 
@@ -604,13 +605,13 @@ object HumanDarkroom {
 
                     val p = dst[idx]
                     val alpha = p and -0x1000000
-                    val sr = (p ushr 16) and 0xFF
-                    val sg = (p ushr 8) and 0xFF
-                    val sb = p and 0xFF
+                    val sr = lut[(p ushr 16) and 0xFF]
+                    val sg = lut[(p ushr 8) and 0xFF]
+                    val sb = lut[p and 0xFF]
                     val keep = 1f - wBlur
-                    val nr = (sr * keep + blurR * wBlur + 0.5f).toInt().coerceIn(0, 255)
-                    val ng = (sg * keep + blurG * wBlur + 0.5f).toInt().coerceIn(0, 255)
-                    val nb = (sb * keep + blurB * wBlur + 0.5f).toInt().coerceIn(0, 255)
+                    val nr = ColorSpace.linearToSrgb8(sr * keep + blurR * wBlur)
+                    val ng = ColorSpace.linearToSrgb8(sg * keep + blurG * wBlur)
+                    val nb = ColorSpace.linearToSrgb8(sb * keep + blurB * wBlur)
                     dst[idx] = alpha or (nr shl 16) or (ng shl 8) or nb
                     idx++
                 }

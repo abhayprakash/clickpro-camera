@@ -1,74 +1,128 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-studio-mode="rules">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ClickPro Studio — Pure Rules-Based Photo Tester (No AI)</title>
-  <link rel="icon" type="image/png" href="icons/icon32.png" />
-  <link rel="stylesheet" href="studio.css" />
+  <title>ClickPro Algorithm Tester — 100% Offline · Zero AI</title>
+  <link rel="icon" type="image/png" href="../studio/icons/icon32.png" />
+  <link rel="stylesheet" href="../studio/studio.css" />
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">
-      <img src="icons/icon48.png" alt="ClickPro" class="brand-icon" />
-      <div>
-        <div class="brand-title">ClickPro Studio · All 57 Rules</div>
-        <div class="brand-sub">100% on-device deterministic 57-rule photography engine · 7 disciplines · zero AI calls</div>
-      </div>
+    <div class="topbar-left">
+      <a class="home-link" href="../" aria-label="Back to ClickPro home">
+        <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M15 18l-6-6 6-6" />
+        </svg>
+        <img src="../studio/icons/icon48.png" alt="" class="brand-icon" />
+        <span class="brand-title">ClickPro Tester</span>
+      </a>
+      <span class="mode-badge offline">100% Offline · Zero AI</span>
     </div>
 
-    <div class="meta-pills">
+    <div class="meta-pills" aria-label="Photo metadata">
       <span id="fileNamePill" class="pill">Portrait</span>
-      <span id="dimsPill" class="pill pill-muted">—</span>
-      <span id="timingPill" class="pill pill-gold">—</span>
+      <span id="dimsPill" class="pill pill-muted" aria-label="Image dimensions">—</span>
+      <span id="timingPill" class="pill pill-gold" aria-label="Processing time">—</span>
     </div>
 
     <div class="top-actions">
-      <label class="btn btn-secondary">
-        Load Photos
-        <input id="fileInput" type="file" accept="image/*" multiple hidden />
-      </label>
-      <button id="webcamBtn" class="btn btn-secondary" type="button">Webcam</button>
-      <button id="exportCompareBtn" class="btn btn-secondary" type="button">Save Compare</button>
-      <button id="exportJpgBtn" class="btn btn-primary" type="button">Save Full-Res JPG</button>
+      <button id="loadPhotosBtn" class="btn btn-secondary" type="button" aria-label="Load photos from device">
+        <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <polyline points="17 8 12 3 7 8" />
+          <line x1="12" y1="3" x2="12" y2="15" />
+        </svg>
+        <span class="btn-label-desktop">Load Photos</span>
+      </button>
+      <input id="fileInput" type="file" accept="image/*" multiple class="sr-only" tabindex="-1" />
+
+      <button id="webcamBtn" class="btn btn-secondary" type="button" aria-pressed="false" aria-label="Toggle live webcam tester">
+        <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M23 7l-7 5 7 5V7z" />
+          <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
+        </svg>
+        <span class="btn-label-desktop">Webcam</span>
+      </button>
+
+      <div class="export-menu-wrap">
+        <button id="exportMenuBtn" class="btn btn-primary" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="exportDropdown">
+          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+          <span>Export</span>
+        </button>
+        <div id="exportDropdown" class="export-dropdown hidden" role="menu">
+          <button id="exportJpgBtn" class="btn btn-primary" type="button" role="menuitem">Save Full-Res JPG</button>
+          <button id="exportCompareBtn" class="btn btn-secondary" type="button" role="menuitem">Save Before/After PNG</button>
+          <a class="btn btn-ghost" href="../studio-ai/" role="menuitem">Switch to Optional AI Studio</a>
+        </div>
+      </div>
     </div>
   </header>
 
   <main class="workspace">
-    <!-- Left / Center Viewport -->
-    <section class="stage-column">
+    <section class="stage-column" aria-label="Photo comparison stage">
       <div class="view-toolbar">
-        <div class="segmented" role="tablist" aria-label="View mode">
-          <button class="seg-btn active" data-view="split" type="button">Side-by-Side</button>
-          <button class="seg-btn" data-view="wipe" type="button">Wipe</button>
-          <button class="seg-btn" data-view="original" type="button">Original</button>
-          <button class="seg-btn" data-view="processed" type="button">ClickPro</button>
+        <div class="segmented" role="group" aria-label="View mode">
+          <button class="seg-btn active" data-view="wipe" type="button" aria-pressed="true">Wipe</button>
+          <button class="seg-btn" data-view="split" type="button" aria-pressed="false">Split</button>
+          <button class="seg-btn" data-view="original" type="button" aria-pressed="false">Original</button>
+          <button class="seg-btn" data-view="processed" type="button" aria-pressed="false">ClickPro</button>
         </div>
 
         <div class="toolbar-right">
           <span id="cropActivePill" class="pill pill-gold hidden">Reframed</span>
-          <button id="guidesToggleBtn" class="btn btn-ghost active" type="button" title="Show Rule-of-Thirds, Looking Room, Symmetry, Leading Lines, Sky ND & Crop Frame guides">
-            Rule Guides: On
+          <button id="guidesToggleBtn" class="btn btn-ghost" type="button" aria-pressed="false" title="Toggle Rule-of-Thirds, Looking Room, Symmetry, Leading Lines & Sky ND guides">
+            Guides: Off
           </button>
-          <span class="pill pill-muted">57 Rules · Zero AI</span>
-          <button id="peekOriginalBtn" class="btn btn-ghost" type="button" title="Hold or press Spacebar">
-            Hold to Peek Original
+          <button id="peekOriginalBtn" class="btn btn-ghost" type="button" aria-pressed="false" title="Hold button or press Spacebar to view full uncropped Original">
+            Peek Original
           </button>
-          <span id="statusSpinner" class="status-chip hidden">Processing…</span>
         </div>
       </div>
 
-      <div id="viewport" class="viewport" tabindex="0">
+      <div id="alertBanner" class="alert-banner hidden" role="alert" aria-live="assertive">
+        <span id="alertBannerText" class="alert-banner-text"></span>
+        <button id="alertDismissBtn" class="alert-dismiss-btn" type="button" aria-label="Dismiss error message">Dismiss</button>
+      </div>
+
+      <div id="viewport" class="viewport">
+        <!-- Processing Shimmer Overlay (keeps photo visible dimmed 55%) -->
+        <div id="processingOverlay" class="processing-overlay hidden" role="status" aria-live="polite">
+          <div class="processing-shimmer" aria-hidden="true"></div>
+          <div class="processing-pill">
+            <span class="spinner-dot" aria-hidden="true"></span>
+            <span id="processingLabel">Applying True Color…</span>
+            <button id="processingCancelBtn" class="processing-cancel-btn hidden" type="button">Cancel</button>
+          </div>
+        </div>
+
         <!-- Wipe / Single Image Canvas Stage -->
-        <div id="compareStage" class="compare-stage hidden">
-          <canvas id="processedCanvas" class="stage-canvas"></canvas>
+        <div id="compareStage" class="compare-stage">
+          <canvas id="processedCanvas" class="stage-canvas" role="img" aria-label="ClickPro processed photograph"></canvas>
           <div id="originalClip" class="original-clip">
-            <canvas id="originalCanvas" class="stage-canvas"></canvas>
+            <canvas id="originalCanvas" class="stage-canvas" role="img" aria-label="Original unprocessed photograph"></canvas>
           </div>
 
           <div id="wipeLine" class="wipe-line">
-            <div id="wipeHandle" class="wipe-handle" title="Drag to compare Original vs ClickPro">
-              <span>&#x2039;&#x203A;</span>
+            <div
+              id="wipeHandle"
+              class="wipe-handle"
+              role="slider"
+              tabindex="0"
+              aria-label="Before and After comparison wipe position"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-valuenow="50"
+              title="Drag or use Left/Right arrow keys to compare Original vs ClickPro"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="9 18 3 12 9 6" />
+                <polyline points="15 6 21 12 15 18" />
+              </svg>
             </div>
           </div>
 
@@ -77,21 +131,21 @@
         </div>
 
         <!-- Side-by-Side Stage -->
-        <div id="splitStage" class="split-stage">
+        <div id="splitStage" class="split-stage hidden">
           <div class="split-pane">
             <span class="side-tag tag-left">Original</span>
-            <canvas id="splitOrigCanvas" class="split-canvas"></canvas>
+            <canvas id="splitOrigCanvas" class="split-canvas" role="img" aria-label="Original full-frame photograph"></canvas>
           </div>
           <div class="split-pane">
             <span class="side-tag tag-right">ClickPro</span>
-            <canvas id="splitProcCanvas" class="split-canvas"></canvas>
+            <canvas id="splitProcCanvas" class="split-canvas" role="img" aria-label="ClickPro True Color photograph"></canvas>
           </div>
         </div>
 
         <!-- Live Webcam Stage -->
         <div id="webcamStage" class="webcam-stage hidden">
           <video id="webcamVideo" playsinline autoplay muted class="hidden"></video>
-          <canvas id="webcamCanvas" class="split-canvas"></canvas>
+          <canvas id="webcamCanvas" class="split-canvas" role="img" aria-label="Live webcam preview processed with ClickPro"></canvas>
           <div class="webcam-bar">
             <span class="pill pill-gold">Live ClickPro Preview</span>
             <button id="snapWebcamBtn" class="btn btn-primary" type="button">Snap &amp; Inspect</button>
@@ -100,43 +154,46 @@
         </div>
 
         <!-- Drag & Drop Overlay -->
-        <div id="dropOverlay" class="drop-overlay hidden">
+        <div id="dropOverlay" class="drop-overlay hidden" aria-hidden="true">
           <div class="drop-card">
-            <div class="drop-title">Drop photos to test with ClickPro (All 57 Rules · No AI)</div>
-            <div class="drop-sub">JPG, PNG, WebP — 100% deterministic on-device optical &amp; composition rules</div>
+            <div class="drop-title">Drop photos to test offline with ClickPro</div>
+            <div class="drop-sub">JPG, PNG, WebP — 100% offline deterministic True Color · Zero AI</div>
           </div>
         </div>
       </div>
 
-      <!-- Filmstrip (Built-in Samples + Loaded Photos) -->
+      <!-- Test Reel Filmstrip -->
       <div class="filmstrip-bar">
         <span class="filmstrip-label">Test Reel</span>
-        <div id="filmstrip" class="filmstrip"></div>
+        <div id="filmstrip" class="filmstrip" role="region" aria-label="Test photo reel"></div>
       </div>
     </section>
 
-    <!-- Right Control Rail (3 Tabs — Zero AI) -->
-    <aside class="control-rail">
-      <div class="rail-tabs rail-tabs-3" role="tablist">
-        <button class="rail-tab active" data-tab="rules" type="button">57 Rules</button>
-        <button class="rail-tab" data-tab="adjust" type="button">Adjust</button>
-        <button class="rail-tab" data-tab="inspect" type="button">Inspect</button>
+    <!-- Right / Bottom Control Rail (3 Pure-Offline Tabs — Zero AI) -->
+    <aside class="control-rail" aria-label="Algorithm controls">
+      <div class="rail-tabs rail-tabs-3" role="tablist" aria-label="Control sections">
+        <button id="tabBtn-rules" class="rail-tab active" data-tab="rules" type="button" role="tab" aria-selected="true" aria-controls="tab-rules">57 Rules</button>
+        <button id="tabBtn-adjust" class="rail-tab" data-tab="adjust" type="button" role="tab" aria-selected="false" aria-controls="tab-adjust">Adjust</button>
+        <button id="tabBtn-inspect" class="rail-tab" data-tab="inspect" type="button" role="tab" aria-selected="false" aria-controls="tab-inspect">Inspect</button>
       </div>
 
       <!-- TAB 1: Look & All 57 Photography Rules -->
-      <div id="tab-rules" class="rail-panel active">
+      <div id="tab-rules" class="rail-panel active" role="tabpanel" aria-labelledby="tabBtn-rules">
         <div class="panel-group">
-          <div class="group-title">Look</div>
-          <div class="look-grid" id="lookSelector">
-            <button class="look-btn active" data-look="TRUE_BRIGHT" type="button">
+          <div class="group-head-row">
+            <span class="group-title">Look</span>
+            <span class="pill pill-muted">Zero AI · Offline</span>
+          </div>
+          <div class="look-grid" id="lookSelector" role="group" aria-label="Color look presets">
+            <button class="look-btn active" data-look="TRUE_BRIGHT" type="button" aria-pressed="true">
               <span class="look-name">True Bright</span>
               <span class="look-desc">Natural daylight</span>
             </button>
-            <button class="look-btn" data-look="GOLDEN" type="button">
+            <button class="look-btn" data-look="GOLDEN" type="button" aria-pressed="false">
               <span class="look-name">Golden</span>
               <span class="look-desc">Warm glow</span>
             </button>
-            <button class="look-btn" data-look="CRISP" type="button">
+            <button class="look-btn" data-look="CRISP" type="button" aria-pressed="false">
               <span class="look-name">Crisp</span>
               <span class="look-desc">Punchy detail</span>
             </button>
@@ -146,43 +203,44 @@
         <div class="panel-group">
           <div class="slider-row-head">
             <label for="brillianceSlider">Brilliance</label>
-            <span id="brillianceVal" class="mono-val">0.00</span>
+            <span class="slider-val-actions">
+              <span id="brillianceVal" class="mono-val">0.00</span>
+              <button id="brillianceResetBtn" class="slider-reset-btn" type="button" aria-label="Reset Brilliance to 0">Reset</button>
+            </span>
           </div>
           <input id="brillianceSlider" type="range" min="-1" max="1" step="0.02" value="0" />
-          <div class="slider-hint">Double-click slider to reset to neutral (0.00)</div>
         </div>
 
         <div class="panel-group">
           <div class="group-head-row">
-            <span class="group-title">All 57 Photography Rules</span>
+            <span class="group-title">57 Photography Rules</span>
             <div class="mini-actions">
               <button id="allRulesOnBtn" class="link-btn" type="button">All 57 On</button>
-              <button id="allRulesOffBtn" class="link-btn" type="button">Bypass</button>
+              <button id="allRulesOffBtn" class="link-btn link-muted" type="button">Bypass</button>
             </div>
           </div>
-
           <div id="rules57Host"></div>
         </div>
       </div>
 
       <!-- TAB 2: Optical & Hue Sliders -->
-      <div id="tab-adjust" class="rail-panel">
+      <div id="tab-adjust" class="rail-panel" role="tabpanel" aria-labelledby="tabBtn-adjust" hidden>
         <div class="panel-group">
           <div class="group-head-row">
             <span class="group-title">Optical Adjustments</span>
             <button id="resetAdjustBtn" class="link-btn" type="button">Reset to Auto</button>
           </div>
           <p class="panel-note">
-            Badges show ClickPro's auto-computed values; move any slider to refine in linear light.
+            Auto badges show ClickPro's computed values; move any slider to refine in linear light.
           </p>
           <div id="adjustControlsHost" class="adjust-host"></div>
         </div>
       </div>
 
       <!-- TAB 3: Rules Applied, Histogram & Scene Physics -->
-      <div id="tab-inspect" class="rail-panel">
+      <div id="tab-inspect" class="rail-panel" role="tabpanel" aria-labelledby="tabBtn-inspect" hidden>
         <div class="panel-group">
-          <div class="group-title">Rules Fired on This Photo</div>
+          <div class="group-title" style="margin-bottom: 10px;">Rules Fired on This Photo</div>
           <div id="rulesFiredList" class="rules-fired-list"></div>
         </div>
 
@@ -190,23 +248,23 @@
           <div class="group-head-row">
             <span class="group-title">Histogram (Original vs ClickPro)</span>
             <span class="legend">
-              <i class="dot dot-orig"></i>Orig
-              <i class="dot dot-proc"></i>ClickPro
+              <i class="dot dot-orig" aria-hidden="true"></i>Orig
+              <i class="dot dot-proc" aria-hidden="true"></i>ClickPro
             </span>
           </div>
-          <canvas id="histogramCanvas" width="320" height="110" class="histogram-canvas"></canvas>
+          <canvas id="histogramCanvas" width="320" height="110" class="histogram-canvas" role="img" aria-label="Luminance and RGB histogram comparing Original and ClickPro"></canvas>
         </div>
 
         <div class="panel-group">
-          <div class="group-title">Scene Physics Telemetry</div>
+          <div class="group-title" style="margin-bottom: 10px;">Scene Physics Telemetry</div>
           <div id="telemetryGrid" class="telemetry-grid"></div>
         </div>
       </div>
     </aside>
   </main>
 
-  <div id="toast" class="toast hidden"></div>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="studio.js"></script>
+  <script type="module" src="../studio/studio-app.js"></script>
 </body>
 </html>

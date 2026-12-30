@@ -5,6 +5,7 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,9 +34,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.daylight.camera.R
@@ -174,6 +180,7 @@ fun GooglePhotosAdjustSheet(
         AdjustControlId.entries.filter { it.tab == state.activeTab }
     }
 
+    val closeCd = stringResource(R.string.cd_close)
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -184,64 +191,89 @@ fun GooglePhotosAdjustSheet(
                 color = DaylightPalette.HairlineWhite,
                 shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
             )
+            .semantics { isTraversalGroup = true }
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(horizontal = 20.dp, vertical = 10.dp),
     ) {
-        // Subtle grab handle
         Box(
             modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .width(36.dp)
-                .height(4.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(DaylightPalette.HairlineWhite)
-                .clickable(role = Role.Button, onClick = onClose),
-        )
+                .fillMaxWidth()
+                .height(24.dp)
+                .pointerInput(onClose) {
+                    var dragY = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { dragY = 0f },
+                        onVerticalDrag = { _, dy ->
+                            dragY += dy
+                            if (dragY > 84f) onClose()
+                        },
+                    )
+                }
+                .clickable(role = Role.Button, onClickLabel = closeCd, onClick = onClose),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(DaylightPalette.HairlineWhite),
+            )
+        }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
-        // Header: Reset | Tab selector (Lighting · Color · Detail) | Save
+        // Header: Reset | Tab selector (Lighting · Color · Detail) | Save (all >=48dp touch height)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = stringResource(R.string.adjust_reset),
-                style = MaterialTheme.typography.labelLarge,
-                color = if (state.hasChanges) DaylightPalette.WarmGold else DaylightPalette.MutedWhite,
+            Box(
                 modifier = Modifier
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .clickable(enabled = state.hasChanges && !state.isSaving, role = Role.Button) {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         onReset()
                     }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-            )
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = stringResource(R.string.adjust_reset),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (state.hasChanges) DaylightPalette.WarmGold else DaylightPalette.MutedWhite,
+                )
+            }
 
             Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 AdjustTab.entries.forEach { tab ->
                     val selected = tab == state.activeTab
+                    val tabLabel = stringResource(tab.labelRes)
                     Box(
                         modifier = Modifier
+                            .heightIn(min = 44.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .background(
                                 if (selected) DaylightPalette.PureWhite.copy(alpha = 0.14f)
                                 else DaylightPalette.PureBlack.copy(alpha = 0f),
                             )
-                            .clickable(role = Role.Tab) {
+                            .clickable(role = Role.Tab, onClickLabel = tabLabel) {
                                 if (!selected) {
                                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                     onSelectTab(tab)
                                 }
                             }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .semantics { stateDescription = if (selected) tabLabel else "" }
+                            .padding(horizontal = 11.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = stringResource(tab.labelRes),
+                            text = tabLabel,
                             style = MaterialTheme.typography.labelLarge.copy(
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                             ),
@@ -253,6 +285,7 @@ fun GooglePhotosAdjustSheet(
 
             Box(
                 modifier = Modifier
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .background(
                         if (state.hasChanges && !state.isSaving) DaylightPalette.WarmGold
@@ -262,7 +295,8 @@ fun GooglePhotosAdjustSheet(
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         onSave()
                     }
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = stringResource(if (state.isSaving) R.string.adjust_saving else R.string.adjust_save),
@@ -272,15 +306,15 @@ fun GooglePhotosAdjustSheet(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
-        // Scrollable sliders list for active tab
+        // Responsive scrollable sliders list for active tab (safe at 2x font & landscape)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(212.dp)
+                .heightIn(max = 260.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             controlsForTab.forEach { control ->
                 val displayVal = state.displayedValue(control)

@@ -12,6 +12,7 @@ import com.daylight.camera.capture.BitmapOrientationDecoder
 import com.daylight.camera.capture.CameraErrorMapper
 import com.daylight.camera.capture.CaptureProcessor
 import com.daylight.camera.capture.CaptureQueue
+import com.daylight.camera.capture.CumulativeAdjustMath
 import com.daylight.camera.capture.DaylightCaptureProcessor
 import com.daylight.camera.capture.MediaStoreSaver
 import com.daylight.camera.capture.ProcessedCapture
@@ -32,6 +33,8 @@ import com.daylight.colorengine.Look
 import com.daylight.colorengine.ProcessingMode
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,15 +42,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 
 private data class QueuedCapture(
     val frame: CapturedFrame,
     val config: DaylightConfig,
     val saveFolder: SaveFolder,
-    val handoffToGooglePhotos: Boolean,
-    val processingMode: ProcessingMode,
-    val geminiApiKey: String,
-    val geminiModel: String,
 )
 
 class CameraViewModel(
@@ -70,12 +70,16 @@ class CameraViewModel(
         aiPreferencesStore = SharedPreferencesAiPreferencesStore(application),
     )
 
+    private val vaultMutationEpoch = AtomicLong(0L)
+    private var pendingDeleteCommitJob: Job? = null
+
     private val _uiState = MutableStateFlow(
         CameraUiState(
             selectedLook = lookStore.load(),
             captureWorkflow = workflowStore.loadWorkflow(),
             saveFolder = workflowStore.loadSaveFolder(),
-            processingMode = aiPreferencesStore.loadMode(),
+            // Default to 100% offline True Color; optional AI lives strictly in Review.
+            processingMode = ProcessingMode.RULES_57,
             geminiApiKey = aiPreferencesStore.loadApiKey(),
             geminiModel = aiPreferencesStore.loadModel(),
             disabledRules57 = aiPreferencesStore.loadDisabledRules(),
@@ -88,26 +92,26 @@ class CameraViewModel(
         workerDispatcher = workerDispatcher,
         maxQueued = 4,
         processor = { job ->
+            // Shutter ALWAYS shoots instant, 100% private offline True Color (zero cloud stall).
             val saved = captureProcessor.processAndSave(
                 frame = job.frame,
                 config = job.config,
                 saveFolder = job.saveFolder,
-                processingMode = job.processingMode,
-                geminiApiKey = job.geminiApiKey,
-                geminiModel = job.geminiModel,
+                processingMode = ProcessingMode.RULES_57,
+                geminiApiKey = "",
             )
             val record = buildNewShotRecord(
                 saved = saved,
-                usedAi = saved.report.usedAiDarkroom,
+                usedAi = false,
                 hasManualAdjustments = false,
                 isImported = false,
             )
+            vaultMutationEpoch.incrementAndGet()
             val persistedList = withContext(ioDispatcher) {
                 recentShotsStore.upsert(record)
             }
-            var previousThumbnail: Bitmap? = null
+            // NEVER call Bitmap.recycle() synchronously on UI bitmaps exposed to Compose!
             _uiState.update { current ->
-                previousThumbnail = current.lastThumbnail
                 val withShot = CameraStateReducer.upsertRecentShot(
                     state = current.copy(recentShots = persistedList),
                     record = record,
@@ -117,23 +121,17 @@ class CameraViewModel(
                     lastPhotoUri = saved.contentUri,
                     lastThumbnail = saved.thumbnail,
                     lastReport = saved.report,
-                    lastAiRecipe = saved.aiRecipe,
+                    lastAiRecipe = null,
                     aiStrength = 1f,
                     lastAutoControls = saved.autoControls,
+                    lastUserAdjustDelta = GooglePhotosControls.ZERO,
                     lastOriginalSidecarPath = saved.originalSidecarPath,
                     lastReportSidecarPath = saved.reportSidecarPath,
-                    pendingPhotosHandoffUri = if (job.handoffToGooglePhotos) saved.contentUri else null,
+                    pendingPhotosHandoffUri = null,
                     errorMessageRes = null,
-                    statusMessageText = saved.aiFallbackMessage,
-                    statusMessageRes = if (saved.aiFallbackMessage == null && saved.report.usedAiDarkroom) {
-                        R.string.status_ai_applied
-                    } else {
-                        null
-                    },
+                    statusMessageText = null,
+                    statusMessageRes = null,
                 )
-            }
-            if (previousThumbnail != null && previousThumbnail !== saved.thumbnail) {
-                previousThumbnail?.recycle()
             }
         },
         onFailure = { error ->
@@ -152,56 +150,58 @@ class CameraViewModel(
     }
 
     /**
-     * Hydrates ClickPro's persisted Recent Shots vault on cold start (and silently syncs against
-     * external deletions in Google Photos) so the viewfinder bottom-left thumbnail opens Review
-     * immediately even after an app restart.
+     * Hydrates ClickPro's persisted Recent Shots vault on cold start (and silently syncs confirmed
+     * external deletions in Google Photos) using epoch guarding so in-flight captures/deletes are
+     * never clobbered.
      */
     private fun hydrateRecentShotsVault(syncExternalDeletes: Boolean) {
         viewModelScope.launch {
+            val epochAtStart = vaultMutationEpoch.get()
             val shots = withContext(ioDispatcher) {
                 if (syncExternalDeletes) {
-                    recentShotsStore.pruneDeletedEntries { uriStr ->
-                        runCatching { mediaStoreSaver.uriExists(Uri.parse(uriStr)) }.getOrDefault(false)
+                    recentShotsStore.pruneDeletedEntriesByStatus { uriStr ->
+                        mediaStoreSaver.checkUriPresence(Uri.parse(uriStr))
                     }
                 } else {
                     recentShotsStore.loadAll()
                 }
             }
-            if (shots.isEmpty()) {
-                var recycledThumb: Bitmap? = null
+            // If a capture, import, re-edit, or delete occurred while IO was in flight, abort stale merge.
+            if (vaultMutationEpoch.get() != epochAtStart) return@launch
+
+            val pendingDeleteId = _uiState.value.pendingDeleteShot?.id
+            val visibleShots = if (pendingDeleteId != null) {
+                shots.filterNot { it.id == pendingDeleteId }
+            } else {
+                shots
+            }
+
+            if (visibleShots.isEmpty()) {
                 _uiState.update { current ->
-                    recycledThumb = current.lastThumbnail
                     CameraStateReducer.hydrateRecentShots(current, emptyList())
                 }
-                recycledThumb?.recycle()
                 return@launch
             }
 
             val currentSelectedId = _uiState.value.selectedShotId
-            val active = shots.firstOrNull { it.id == currentSelectedId } ?: shots.first()
-            val newest = shots.first()
+            val active = visibleShots.firstOrNull { it.id == currentSelectedId } ?: visibleShots.first()
+            val newest = visibleShots.first()
 
             val activeSidecar = withContext(ioDispatcher) { loadSidecarForRecord(active) }
             val newestThumb = withContext(ioDispatcher) { loadThumbnailForRecord(newest) }
             val activeUri = runCatching { Uri.parse(active.contentUri) }.getOrNull()
 
-            var previousThumb: Bitmap? = null
+            if (vaultMutationEpoch.get() != epochAtStart) return@launch
+
             _uiState.update { current ->
-                // Never clobber a brand-new shot that arrived while IO was in flight.
-                val hydrated = CameraStateReducer.hydrateRecentShots(current, shots)
+                val hydrated = CameraStateReducer.hydrateRecentShots(current, visibleShots)
                 val keepCurrentThumb = current.lastThumbnail != null && newestThumb == null
-                if (!keepCurrentThumb) {
-                    previousThumb = current.lastThumbnail
-                }
                 hydrated.copy(
                     lastPhotoUri = activeUri ?: current.lastPhotoUri,
                     lastThumbnail = if (keepCurrentThumb) current.lastThumbnail else newestThumb,
                     lastReport = activeSidecar?.report ?: current.lastReport,
                     lastAutoControls = activeSidecar?.autoControls ?: current.lastAutoControls,
                 )
-            }
-            if (previousThumb != null && previousThumb !== newestThumb) {
-                previousThumb?.recycle()
             }
         }
     }
@@ -254,10 +254,6 @@ class CameraViewModel(
         val snapshot = _uiState.value
         val configSnapshot = snapshot.toEngineConfig().copy(aiRecipe = null)
         val folderSnapshot = snapshot.saveFolder
-        val handoffSnapshot = snapshot.captureWorkflow == CaptureWorkflow.GOOGLE_PHOTOS_EDIT
-        val modeSnapshot = snapshot.processingMode
-        val keySnapshot = snapshot.geminiApiKey
-        val modelSnapshot = snapshot.geminiModel
 
         _uiState.update {
             CameraStateReducer.onShutterTriggered(it, System.nanoTime())
@@ -270,10 +266,6 @@ class CameraViewModel(
                             frame = frame,
                             config = configSnapshot,
                             saveFolder = folderSnapshot,
-                            handoffToGooglePhotos = handoffSnapshot,
-                            processingMode = modeSnapshot,
-                            geminiApiKey = keySnapshot,
-                            geminiModel = modelSnapshot,
                         ),
                     )
                     if (!queued) {
@@ -358,9 +350,6 @@ class CameraViewModel(
         _uiState.update { CameraStateReducer.updateAiStrength(it, strength) }
     }
 
-    /**
-     * Switches the active photo in Review when the user taps a thumbnail in the Recent filmstrip.
-     */
     fun onSelectRecentShot(shotId: String) {
         val snapshot = _uiState.value
         val target = snapshot.recentShots.firstOrNull { it.id == shotId } ?: return
@@ -387,10 +376,6 @@ class CameraViewModel(
         }
     }
 
-    /**
-     * On-demand export of the currently viewed shot's clean private original JPEG into
-     * `Pictures/ClickPro Originals` (outside `DCIM/Camera` auto-backup).
-     */
     fun onSaveOriginalToGallery() {
         val snapshot = _uiState.value
         val origPath = snapshot.lastOriginalSidecarPath ?: return
@@ -428,9 +413,9 @@ class CameraViewModel(
     }
 
     /**
-     * Re-renders the active photo non-destructively from its clean private original using either
-     * All 57 Deterministic Rules or Gemini Helium Human Darkroom AI, overwriting ClickPro's own
-     * `DCIM/Camera` entry in-place (zero duplicate spam in Google Photos).
+     * Re-renders the active photo non-destructively from its private original using either
+     * offline True Color or optional AI Second Opinion (including zero-key Offline Preview!),
+     * overwriting ClickPro's `DCIM/Camera` entry in-place.
      */
     fun onReprocessLastPhoto(
         targetMode: ProcessingMode,
@@ -453,7 +438,6 @@ class CameraViewModel(
             (forceRefreshAi || snapshot.lastAiRecipe == null || snapshot.lastAiRecipe.isPreviewFallback)
 
         val activeShot = snapshot.activeShot
-        aiPreferencesStore.saveMode(targetMode)
         _uiState.update {
             it.copy(
                 processingMode = targetMode,
@@ -492,34 +476,28 @@ class CameraViewModel(
                     previous = activeShot,
                     saved = saved,
                     usedAi = saved.report.usedAiDarkroom,
-                    hasManualAdjustments = activeShot?.hasManualAdjustments ?: false,
+                    hasManualAdjustments = false,
                 )
+                vaultMutationEpoch.incrementAndGet()
                 val persistedList = withContext(ioDispatcher) {
                     recentShotsStore.upsert(updatedRecord)
                 }
                 val isNewestShot = persistedList.firstOrNull()?.id == updatedRecord.id
-                var previousThumbnail: Bitmap? = null
                 _uiState.update { current ->
                     val withShot = CameraStateReducer.upsertRecentShot(
                         state = current.copy(recentShots = persistedList),
                         record = updatedRecord,
                         selectRecord = true,
                     )
-                    val nextThumb = if (isNewestShot) {
-                        previousThumbnail = current.lastThumbnail
-                        saved.thumbnail
-                    } else {
-                        if (!saved.thumbnail.isRecycled) saved.thumbnail.recycle()
-                        current.lastThumbnail
-                    }
                     withShot.copy(
                         isReprocessing = false,
                         reprocessingMessageRes = null,
                         lastPhotoUri = saved.contentUri,
-                        lastThumbnail = nextThumb,
+                        lastThumbnail = if (isNewestShot) saved.thumbnail else current.lastThumbnail,
                         lastReport = saved.report,
                         lastAiRecipe = saved.aiRecipe,
                         lastAutoControls = saved.autoControls,
+                        lastUserAdjustDelta = GooglePhotosControls.ZERO,
                         lastOriginalSidecarPath = saved.originalSidecarPath,
                         lastReportSidecarPath = saved.reportSidecarPath,
                         statusMessageText = saved.aiFallbackMessage,
@@ -529,9 +507,6 @@ class CameraViewModel(
                             null
                         },
                     )
-                }
-                if (previousThumbnail != null && previousThumbnail !== saved.thumbnail) {
-                    previousThumbnail?.recycle()
                 }
                 onDone()
             }.onFailure { error ->
@@ -547,9 +522,9 @@ class CameraViewModel(
     }
 
     /**
-     * Imports any photo taken outside ClickPro (Photo Picker, Share -> ClickPro, Edit in ClickPro),
-     * saves a brand-new ClickPro copy into `DCIM/Camera` (never touching the user's source photo!),
-     * persists it into the Recent Shots vault with its pre-edit original, and opens Review.
+     * Imports any external `content://` photo (Photo Picker, Share -> ClickPro, Edit in ClickPro),
+     * enhances it offline in True Color (zero cloud stall!), saves a brand-new ClickPro copy into
+     * `DCIM/Camera` (never touching the source photo), persists to vault, and opens Review.
      */
     fun onImportExternalPhoto(uri: Uri) {
         val snapshot = _uiState.value
@@ -567,24 +542,22 @@ class CameraViewModel(
                         sourceUri = uri,
                         config = engineCfg,
                         saveFolder = snapshot.saveFolder,
-                        processingMode = snapshot.processingMode,
-                        geminiApiKey = snapshot.geminiApiKey,
-                        geminiModel = snapshot.geminiModel,
+                        processingMode = ProcessingMode.RULES_57,
+                        geminiApiKey = "",
                     )
                 }
             }.onSuccess { saved ->
                 val record = buildNewShotRecord(
                     saved = saved,
-                    usedAi = saved.report.usedAiDarkroom,
+                    usedAi = false,
                     hasManualAdjustments = false,
                     isImported = true,
                 )
+                vaultMutationEpoch.incrementAndGet()
                 val persistedList = withContext(ioDispatcher) {
                     recentShotsStore.upsert(record)
                 }
-                var previousThumbnail: Bitmap? = null
                 _uiState.update { current ->
-                    previousThumbnail = current.lastThumbnail
                     val withShot = CameraStateReducer.upsertRecentShot(
                         state = current.copy(recentShots = persistedList),
                         record = record,
@@ -595,23 +568,17 @@ class CameraViewModel(
                         lastPhotoUri = saved.contentUri,
                         lastThumbnail = saved.thumbnail,
                         lastReport = saved.report,
-                        lastAiRecipe = saved.aiRecipe,
+                        lastAiRecipe = null,
                         aiStrength = 1f,
                         lastAutoControls = saved.autoControls,
+                        lastUserAdjustDelta = GooglePhotosControls.ZERO,
                         lastOriginalSidecarPath = saved.originalSidecarPath,
                         lastReportSidecarPath = saved.reportSidecarPath,
                         isReviewOpen = true,
                         errorMessageRes = null,
-                        statusMessageText = saved.aiFallbackMessage,
-                        statusMessageRes = if (saved.aiFallbackMessage == null) {
-                            if (saved.report.usedAiDarkroom) R.string.status_ai_applied else R.string.status_rules_applied
-                        } else {
-                            null
-                        },
+                        statusMessageText = null,
+                        statusMessageRes = R.string.status_rules_applied,
                     )
-                }
-                if (previousThumbnail != null && previousThumbnail !== saved.thumbnail) {
-                    previousThumbnail?.recycle()
                 }
             }.onFailure { error ->
                 val msgRes = if (error is OutOfMemoryError) {
@@ -668,17 +635,18 @@ class CameraViewModel(
 
     fun onOpenReview() {
         _uiState.update { CameraStateReducer.openReview(it) }
-        // Silently sync against external deletions in Google Photos whenever Review opens.
         hydrateRecentShotsVault(syncExternalDeletes = true)
     }
 
     fun onCloseReview() {
+        commitPendingDeleteImmediately()
         _uiState.update { CameraStateReducer.closeReview(it) }
     }
 
     /**
-     * Renders full-resolution Google Photos-style adjustments via `DaylightEngine.processWithAdjustmentsInPlace`
-     * and overwrites the active ClickPro photo in-place inside `DCIM/Camera` (zero duplicate spam).
+     * Renders full-resolution cumulative Google Photos-style adjustments (folding [delta] onto
+     * previous manual adjustments so Adjustment #2 never erases Adjustment #1) and overwrites
+     * ClickPro's `DCIM/Camera` photo in-place.
      */
     fun onSaveAdjustedPhoto(delta: GooglePhotosControls, onSaved: () -> Unit = {}) {
         val snapshot = _uiState.value
@@ -695,6 +663,8 @@ class CameraViewModel(
                         fallbackProcessedUri = fallbackUri,
                         config = snapshot.toEngineConfig(),
                         delta = delta,
+                        previousControls = snapshot.lastAutoControls,
+                        previousUserDelta = snapshot.lastUserAdjustDelta,
                         saveFolder = snapshot.saveFolder,
                         existingDisplayName = activeShot?.displayName,
                         existingCapturedAtMillis = activeShot?.capturedAtMillis,
@@ -707,37 +677,29 @@ class CameraViewModel(
                     usedAi = saved.report.usedAiDarkroom || (activeShot?.processingMode == RecentShotRecord.MODE_AI_DARKROOM),
                     hasManualAdjustments = true,
                 )
+                vaultMutationEpoch.incrementAndGet()
                 val persistedList = withContext(ioDispatcher) {
                     recentShotsStore.upsert(updatedRecord)
                 }
                 val isNewestShot = persistedList.firstOrNull()?.id == updatedRecord.id
-                var previousThumbnail: Bitmap? = null
+                val nextCumulativeDelta = CumulativeAdjustMath.combine(snapshot.lastUserAdjustDelta, delta)
                 _uiState.update { current ->
                     val withShot = CameraStateReducer.upsertRecentShot(
                         state = current.copy(recentShots = persistedList),
                         record = updatedRecord,
                         selectRecord = true,
                     )
-                    val nextThumb = if (isNewestShot) {
-                        previousThumbnail = current.lastThumbnail
-                        saved.thumbnail
-                    } else {
-                        if (!saved.thumbnail.isRecycled) saved.thumbnail.recycle()
-                        current.lastThumbnail
-                    }
                     withShot.copy(
                         isSavingAdjustment = false,
                         lastPhotoUri = saved.contentUri,
-                        lastThumbnail = nextThumb,
+                        lastThumbnail = if (isNewestShot) saved.thumbnail else current.lastThumbnail,
                         lastReport = saved.report,
                         lastAutoControls = saved.autoControls,
+                        lastUserAdjustDelta = nextCumulativeDelta,
                         lastOriginalSidecarPath = saved.originalSidecarPath,
                         lastReportSidecarPath = saved.reportSidecarPath,
                         statusMessageRes = R.string.adjust_saved,
                     )
-                }
-                if (previousThumbnail != null && previousThumbnail !== saved.thumbnail) {
-                    previousThumbnail?.recycle()
                 }
                 onSaved()
             }.onFailure { error ->
@@ -750,65 +712,131 @@ class CameraViewModel(
     }
 
     /**
-     * Deletes the currently viewed shot from MediaStore + private vault + RecentShotsStore,
-     * steps smoothly to the adjacent shot in the filmstrip, updates the viewfinder's newest
-     * thumbnail, and closes Review ONLY when 0 shots remain.
+     * Stages deletion of the currently viewed shot with a 7-second Undo window so an accidental
+     * tap right next to Share NEVER permanently destroys a memory.
      */
     fun onDeleteLastPhoto() {
+        commitPendingDeleteImmediately()
         val snapshot = _uiState.value
-        val uri = snapshot.lastPhotoUri ?: return
         val activeShot = snapshot.activeShot
-        val targetId = activeShot?.id ?: snapshot.selectedShotId
-        viewModelScope.launch {
-            val deleted = withContext(ioDispatcher) {
-                val removedFromStore = mediaStoreSaver.deletePhoto(
-                    contentUri = uri,
-                    originalSidecarPath = snapshot.lastOriginalSidecarPath,
-                    reportSidecarPath = snapshot.lastReportSidecarPath,
-                    thumbnailPath = activeShot?.thumbnailPath,
-                )
-                if (removedFromStore && targetId != null) {
-                    recentShotsStore.remove(targetId, deletePrivateFiles = true)
+        if (activeShot == null) {
+            val uri = snapshot.lastPhotoUri ?: return
+            viewModelScope.launch {
+                val deleted = withContext(ioDispatcher) {
+                    mediaStoreSaver.deletePhoto(
+                        contentUri = uri,
+                        originalSidecarPath = snapshot.lastOriginalSidecarPath,
+                        reportSidecarPath = snapshot.lastReportSidecarPath,
+                    )
                 }
-                removedFromStore
-            }
-            if (deleted) {
-                val nextStatePreview = if (targetId != null) {
-                    CameraStateReducer.removeShotAndStepToAdjacent(_uiState.value, targetId)
+                if (deleted) {
+                    _uiState.update { CameraStateReducer.clearLastPhoto(it) }
                 } else {
-                    CameraStateReducer.clearLastPhoto(_uiState.value)
+                    _uiState.update { CameraStateReducer.onError(it, R.string.error_delete_failed) }
                 }
-                val nextActive = nextStatePreview.activeShot
-                val nextNewest = nextStatePreview.recentShots.firstOrNull()
-                val nextSidecar = nextActive?.let { withContext(ioDispatcher) { loadSidecarForRecord(it) } }
-                val nextNewestThumb = nextNewest?.let { withContext(ioDispatcher) { loadThumbnailForRecord(it) } }
-                val nextActiveUri = nextActive?.let { runCatching { Uri.parse(it.contentUri) }.getOrNull() }
+            }
+            return
+        }
 
-                var recycledThumb: Bitmap? = null
-                _uiState.update { current ->
-                    recycledThumb = current.lastThumbnail
-                    val stepped = if (targetId != null) {
-                        CameraStateReducer.removeShotAndStepToAdjacent(current, targetId)
-                    } else {
-                        CameraStateReducer.clearLastPhoto(current)
-                    }
-                    stepped.copy(
-                        lastPhotoUri = nextActiveUri,
-                        lastThumbnail = nextNewestThumb,
-                        lastReport = nextSidecar?.report,
-                        lastAutoControls = nextSidecar?.autoControls ?: GooglePhotosControls.ZERO,
-                    )
-                }
-                if (recycledThumb != null && recycledThumb !== nextNewestThumb) {
-                    recycledThumb?.recycle()
-                }
+        vaultMutationEpoch.incrementAndGet()
+        val stagedState = CameraStateReducer.stageDeleteWithUndo(snapshot, activeShot.id)
+        val nextActive = stagedState.activeShot
+        val nextNewest = stagedState.recentShots.firstOrNull()
+        val nextActiveUri = nextActive?.let { runCatching { Uri.parse(it.contentUri) }.getOrNull() }
+
+        _uiState.update { current ->
+            CameraStateReducer.stageDeleteWithUndo(current, activeShot.id).copy(
+                lastPhotoUri = nextActiveUri,
+            )
+        }
+
+        viewModelScope.launch {
+            val nextSidecar = nextActive?.let { withContext(ioDispatcher) { loadSidecarForRecord(it) } }
+            val nextNewestThumb = nextNewest?.let { withContext(ioDispatcher) { loadThumbnailForRecord(it) } }
+            _uiState.update { current ->
+                if (current.pendingDeleteShot?.id != activeShot.id) return@update current
+                current.copy(
+                    lastThumbnail = nextNewestThumb,
+                    lastReport = nextSidecar?.report,
+                    lastAutoControls = nextSidecar?.autoControls ?: GooglePhotosControls.ZERO,
+                )
+            }
+        }
+
+        pendingDeleteCommitJob = viewModelScope.launch {
+            delay(DELETE_UNDO_WINDOW_MS)
+            executePermanentDelete(activeShot)
+        }
+    }
+
+    /**
+     * Cancels a staged deletion during the 7-second Undo window and restores the shot immediately.
+     */
+    fun onUndoDelete() {
+        pendingDeleteCommitJob?.cancel()
+        pendingDeleteCommitJob = null
+        val pending = _uiState.value.pendingDeleteShot ?: return
+        val restoredUri = runCatching { Uri.parse(pending.contentUri) }.getOrNull()
+        vaultMutationEpoch.incrementAndGet()
+
+        _uiState.update { current ->
+            CameraStateReducer.undoPendingDelete(current).copy(
+                lastPhotoUri = restoredUri ?: current.lastPhotoUri,
+            )
+        }
+        viewModelScope.launch {
+            val sidecar = withContext(ioDispatcher) { loadSidecarForRecord(pending) }
+            val newest = _uiState.value.recentShots.firstOrNull()
+            val newestThumb = newest?.let { withContext(ioDispatcher) { loadThumbnailForRecord(it) } }
+            _uiState.update { current ->
+                if (current.selectedShotId != pending.id) return@update current
+                current.copy(
+                    lastThumbnail = newestThumb ?: current.lastThumbnail,
+                    lastReport = sidecar?.report,
+                    lastAutoControls = sidecar?.autoControls ?: GooglePhotosControls.ZERO,
+                )
+            }
+        }
+    }
+
+    private fun commitPendingDeleteImmediately() {
+        pendingDeleteCommitJob?.cancel()
+        pendingDeleteCommitJob = null
+        val pending = _uiState.value.pendingDeleteShot ?: return
+        _uiState.update { CameraStateReducer.clearPendingDelete(it) }
+        viewModelScope.launch(ioDispatcher) {
+            executePermanentDelete(pending)
+        }
+    }
+
+    private suspend fun executePermanentDelete(shot: RecentShotRecord) {
+        val uri = runCatching { Uri.parse(shot.contentUri) }.getOrNull()
+        val deleted = withContext(ioDispatcher) {
+            val removedFromStore = if (uri != null) {
+                mediaStoreSaver.deletePhoto(
+                    contentUri = uri,
+                    originalSidecarPath = shot.originalSidecarPath,
+                    reportSidecarPath = shot.reportSidecarPath,
+                    thumbnailPath = shot.thumbnailPath,
+                )
             } else {
-                _uiState.update {
-                    CameraStateReducer.onError(
-                        CameraStateReducer.closeReview(it),
-                        R.string.error_delete_failed,
-                    )
-                }
+                true
+            }
+            if (removedFromStore) {
+                recentShotsStore.remove(shot.id, deletePrivateFiles = true)
+            }
+            removedFromStore
+        }
+        _uiState.update { current ->
+            val cleared = if (current.pendingDeleteShot?.id == shot.id) {
+                CameraStateReducer.clearPendingDelete(current)
+            } else {
+                current
+            }
+            if (!deleted) {
+                CameraStateReducer.onError(cleared, R.string.error_delete_failed)
+            } else {
+                cleared
             }
         }
     }
@@ -818,8 +846,24 @@ class CameraViewModel(
     }
 
     override fun onCleared() {
+        // Flush any pending staged deletion cleanly; never recycle UI Bitmaps synchronously!
+        pendingDeleteCommitJob?.cancel()
+        val pending = _uiState.value.pendingDeleteShot
+        if (pending != null) {
+            val uri = runCatching { Uri.parse(pending.contentUri) }.getOrNull()
+            if (uri != null) {
+                runCatching {
+                    mediaStoreSaver.deletePhoto(
+                        contentUri = uri,
+                        originalSidecarPath = pending.originalSidecarPath,
+                        reportSidecarPath = pending.reportSidecarPath,
+                        thumbnailPath = pending.thumbnailPath,
+                    )
+                    recentShotsStore.remove(pending.id, deletePrivateFiles = true)
+                }
+            }
+        }
         captureQueue.close()
-        _uiState.value.lastThumbnail?.recycle()
         super.onCleared()
     }
 
@@ -871,7 +915,7 @@ class CameraViewModel(
     private fun loadThumbnailForRecord(record: RecentShotRecord): Bitmap? {
         record.thumbnailPath?.let { path ->
             val file = File(path)
-            if (file.isFile) {
+            if (recentShotsStore.isContainedInVault(path) && file.isFile) {
                 val decoded = runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
                 if (decoded != null) return decoded
             }
@@ -890,5 +934,9 @@ class CameraViewModel(
                 }
             }
         }.getOrNull()
+    }
+
+    companion object {
+        private const val DELETE_UNDO_WINDOW_MS = 7_000L
     }
 }

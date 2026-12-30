@@ -13,6 +13,7 @@ import com.daylight.colorengine.GooglePhotosControls
 import com.daylight.colorengine.RuleReport
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
 import java.text.SimpleDateFormat
@@ -23,10 +24,9 @@ import java.util.Locale
  * Persists processed ClickPro JPEGs directly into `DCIM/Camera` (default — automatically
  * discovered & backed up by Google Photos on every Android device!) or `DCIM/ClickPro`
  * via scoped MediaStore `IS_PENDING` on API 29+, preserves full camera EXIF metadata
- * (`Software = ClickPro`, upright orientation), supports in-place overwrite on re-edits
- * (zero duplicate spam in Google Photos), on-demand `Save original` export to
- * `Pictures/ClickPro Originals`, and compact private thumbnails + originals managed by
- * [RecentShotsStore] under the `min(100 shots, 400 MB)` dual FIFO cap.
+ * (`Software = ClickPro`, upright orientation), supports crash-safe in-place overwrite on
+ * re-edits (updating WIDTH/HEIGHT/SIZE/DATE_MODIFIED cleanly and never leaving a 0-byte row),
+ * and provides on-demand `Save original` export to `Pictures/ClickPro Originals`.
  */
 class MediaStoreSaver(private val appContext: Context) {
 
@@ -42,7 +42,7 @@ class MediaStoreSaver(private val appContext: Context) {
         saveFolder: SaveFolder = SaveFolder.DCIM_CAMERA,
         jpegQuality: Int = 95,
     ): SavedPhoto {
-        val displayName = buildDisplayName(capturedAtMillis)
+        val displayName = RecentShotsStore.sanitizeDisplayName(buildDisplayName(capturedAtMillis))
         val tempFile = File(appContext.cacheDir, "$displayName.tmp.jpg")
 
         try {
@@ -57,6 +57,8 @@ class MediaStoreSaver(private val appContext: Context) {
                 encodedFile = tempFile,
                 displayName = displayName,
                 capturedAtMillis = capturedAtMillis,
+                width = processedBitmap.width,
+                height = processedBitmap.height,
                 saveFolder = saveFolder,
             )
             val (originalSidecar, reportSidecar) = savePrivateSidecars(
@@ -80,10 +82,11 @@ class MediaStoreSaver(private val appContext: Context) {
     }
 
     /**
-     * Overwrites an existing ClickPro MediaStore entry in-place (`openOutputStream(uri, "wt")`)
-     * so re-edits (57 Rules <-> AI or Adjust sliders) produce ZERO duplicate spam in Google Photos.
-     * Falls back cleanly to [saveProcessedPhoto] only if the existing URI was moved/deleted or
-     * write access was revoked externally.
+     * Crash-safe in-place overwrite of an existing ClickPro MediaStore entry.
+     * Pre-encodes & verifies the JPEG to a local temp file first, restores the previous bytes if
+     * an in-place write fails mid-stream (never leaving a 0-byte photo!), resets `IS_PENDING = 0`
+     * on any error, updates `WIDTH`/`HEIGHT`/`SIZE`/`DATE_MODIFIED`, and falls back to creating
+     * a new entry only if write permission was denied or the row no longer exists.
      */
     fun overwriteProcessedPhoto(
         existingUri: Uri,
@@ -97,7 +100,8 @@ class MediaStoreSaver(private val appContext: Context) {
         saveFolder: SaveFolder = SaveFolder.DCIM_CAMERA,
         jpegQuality: Int = 95,
     ): SavedPhoto {
-        val tempFile = File(appContext.cacheDir, "$displayName.overwrite.tmp.jpg")
+        val safeName = RecentShotsStore.sanitizeDisplayName(displayName)
+        val tempFile = File(appContext.cacheDir, "$safeName.overwrite.tmp.jpg")
         try {
             encodeBitmapWithExif(
                 processedBitmap = processedBitmap,
@@ -105,8 +109,16 @@ class MediaStoreSaver(private val appContext: Context) {
                 destinationFile = tempFile,
                 jpegQuality = jpegQuality,
             )
+            if (!tempFile.isFile || tempFile.length() <= 0L) {
+                throw IOException("Encoded JPEG verification failed before overwrite.")
+            }
 
-            val overwritten = tryOverwriteMediaStoreUri(existingUri, tempFile)
+            val overwritten = tryOverwriteMediaStoreUri(
+                existingUri = existingUri,
+                encodedFile = tempFile,
+                width = processedBitmap.width,
+                height = processedBitmap.height,
+            )
             if (!overwritten) {
                 return saveProcessedPhoto(
                     processedBitmap = processedBitmap,
@@ -119,21 +131,22 @@ class MediaStoreSaver(private val appContext: Context) {
                 )
             }
 
-            // Preserve existing private original untouched; update `.report.json` & compact thumbnail.
             val dir = originalsDirectory.apply { mkdirs() }
+            val safeExistingOrig = existingOriginalPath
+                ?.takeIf { RecentShotsStore.isContainedInDirectory(File(it), dir) && File(it).isFile }
             val resolvedOriginalPath = when {
-                !existingOriginalPath.isNullOrBlank() && File(existingOriginalPath).isFile -> existingOriginalPath
+                safeExistingOrig != null -> safeExistingOrig
                 originalJpegBytes != null && originalJpegBytes.isNotEmpty() ->
-                    File(dir, displayName).also { it.writeBytes(originalJpegBytes) }.absolutePath
+                    File(dir, safeName).also { it.writeBytes(originalJpegBytes) }.absolutePath
                 else -> null
             }
-            val reportFile = RuleReportSidecar.reportFileFor(dir, displayName)
+            val reportFile = RuleReportSidecar.reportFileFor(dir, safeName)
             runCatching { RuleReportSidecar.writeWithControls(reportFile, report, autoControls) }
-            val thumbPath = saveCompactThumbnailFile(processedBitmap, displayName)
+            val thumbPath = saveCompactThumbnailFile(processedBitmap, safeName)
 
             return SavedPhoto(
                 contentUri = existingUri,
-                displayName = displayName,
+                displayName = safeName,
                 originalSidecarPath = resolvedOriginalPath,
                 reportSidecarPath = reportFile.absolutePath,
                 thumbnailPath = thumbPath,
@@ -145,7 +158,8 @@ class MediaStoreSaver(private val appContext: Context) {
 
     /**
      * On-demand export of a shot's clean private original JPEG into `Pictures/ClickPro Originals`
-     * (outside `DCIM/Camera` auto-backup) with 100% original bytes and EXIF preserved.
+     * (outside `DCIM/Camera` auto-backup) with 100% original bytes, EXIF preserved, and canonical
+     * vault path containment verified.
      */
     fun exportOriginalToGallery(
         originalSidecarPath: String,
@@ -153,10 +167,14 @@ class MediaStoreSaver(private val appContext: Context) {
         capturedAtMillis: Long,
     ): Uri {
         val sourceFile = File(originalSidecarPath)
+        if (!RecentShotsStore.isContainedInDirectory(sourceFile, originalsDirectory)) {
+            throw SecurityException("Refused to export file outside ClickPro vault.")
+        }
         if (!sourceFile.exists() || !sourceFile.isFile) {
             throw IOException("Original photo is no longer available on this device.")
         }
-        val exportName = if (displayName.startsWith("ORIGINAL_")) displayName else "ORIGINAL_$displayName"
+        val safeName = RecentShotsStore.sanitizeDisplayName(displayName)
+        val exportName = if (safeName.startsWith("ORIGINAL_")) safeName else "ORIGINAL_$safeName"
         val resolver = appContext.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, exportName)
@@ -192,19 +210,32 @@ class MediaStoreSaver(private val appContext: Context) {
     }
 
     /**
-     * Checks whether a persisted MediaStore [Uri] still exists on device (used for silent sync
-     * when the user deletes a photo externally inside Google Photos).
+     * Distinguishes confirmed MediaStore deletion from transient errors (e.g. `SecurityException`
+     * or temporarily unavailable storage) so transient failures NEVER wipe private originals.
      */
-    fun uriExists(uri: Uri): Boolean {
+    fun checkUriPresence(uri: Uri): UriPresenceStatus {
         return try {
-            appContext.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true } ?: false
+            val afd = appContext.contentResolver.openAssetFileDescriptor(uri, "r")
+            if (afd != null) {
+                afd.use { UriPresenceStatus.EXISTS }
+            } else {
+                UriPresenceStatus.CONFIRMED_MISSING
+            }
+        } catch (_: FileNotFoundException) {
+            UriPresenceStatus.CONFIRMED_MISSING
+        } catch (_: IllegalArgumentException) {
+            UriPresenceStatus.CONFIRMED_MISSING
+        } catch (_: SecurityException) {
+            UriPresenceStatus.TRANSIENT_ERROR
         } catch (_: Throwable) {
-            false
+            UriPresenceStatus.TRANSIENT_ERROR
         }
     }
 
+    fun uriExists(uri: Uri): Boolean = checkUriPresence(uri) == UriPresenceStatus.EXISTS
+
     /**
-     * Deletes a saved photo from MediaStore and cleans up its private original, report, and thumbnail.
+     * Deletes a saved photo from MediaStore and cleans up its contained private files.
      */
     fun deletePhoto(
         contentUri: Uri,
@@ -218,16 +249,17 @@ class MediaStoreSaver(private val appContext: Context) {
             Log.w(TAG, "Failed to delete MediaStore entry $contentUri", t)
             return false
         }
-        originalSidecarPath?.let { path -> runCatching { File(path).delete() } }
-        reportSidecarPath?.let { path -> runCatching { File(path).delete() } }
-        thumbnailPath?.let { path -> runCatching { File(path).delete() } }
+        deleteContainedPrivateFile(originalSidecarPath)
+        deleteContainedPrivateFile(reportSidecarPath)
+        deleteContainedPrivateFile(thumbnailPath)
         return deletedRows > 0
     }
 
     fun saveCompactThumbnailFile(sourceBitmap: Bitmap, displayName: String): String? {
         return runCatching {
+            val safeName = RecentShotsStore.sanitizeDisplayName(displayName)
             val thumbsDir = File(originalsDirectory, RecentShotsStore.THUMBS_SUBDIR).apply { mkdirs() }
-            val thumbFile = File(thumbsDir, displayName)
+            val thumbFile = File(thumbsDir, safeName)
             val thumbBmp = BitmapOrientationDecoder.createThumbnail(
                 source = sourceBitmap,
                 maxEdgePx = RecentShotsStore.THUMBNAIL_MAX_EDGE_PX,
@@ -243,10 +275,32 @@ class MediaStoreSaver(private val appContext: Context) {
         }.getOrNull()
     }
 
-    private fun tryOverwriteMediaStoreUri(existingUri: Uri, encodedFile: File): Boolean {
+    private fun deleteContainedPrivateFile(path: String?) {
+        if (path.isNullOrBlank()) return
+        val file = File(path)
+        if (RecentShotsStore.isContainedInDirectory(file, originalsDirectory)) {
+            runCatching { file.delete() }
+        }
+    }
+
+    private fun tryOverwriteMediaStoreUri(
+        existingUri: Uri,
+        encodedFile: File,
+        width: Int,
+        height: Int,
+    ): Boolean {
         val resolver = appContext.contentResolver
+        val encodedBytes = encodedFile.readBytes()
+        if (encodedBytes.isEmpty()) return false
+
+        // Snapshot previous MediaStore bytes to a local backup before truncating so a mid-write
+        // failure can restore the original photo instead of leaving a 0-byte corrupted file.
+        val rollbackBackup: ByteArray? = runCatching {
+            resolver.openInputStream(existingUri)?.use { it.readBytes() }
+        }.getOrNull()
+
         var markedPending = false
-        var succeeded = false
+        var truncated = false
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 markedPending = runCatching {
@@ -260,40 +314,53 @@ class MediaStoreSaver(private val appContext: Context) {
             }
             val stream = resolver.openOutputStream(existingUri, "wt")
                 ?: throw IOException("Unable to open MediaStore URI for in-place write.")
+            truncated = true
             stream.use { out ->
-                encodedFile.inputStream().use { input ->
-                    input.copyTo(out)
-                }
+                out.write(encodedBytes)
+                out.flush()
             }
             val nowSeconds = System.currentTimeMillis() / 1000L
             val publishValues = ContentValues().apply {
                 put(MediaStore.Images.Media.DATE_MODIFIED, nowSeconds)
+                put(MediaStore.Images.Media.WIDTH, width)
+                put(MediaStore.Images.Media.HEIGHT, height)
+                put(MediaStore.Images.Media.SIZE, encodedBytes.size.toLong())
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     put(MediaStore.Images.Media.IS_PENDING, 0)
                 }
             }
             runCatching { resolver.update(existingUri, publishValues, null, null) }
-            succeeded = true
             true
-        } catch (se: SecurityException) {
-            Log.w(TAG, "In-place MediaStore overwrite denied for $existingUri; falling back to new entry", se)
-            false
-        } catch (io: IOException) {
-            Log.w(TAG, "In-place MediaStore overwrite failed for $existingUri; falling back to new entry", io)
-            false
-        } catch (iae: IllegalArgumentException) {
-            Log.w(TAG, "In-place MediaStore overwrite rejected URI $existingUri; falling back to new entry", iae)
-            false
-        } finally {
-            if (markedPending && !succeeded && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                runCatching {
-                    resolver.update(
-                        existingUri,
-                        ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) },
-                        null,
-                        null,
-                    )
+        } catch (t: Throwable) {
+            when (t) {
+                is SecurityException,
+                is IOException,
+                is IllegalArgumentException,
+                is IllegalStateException,
+                is UnsupportedOperationException,
+                -> {
+                    Log.w(TAG, "In-place MediaStore overwrite failed for $existingUri; rolling back", t)
+                    if (truncated && rollbackBackup != null && rollbackBackup.isNotEmpty()) {
+                        runCatching {
+                            resolver.openOutputStream(existingUri, "wt")?.use { out ->
+                                out.write(rollbackBackup)
+                                out.flush()
+                            }
+                        }
+                    }
+                    if (markedPending && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        runCatching {
+                            resolver.update(
+                                existingUri,
+                                ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) },
+                                null,
+                                null,
+                            )
+                        }
+                    }
+                    false
                 }
+                else -> throw t
             }
         }
     }
@@ -318,6 +385,8 @@ class MediaStoreSaver(private val appContext: Context) {
         encodedFile: File,
         displayName: String,
         capturedAtMillis: Long,
+        width: Int,
+        height: Int,
         saveFolder: SaveFolder,
     ): Uri {
         val resolver = appContext.contentResolver
@@ -325,8 +394,9 @@ class MediaStoreSaver(private val appContext: Context) {
             put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
             put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
             put(MediaStore.Images.Media.DATE_TAKEN, capturedAtMillis)
+            put(MediaStore.Images.Media.WIDTH, width)
+            put(MediaStore.Images.Media.HEIGHT, height)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                // DCIM/Camera is automatically indexed & backed up by Google Photos.
                 put(MediaStore.Images.Media.RELATIVE_PATH, saveFolder.relativePath)
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }
@@ -345,6 +415,7 @@ class MediaStoreSaver(private val appContext: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val publish = ContentValues().apply {
                     put(MediaStore.Images.Media.IS_PENDING, 0)
+                    put(MediaStore.Images.Media.SIZE, encodedFile.length())
                 }
                 resolver.update(uri, publish, null, null)
             }
@@ -385,14 +456,15 @@ class MediaStoreSaver(private val appContext: Context) {
         autoControls: GooglePhotosControls,
     ): Pair<File?, File?> {
         return try {
+            val safeName = RecentShotsStore.sanitizeDisplayName(displayName)
             val dir = originalsDirectory.apply { mkdirs() }
             val originalFile = if (originalJpegBytes != null && originalJpegBytes.isNotEmpty()) {
-                File(dir, displayName).also { it.writeBytes(originalJpegBytes) }
+                File(dir, safeName).also { it.writeBytes(originalJpegBytes) }
             } else {
                 null
             }
 
-            val reportFile = RuleReportSidecar.reportFileFor(dir, displayName)
+            val reportFile = RuleReportSidecar.reportFileFor(dir, safeName)
             RuleReportSidecar.writeWithControls(reportFile, report, autoControls)
             originalFile to reportFile
         } catch (t: Throwable) {

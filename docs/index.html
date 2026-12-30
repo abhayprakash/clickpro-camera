@@ -3,102 +3,823 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ClickPro — True Color Camera &amp; Photo Testers</title>
+  <title>ClickPro — True Color Camera &amp; Browser Algorithm Testers</title>
+  <meta name="description" content="True color, straight from the shutter. 100% real light, zero AI slop. Pure non-AI camera for Android + interactive offline and optional Gemini AI browser testers." />
   <link rel="icon" type="image/png" href="play-store/assets/icon_512x512.png" />
   <style>
-    :root { --bg: #0e1015; --surface: #171b24; --text: #eef1f6; --muted: #9aa3b2; --gold: #f2d080; --border: #262c3a; }
+    :root {
+      --bg: #000000;
+      --surface: #101012;
+      --surface-2: #1b1b1e;
+      --border: rgba(255, 255, 255, 0.14);
+      --border-strong: rgba(255, 255, 255, 0.24);
+      --text: #f5f5f7;
+      --muted: #a1a1aa;
+      --muted-2: #d4d4d8;
+      --gold: #e9c46a;
+      --gold-dim: rgba(233, 196, 106, 0.15);
+      --gold-border: rgba(233, 196, 106, 0.45);
+      --success: #5dd39e;
+      --radius-md: 16px;
+      --radius-lg: 22px;
+      --radius-pill: 999px;
+    }
+
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
-    main { max-width: 960px; margin: 0 auto; padding: 52px 24px 80px; }
-    .hero { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
-    .hero img { width: 92px; height: 92px; border-radius: 22px; }
-    h1 { font-size: 40px; margin: 0; }
-    h2 { font-size: 18px; margin: 36px 0 14px; color: var(--gold); letter-spacing: 0.01em; }
-    .tag { color: var(--gold); font-size: 18px; margin: 6px 0 0; }
-    .banner { width: 100%; border-radius: 20px; margin: 28px 0; border: 1px solid var(--border); }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin: 24px 0; }
-    .two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
-    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 20px; display: flex; flex-direction: column; justify-content: space-between; gap: 14px; }
-    .card h3 { margin: 0 0 6px; color: var(--gold); font-size: 16px; }
-    .card p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.55; }
-    .links { display: flex; gap: 10px; flex-wrap: wrap; }
-    .btn { display: inline-block; padding: 10px 18px; border-radius: 999px; font-weight: 600; font-size: 13.5px; text-decoration: none; }
-    .btn-primary { background: var(--gold); color: #111; }
-    .btn-secondary { border: 1px solid var(--border); color: var(--text); background: #1e2432; }
+
+    html {
+      scroll-behavior: smooth;
+      background: var(--bg);
+      color: var(--text);
+    }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--gold);
+      outline-offset: 2px;
+    }
+
+    .skip-link {
+      position: absolute;
+      left: -9999px;
+      top: 8px;
+      z-index: 100;
+      padding: 10px 16px;
+      border-radius: var(--radius-pill);
+      background: var(--gold);
+      color: #09090b;
+      font-weight: 700;
+      text-decoration: none;
+    }
+    .skip-link:focus { left: 12px; }
+
+    .container {
+      width: 100%;
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 0 20px;
+    }
+
+    /* Header */
+    .site-header {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: rgba(0, 0, 0, 0.85);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .header-inner {
+      min-height: 60px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--text);
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 1.05rem;
+      letter-spacing: -0.02em;
+      min-height: 44px;
+    }
+
+    .brand img {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .nav-link {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+      padding: 0 12px;
+      border-radius: var(--radius-pill);
+      color: var(--muted-2);
+      text-decoration: none;
+      font-size: 0.875rem;
+      font-weight: 600;
+      transition: background 140ms ease, color 140ms ease;
+    }
+
+    .nav-link:hover {
+      background: var(--surface-2);
+      color: var(--gold);
+    }
+
+    /* Buttons (>= 44px touch targets) */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 48px;
+      padding: 12px 20px;
+      border-radius: var(--radius-pill);
+      border: 1px solid transparent;
+      font-size: 0.9375rem;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+      transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
+      text-align: center;
+    }
+
+    .btn svg {
+      width: 18px;
+      height: 18px;
+      flex-shrink: 0;
+    }
+
+    .btn-primary {
+      background: var(--gold);
+      color: #09090b;
+    }
+
+    .btn-primary:hover {
+      background: #f2d282;
+    }
+
+    .btn-secondary {
+      background: var(--surface-2);
+      border-color: var(--border-strong);
+      color: var(--text);
+    }
+
+    .btn-secondary:hover {
+      border-color: var(--gold-border);
+      color: var(--gold);
+    }
+
+    /* Hero */
+    .hero {
+      padding: 40px 0 56px;
+    }
+
+    .hero-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+      gap: 36px;
+      align-items: center;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 12px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--gold-border);
+      background: var(--gold-dim);
+      color: var(--gold);
+      font-size: 0.78rem;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      margin-bottom: 16px;
+    }
+
+    h1 {
+      margin: 0 0 14px;
+      font-size: clamp(2rem, 4.8vw, 3.1rem);
+      line-height: 1.08;
+      letter-spacing: -0.03em;
+    }
+
+    .hero-accent {
+      color: var(--gold);
+    }
+
+    .hero-copy {
+      margin: 0 0 26px;
+      font-size: 1.05rem;
+      color: var(--muted-2);
+      max-width: 52ch;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+
+    .hero-trust {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+
+    .hero-trust span {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .trust-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--gold);
+    }
+
+    /* Interactive Hero Before/After Wipe */
+    .wipe-showcase {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .hero-wipe {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      cursor: ew-resize;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.8);
+    }
+
+    .hero-wipe img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      pointer-events: none;
+    }
+
+    .hero-wipe-before-wrap {
+      position: absolute;
+      inset: 0;
+      clip-path: inset(0 50% 0 0);
+      pointer-events: none;
+    }
+
+    .hero-wipe-line {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 50%;
+      width: 2px;
+      transform: translateX(-1px);
+      background: rgba(255, 255, 255, 0.92);
+      box-shadow: 0 0 10px rgba(0, 0, 0, 0.8);
+      pointer-events: none;
+      z-index: 4;
+    }
+
+    .hero-wipe-handle {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 46px;
+      height: 46px;
+      transform: translate(-50%, -50%);
+      border-radius: 50%;
+      background: rgba(16, 16, 18, 0.9);
+      border: 2px solid var(--gold);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.7);
+      pointer-events: auto;
+      touch-action: none;
+      cursor: ew-resize;
+    }
+
+    .hero-wipe-handle svg {
+      width: 20px;
+      height: 20px;
+    }
+
+    .wipe-tag {
+      position: absolute;
+      top: 12px;
+      padding: 5px 12px;
+      border-radius: var(--radius-pill);
+      font-size: 0.75rem;
+      font-weight: 700;
+      background: rgba(0, 0, 0, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      color: var(--text);
+      pointer-events: none;
+      z-index: 3;
+      transition: opacity 150ms ease;
+    }
+
+    .wipe-tag-left { left: 12px; }
+    .wipe-tag-right {
+      right: 12px;
+      color: var(--gold);
+      border-color: var(--gold-border);
+    }
+
+    .wipe-controls-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .wipe-hint {
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+
+    .scene-switcher {
+      display: inline-flex;
+      gap: 6px;
+    }
+
+    .scene-pill {
+      min-height: 40px;
+      padding: 0 14px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted-2);
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .scene-pill[aria-pressed="true"] {
+      background: var(--gold-dim);
+      border-color: var(--gold-border);
+      color: var(--gold);
+    }
+
+    /* Sections */
+    section {
+      padding: 40px 0;
+    }
+
+    .section-head {
+      margin-bottom: 22px;
+    }
+
+    h2 {
+      margin: 0 0 6px;
+      font-size: clamp(1.35rem, 3vw, 1.85rem);
+      letter-spacing: -0.02em;
+    }
+
+    .section-sub {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.95rem;
+    }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+      gap: 18px;
+    }
+
+    .four-col {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+      gap: 16px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 18px;
+    }
+
+    .card-featured {
+      border-color: var(--gold-border);
+      background: linear-gradient(180deg, rgba(233, 196, 106, 0.07), var(--surface));
+    }
+
+    .card-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      width: fit-content;
+      padding: 4px 10px;
+      border-radius: var(--radius-pill);
+      font-size: 0.74rem;
+      font-weight: 700;
+      margin-bottom: 10px;
+    }
+
+    .badge-offline {
+      background: rgba(93, 211, 158, 0.14);
+      border: 1px solid rgba(93, 211, 158, 0.4);
+      color: var(--success);
+    }
+
+    .badge-ai {
+      background: var(--gold-dim);
+      border: 1px solid var(--gold-border);
+      color: var(--gold);
+    }
+
+    .card h3 {
+      margin: 0 0 8px;
+      font-size: 1.12rem;
+      letter-spacing: -0.01em;
+    }
+
+    .card p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.92rem;
+      line-height: 1.55;
+    }
+
+    .card-list {
+      margin: 12px 0 0;
+      padding-left: 18px;
+      color: var(--muted-2);
+      font-size: 0.875rem;
+    }
+
+    .card-list li {
+      margin-bottom: 5px;
+    }
+
+    .feature-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 20px;
+    }
+
+    .feature-card h3 {
+      margin: 0 0 6px;
+      font-size: 1rem;
+      color: var(--gold);
+    }
+
+    .feature-card p {
+      margin: 0;
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
+
+    /* Footer */
+    footer {
+      margin-top: 32px;
+      padding: 28px 0 48px;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+
+    .footer-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 14px;
+    }
+
+    .footer-links {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 14px;
+    }
+
+    .footer-links a {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+      color: var(--muted-2);
+      text-decoration: none;
+    }
+
+    .footer-links a:hover {
+      color: var(--gold);
+      text-decoration: underline;
+    }
+
+    @media (max-width: 860px) {
+      .hero {
+        padding: 24px 0 36px;
+      }
+
+      .hero-grid {
+        grid-template-columns: 1fr;
+        gap: 24px;
+      }
+
+      .hero-actions .btn {
+        width: 100%;
+      }
+    }
+
+    @media (max-width: 420px) {
+      .container { padding: 0 14px; }
+      .card { padding: 18px; }
+      .nav-link { padding: 0 8px; font-size: 0.8rem; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { transition-duration: 0.01ms !important; }
+    }
   </style>
 </head>
 <body>
-  <main>
-    <div class="hero">
-      <img src="play-store/assets/icon_512x512.png" alt="ClickPro icon" />
-      <div>
-        <h1>ClickPro</h1>
-        <p class="tag">True color, straight from the shutter. Zero AI-generated pixels.</p>
-      </div>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="./">
+        <img src="play-store/assets/icon_512x512.png" alt="" />
+        <span>ClickPro</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a class="nav-link" href="#testers">Browser Testers</a>
+        <a class="nav-link" href="privacy-policy.html">Privacy</a>
+      </nav>
     </div>
+  </header>
 
-    <h2>Live ClickPro Web Studios (Run Directly in Your Browser)</h2>
-    <div class="two-col">
-      <div class="card">
+  <main id="main-content" class="container">
+    <!-- Hero: Interactive Before/After Wipe + Clear Android & Browser CTAs -->
+    <section class="hero" aria-label="ClickPro overview">
+      <div class="hero-grid">
         <div>
-          <h3>1. With AI Model (Gemini Helium · All 57 Rules + Human Darkroom)</h3>
-          <p><strong>Gemini Helium (<code>gemini-helium</code>, Free Tier)</strong> evaluates your photo against the complete <strong>57-Rule Book of Amazing Photography</strong> (<code>C1–C12</code>, <code>L1–L9</code>, <code>W1–W8</code>, <code>T1–T8</code>, <code>D1–D6</code>, <code>P1–P8</code>, <code>S1–S6</code>) and applies whichever rules truly fit the frame — feathered <strong>Graduated ND &amp; Dodge/Burn Masks</strong>, <strong>8-Channel Skin-Safe HSL</strong>, <strong>3-Way Film Split-Tone</strong>, <strong>Looking Room / Symmetry / Perspective</strong>, and <strong>Edit Strength</strong> taste slider, with 100% original pixels.</p>
+          <span class="eyebrow">ClickPro v1.5.0 · Pure Non-AI Camera</span>
+          <h1>
+            True color, straight from the shutter.<br />
+            <span class="hero-accent">100% real light. Zero AI slop.</span>
+          </h1>
+          <p class="hero-copy">
+            ClickPro lifts the grey smartphone HDR veil with linear-light OKLab color science and classical photography rules—100% on-device by default, with an optional post-shot AI Second Opinion if you bring your own Gemini key.
+          </p>
+
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="downloads/ClickPro-v1.5.0-release-signed.apk" download>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              Download ClickPro for Android (v1.5.0)
+            </a>
+            <a class="btn btn-secondary" href="#testers">
+              Try the Algorithms in Your Browser
+            </a>
+          </div>
+
+          <div class="hero-trust">
+            <span><i class="trust-dot" aria-hidden="true"></i>100% offline by default</span>
+            <span><i class="trust-dot" aria-hidden="true"></i>Zero accounts or ads</span>
+            <span><i class="trust-dot" aria-hidden="true"></i>Zero generative pixels</span>
+          </div>
         </div>
-        <div class="links">
-          <a class="btn btn-primary" href="studio-ai/">Open Live Studio (With AI · 57 Rules)</a>
+
+        <!-- Live Interactive Before/After Wipe Demo -->
+        <div class="wipe-showcase">
+          <div id="heroWipe" class="hero-wipe">
+            <img id="heroAfterImg" src="studio/samples/sample_coastal_after.jpg" alt="Coastal cliff after ClickPro True Color processing" />
+            <div id="heroBeforeWrap" class="hero-wipe-before-wrap">
+              <img id="heroBeforeImg" src="studio/samples/sample_coastal.jpg" alt="Original unedited coastal cliff photograph" />
+            </div>
+
+            <div id="heroWipeLine" class="hero-wipe-line">
+              <div
+                id="heroWipeHandle"
+                class="hero-wipe-handle"
+                role="slider"
+                tabindex="0"
+                aria-label="Drag to compare Original versus ClickPro True Color"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow="50"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="9 18 3 12 9 6" />
+                  <polyline points="15 6 21 12 15 18" />
+                </svg>
+              </div>
+            </div>
+
+            <span id="heroTagLeft" class="wipe-tag wipe-tag-left">Original</span>
+            <span id="heroTagRight" class="wipe-tag wipe-tag-right">ClickPro True Color</span>
+          </div>
+
+          <div class="wipe-controls-row">
+            <span class="wipe-hint">Drag handle or use arrow keys — real ClickPro engine output</span>
+            <div class="scene-switcher" role="group" aria-label="Sample comparison photo">
+              <button class="scene-pill" type="button" data-scene="coastal" aria-pressed="true">Coastal</button>
+              <button class="scene-pill" type="button" data-scene="portrait" aria-pressed="false">Portrait</button>
+            </div>
+          </div>
         </div>
       </div>
+    </section>
 
-      <div class="card">
-        <div>
-          <h3>2. Without AI Model (All 57 Photography Rules · Zero AI)</h3>
-          <p><strong>Zero AI code, zero API keys, zero network calls.</strong> Executes &amp; audits <strong>all 57 classical &amp; viral photography rules</strong> across 7 disciplines locally: Composition (C1–C12: Looking Room, Symmetry Override, Leading Lines, Eye-Line, Edge Patrol), Light (L1–L9), Color (W1–W8), Tone (T1–T8 + Sky ND), Depth (D1–D6), Skin Truth (P1–P8), and Editorial Restraint (S1–S6) — with live Rule Guides &amp; Gasp Score.</p>
-        </div>
-        <div class="links">
-          <a class="btn btn-primary" href="studio-rules/">Open Live Studio (All 57 Rules · No AI)</a>
-        </div>
+    <!-- Browser Algorithm Testers Section -->
+    <section id="testers" aria-labelledby="testersHeading">
+      <div class="section-head">
+        <h2 id="testersHeading">Test the ClickPro Algorithms Right in Your Browser</h2>
+        <p class="section-sub">Drop your own photos or test our built-in samples on phone or desktop—no install required.</p>
       </div>
-    </div>
 
-    <h2>Android Camera App (v1.4.0 · Persisted Before/After Filmstrip + Clean Google Photos + 57 Rules &amp; AI)</h2>
-    <p style="color: var(--muted); font-size: 14px; line-height: 1.55; margin: 0 0 14px;">
-      Saves <strong>only your finished ClickPro photo</strong> to Google Photos (<code>DCIM/Camera</code>) with zero duplicate clutter, while privately preserving clean originals (<code>min(100 shots, 400 MB)</code>) so you can revisit any recent shot's <strong>60 fps Before/After wipe</strong>, switch <strong>57 Rules ↔ ✦ AI</strong> non-destructively (updating in-place with zero duplicates), or tap <strong>Save original</strong> on demand (<code>Pictures/ClickPro Originals</code>). Includes our <strong>6–9× faster</strong> multi-core engine, instant BYOK Gemini key prompt, and <strong>Edit Any Photo</strong>.
-    </p>
-    <div class="links">
-      <a class="btn btn-primary" href="downloads/ClickPro-v1.4.0-release-signed.apk" download>Download Android APK v1.4.0 (2.1 MB)</a>
-      <a class="btn btn-secondary" href="downloads/ClickPro-v1.4.0-release-signed.aab" download>Download Play Bundle v1.4.0 .aab (4.1 MB)</a>
-      <a class="btn btn-secondary" href="privacy-policy.html">Privacy Policy</a>
-      <a class="btn btn-secondary" href="https://github.com/abhayprakash/clickpro-camera">GitHub Repository</a>
-    </div>
+      <div class="two-col">
+        <article class="card card-featured">
+          <div>
+            <span class="card-badge badge-offline">100% Offline · Zero AI</span>
+            <h3>1. Pure Zero-AI Algorithm Tester</h3>
+            <p>
+              <strong>100% offline, zero API keys, works on phone &amp; desktop.</strong> Test the exact deterministic True Color and 57-rule photography engine locally in your browser with zero network calls.
+            </p>
+            <ul class="card-list">
+              <li>Instant 60 fps Before/After wipe &amp; Split comparison</li>
+              <li>Inspect and toggle every photography rule individually</li>
+              <li>Fine-tune optical Lighting, Color, Geometry &amp; Brilliance sliders</li>
+            </ul>
+          </div>
+          <div>
+            <a class="btn btn-primary" href="studio-rules/">Open Pure Zero-AI Tester</a>
+          </div>
+        </article>
 
-    <img class="banner" src="play-store/assets/feature_graphic_1024x500.png" alt="ClickPro feature banner" />
+        <article class="card">
+          <div>
+            <span class="card-badge badge-ai">&#x2726; Optional Gemini AI</span>
+            <h3>2. Algorithm Tester + Optional Gemini AI</h3>
+            <p>
+              <strong>Compare offline True Color vs. Gemini Darkroom Second Opinion.</strong> Opens straight into instant offline True Color, with an optional <code>&#x2726; AI</code> tab when you want to test non-generative darkroom masks with your own Gemini API key (or try the no-key offline preview).
+            </p>
+            <ul class="card-list">
+              <li>Zero generative pixel synthesis — 100% original optical pixels</li>
+              <li>API key stays in tab-scoped sessionStorage by default</li>
+              <li>Compare Graduated ND, Dodge/Burn brushes, 8-band HSL &amp; split-tone</li>
+            </ul>
+          </div>
+          <div>
+            <a class="btn btn-secondary" href="studio-ai/">Open Studio + Optional AI</a>
+          </div>
+        </article>
+      </div>
+    </section>
 
-    <div class="grid">
-      <div class="card">
-        <div>
+    <!-- Core Pillars -->
+    <section aria-labelledby="pillarsHeading">
+      <div class="section-head">
+        <h2 id="pillarsHeading">Built for Real Photographs</h2>
+        <p class="section-sub">Engineered to feel like a calm, uncluttered darkroom camera on Android.</p>
+      </div>
+
+      <div class="four-col">
+        <div class="feature-card">
           <h3>Kills the Grey HDR Veil</h3>
-          <p>Linear-light OKLab color science restores rich blacks, luminous highlights, and vivid natural color—never milky grey, never fake neon.</p>
+          <p>Linear-light OKLab color science anchors rich blacks and luminous highlights without chalky midtones or cartoonish neon saturation.</p>
+        </div>
+        <div class="feature-card">
+          <h3>Pure Non-AI Shutter</h3>
+          <p>Every capture runs 100% on-device with instant True Color—zero cloud stalls, zero mandatory API keys, zero accounts.</p>
+        </div>
+        <div class="feature-card">
+          <h3>Skin &amp; Framing Truth</h3>
+          <p>Protects every complexion across Fitzpatrick I–VI, quietly levels tilted horizons, and preserves deep indigo night skies.</p>
+        </div>
+        <div class="feature-card">
+          <h3>Private by Design</h3>
+          <p>No ads, no analytics SDKs, and no cloud uploads by default. Optional AI previews strip EXIF/GPS and use Android Keystore encryption.</p>
         </div>
       </div>
-      <div class="card">
-        <div>
-          <h3>Built-In Photography Rules</h3>
-          <p>Auto-levels tilted horizons, protects all skin tones (Fitzpatrick I–VI), guides Looking Room and Rule of Thirds quietly, and keeps every detail crisp.</p>
-        </div>
-      </div>
-      <div class="card">
-        <div>
-          <h3>Seamless Google Photos Flow</h3>
-          <p>Saves straight into your camera roll (<code>DCIM/Camera</code>) with 1-tap <em>Edit in Photos</em>, optional auto-handoff, and instant Before/After comparison.</p>
-        </div>
-      </div>
-      <div class="card">
-        <div>
-          <h3>100% Real Optical Pixels</h3>
-          <p>No ads, no accounts, no generative pixel synthesis. Every photo remains your true optical capture.</p>
-        </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <span>&copy; 2026 Abhay Prakash · ClickPro Camera (v1.5.0)</span>
+      <div class="footer-links">
+        <a href="privacy-policy.html">Privacy Policy</a>
+        <a href="https://github.com/abhayprakash/clickpro-camera" rel="noopener noreferrer">GitHub Repository</a>
+        <a href="downloads/ClickPro-v1.5.0-release-signed.aab" download>Play Store Bundle (.aab · Developers)</a>
       </div>
     </div>
-  </main>
+  </footer>
+
+  <script>
+    (() => {
+      const SCENES = {
+        coastal: {
+          before: "studio/samples/sample_coastal.jpg",
+          after: "studio/samples/sample_coastal_after.jpg",
+          beforeAlt: "Original unedited coastal cliff photograph",
+          afterAlt: "Coastal cliff after ClickPro True Color processing",
+        },
+        portrait: {
+          before: "studio/samples/sample_portrait.jpg",
+          after: "studio/samples/sample_portrait_after.jpg",
+          beforeAlt: "Original unedited café portrait photograph",
+          afterAlt: "Café portrait after ClickPro True Color processing",
+        },
+      };
+
+      const stage = document.getElementById("heroWipe");
+      const beforeWrap = document.getElementById("heroBeforeWrap");
+      const beforeImg = document.getElementById("heroBeforeImg");
+      const afterImg = document.getElementById("heroAfterImg");
+      const line = document.getElementById("heroWipeLine");
+      const handle = document.getElementById("heroWipeHandle");
+      const tagL = document.getElementById("heroTagLeft");
+      const tagR = document.getElementById("heroTagRight");
+
+      let frac = 0.5;
+      let dragging = false;
+
+      function applyWipe(f) {
+        frac = Math.max(0.04, Math.min(0.96, f));
+        if (Math.abs(frac - 0.5) < 0.012) frac = 0.5;
+        const pct = frac * 100;
+        beforeWrap.style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
+        line.style.left = `${pct}%`;
+        handle.setAttribute("aria-valuenow", String(Math.round(pct)));
+        tagL.style.opacity = frac < 0.14 ? "0" : "1";
+        tagR.style.opacity = frac > 0.86 ? "0" : "1";
+      }
+
+      function updateFromClientX(clientX) {
+        const rect = stage.getBoundingClientRect();
+        if (rect.width > 0) applyWipe((clientX - rect.left) / rect.width);
+      }
+
+      stage.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0 && e.pointerType === "mouse") return;
+        dragging = true;
+        stage.setPointerCapture(e.pointerId);
+        updateFromClientX(e.clientX);
+      });
+      stage.addEventListener("pointermove", (e) => {
+        if (dragging) updateFromClientX(e.clientX);
+      });
+      stage.addEventListener("pointerup", () => { dragging = false; });
+      stage.addEventListener("pointercancel", () => { dragging = false; });
+
+      handle.addEventListener("keydown", (e) => {
+        const step = e.shiftKey ? 0.1 : 0.03;
+        if (e.key === "ArrowLeft") { e.preventDefault(); applyWipe(frac - step); }
+        else if (e.key === "ArrowRight") { e.preventDefault(); applyWipe(frac + step); }
+        else if (e.key === "Home") { e.preventDefault(); applyWipe(0.04); }
+        else if (e.key === "End") { e.preventDefault(); applyWipe(0.96); }
+      });
+
+      document.querySelectorAll(".scene-pill").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const s = SCENES[btn.dataset.scene];
+          if (!s) return;
+          beforeImg.src = s.before;
+          beforeImg.alt = s.beforeAlt;
+          afterImg.src = s.after;
+          afterImg.alt = s.afterAlt;
+          document.querySelectorAll(".scene-pill").forEach((b) => {
+            b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+          });
+        });
+      });
+
+      applyWipe(0.5);
+    })();
+  </script>
 </body>
 </html>

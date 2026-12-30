@@ -302,3 +302,40 @@ fun ImportPhotoGlyph(
         drawLine(accent, Offset(px, py - arm), Offset(px, py + arm), sw, StrokeCap.Round)
     }
 }
+
+@Composable
+fun CloseGlyph(
+    tint: Color = DaylightPalette.SoftWhite,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val sw = 1.9.dp.toPx()
+        val inset = size.minDimension * 0.24f
+        drawLine(tint, Offset(inset, inset), Offset(size.width - inset, size.height - inset), sw, StrokeCap.Round)
+        drawLine(tint, Offset(size.width - inset, inset), Offset(inset, size.height - inset), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+fun EyeGlyph(
+    visible: Boolean,
+    tint: Color = DaylightPalette.SoftWhite,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val sw = 1.6.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val path = Path().apply {
+            moveTo(w * 0.12f, h * 0.50f)
+            quadraticTo(w * 0.50f, h * 0.14f, w * 0.88f, h * 0.50f)
+            quadraticTo(w * 0.50f, h * 0.86f, w * 0.12f, h * 0.50f)
+            close()
+        }
+        drawPath(path, color = tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawCircle(color = tint, radius = w * 0.13f, center = Offset(w * 0.50f, h * 0.50f))
+        if (!visible) {
+            drawLine(tint, Offset(w * 0.18f, h * 0.82f), Offset(w * 0.82f, h * 0.18f), sw, StrokeCap.Round)
+        }
+    }
+}

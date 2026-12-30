@@ -93,6 +93,7 @@ fun LookStrip(
                 label = "lookChipDot",
             )
 
+            val labelText = stringResource(lookStringRes(look))
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
@@ -100,8 +101,10 @@ fun LookStrip(
                         if (isSelected) DaylightPalette.PureWhite.copy(alpha = 0.12f)
                         else DaylightPalette.PureBlack.copy(alpha = 0f),
                     )
-                    .semantics { selected = isSelected }
-                    .clickable(role = Role.Tab) {
+                    .semantics {
+                        selected = isSelected
+                    }
+                    .clickable(role = Role.Tab, onClickLabel = labelText) {
                         if (!isSelected) {
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                             onSelectLook(look)
@@ -109,13 +112,13 @@ fun LookStrip(
                     }
                     .padding(
                         horizontal = DaylightLayoutSpec.LOOK_CHIP_HORIZONTAL_PADDING_DP.dp,
-                        vertical = 6.dp,
+                        vertical = 10.dp,
                     ),
                 contentAlignment = Alignment.Center,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = stringResource(lookStringRes(look)),
+                        text = labelText,
                         style = MaterialTheme.typography.labelLarge.copy(
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                         ),

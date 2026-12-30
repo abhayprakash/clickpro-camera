@@ -375,7 +375,7 @@ const VALID_RULE_ID_RE = /^(C(?:[1-9]|1[0-2])|L[1-9]|W[1-8]|T[1-8]|D[1-6]|P[1-8]
 const VALID_GAZE = new Set(["left", "right", "center", "none"]);
 const VALID_SCENES = new Set(["portrait", "landscape", "street", "architecture", "food", "night", "general"]);
 
-function sanitizeDarkroom(rawDarkroom) {
+function sanitizeDarkroom(rawDarkroom, fallbackX = 0.5, fallbackY = 0.45) {
   const dr = rawDarkroom && typeof rawDarkroom === "object" ? rawDarkroom : {};
 
   const linearMasks = Array.isArray(dr.linearMasks)
@@ -389,13 +389,13 @@ function sanitizeDarkroom(rawDarkroom) {
           startY: Math.round(clampNum(m.startY, -0.1, 1.1, 0.0) * 1000) / 1000,
           endX: Math.round(clampNum(m.endX, -0.1, 1.1, 0.5) * 1000) / 1000,
           endY: Math.round(clampNum(m.endY, -0.1, 1.1, 0.45) * 1000) / 1000,
-          exposure: Math.round(clampNum(m.exposure, -35, 30, 0)),
+          exposure: Math.round(clampNum(m.exposure, -35, 35, 0)),
           contrast: Math.round(clampNum(m.contrast, -25, 25, 0)),
-          highlights: Math.round(clampNum(m.highlights, -30, 25, 0)),
+          highlights: Math.round(clampNum(m.highlights, -35, 25, 0)),
           shadows: Math.round(clampNum(m.shadows, -25, 30, 0)),
           warmth: Math.round(clampNum(m.warmth, -25, 25, 0)),
           saturation: Math.round(clampNum(m.saturation, -30, 25, 0)),
-          dehaze: Math.round(clampNum(m.dehaze, -10, 35, 0)),
+          dehaze: Math.round(clampNum(m.dehaze, -15, 35, 0)),
         }))
     : [];
 
@@ -406,11 +406,11 @@ function sanitizeDarkroom(rawDarkroom) {
         .map((m) => ({
           enabled: true,
           label: String(m.label || "Local Light Brush").slice(0, 48),
-          x: Math.round(clampNum(m.x, 0.04, 0.96, 0.5) * 1000) / 1000,
-          y: Math.round(clampNum(m.y, 0.04, 0.96, 0.45) * 1000) / 1000,
-          radiusX: Math.round(clampNum(m.radiusX, 0.10, 0.65, 0.24) * 1000) / 1000,
-          radiusY: Math.round(clampNum(m.radiusY, 0.10, 0.65, 0.28) * 1000) / 1000,
-          feather: Math.round(clampNum(m.feather, 0.30, 1.0, 0.68) * 100) / 100,
+          x: Math.round(clampNum(m.x, 0.02, 0.98, fallbackX) * 1000) / 1000,
+          y: Math.round(clampNum(m.y, 0.02, 0.98, fallbackY) * 1000) / 1000,
+          radiusX: Math.round(clampNum(m.radiusX, 0.08, 0.75, 0.24) * 1000) / 1000,
+          radiusY: Math.round(clampNum(m.radiusY, 0.08, 0.75, 0.28) * 1000) / 1000,
+          feather: Math.round(clampNum(m.feather, 0.25, 1.0, 0.70) * 100) / 100,
           invert: Boolean(m.invert),
           exposure: Math.round(clampNum(m.exposure, -32, 32, 0)),
           shadows: Math.round(clampNum(m.shadows, -20, 30, 0)),
@@ -460,8 +460,8 @@ export function sanitizeAiRecipe(raw) {
   const compIn = obj.composition && typeof obj.composition === "object" ? obj.composition : {};
   const composition = {
     sceneType: VALID_SCENES.has(compIn.sceneType) ? compIn.sceneType : "general",
-    subjectX: Math.round(clampNum(compIn.subjectX, 0.08, 0.92, 0.5) * 1000) / 1000,
-    subjectY: Math.round(clampNum(compIn.subjectY, 0.08, 0.92, 0.45) * 1000) / 1000,
+    subjectX: Math.round(clampNum(compIn.subjectX, 0.05, 0.95, 0.5) * 1000) / 1000,
+    subjectY: Math.round(clampNum(compIn.subjectY, 0.05, 0.95, 0.45) * 1000) / 1000,
     gazeDirection: VALID_GAZE.has(compIn.gazeDirection) ? compIn.gazeDirection : "none",
     horizonY:
       Number.isFinite(Number(compIn.horizonY)) && Number(compIn.horizonY) >= 0.05 && Number(compIn.horizonY) <= 0.95
@@ -472,22 +472,22 @@ export function sanitizeAiRecipe(raw) {
   const cIn = obj.controls && typeof obj.controls === "object" ? obj.controls : {};
   const delta = {
     ...ZERO_CONTROLS,
-    brightness: Math.round(clampNum(cIn.brightness, -40, 40, 0)),
-    contrast: Math.round(clampNum(cIn.contrast, -40, 40, 0)),
-    blackPoint: Math.round(clampNum(cIn.blackPoint, -32, 32, 0)),
-    whitePoint: Math.round(clampNum(cIn.whitePoint, -32, 32, 0)),
-    highlights: Math.round(clampNum(cIn.highlights, -40, 40, 0)),
-    shadows: Math.round(clampNum(cIn.shadows, -40, 40, 0)),
-    vignette: Math.round(clampNum(cIn.vignette, 0, 40, 0)),
-    saturation: Math.round(clampNum(cIn.saturation, -40, 40, 0)),
-    warmth: Math.round(clampNum(cIn.warmth, -40, 40, 0)),
-    tint: Math.round(clampNum(cIn.tint, -28, 28, 0)),
-    skinTone: Math.round(clampNum(cIn.skinTone, -30, 35, 0)),
-    blueTone: Math.round(clampNum(cIn.blueTone, -32, 40, 0)),
+    brightness: Math.round(clampNum(cIn.brightness, -35, 35, 0)),
+    contrast: Math.round(clampNum(cIn.contrast, -30, 35, 0)),
+    blackPoint: Math.round(clampNum(cIn.blackPoint, -20, 30, 0)),
+    whitePoint: Math.round(clampNum(cIn.whitePoint, -20, 25, 0)),
+    highlights: Math.round(clampNum(cIn.highlights, -45, 25, 0)),
+    shadows: Math.round(clampNum(cIn.shadows, -20, 40, 0)),
+    vignette: Math.round(clampNum(cIn.vignette, 0, 25, 0)),
+    saturation: Math.round(clampNum(cIn.saturation, -25, 30, 0)),
+    warmth: Math.round(clampNum(cIn.warmth, -30, 30, 0)),
+    tint: Math.round(clampNum(cIn.tint, -20, 20, 0)),
+    skinTone: Math.round(clampNum(cIn.skinTone, -20, 25, 0)),
+    blueTone: Math.round(clampNum(cIn.blueTone, -20, 35, 0)),
     hueShiftDeg: Math.round(clampNum(cIn.hueShiftDeg, -10, 10, 0) * 10) / 10,
-    pop: Math.round(clampNum(cIn.pop, 0, 40, 0)),
+    pop: Math.round(clampNum(cIn.pop, 0, 35, 0)),
     dehaze: Math.round(clampNum(cIn.dehaze, -15, 42, 0)),
-    straightenDeg: Math.round(clampNum(cIn.straightenDeg, -8, 8, 0) * 10) / 10,
+    straightenDeg: Math.round(clampNum(cIn.straightenDeg, -6, 6, 0) * 10) / 10,
     verticalKeystone: Math.round(clampNum(cIn.verticalKeystone, -20, 20, 0)),
     horizontalKeystone: Math.round(clampNum(cIn.horizontalKeystone, -18, 18, 0)),
   };
@@ -517,7 +517,7 @@ export function sanitizeAiRecipe(raw) {
     reason: String(rawCrop.reason || "").slice(0, 220),
   };
 
-  const darkroom = sanitizeDarkroom(obj.darkroom);
+  const darkroom = sanitizeDarkroom(obj.darkroom, composition.subjectX, composition.subjectY);
 
   const rawSpot = obj.spotlight && typeof obj.spotlight === "object" ? obj.spotlight : {};
   const spotLift = Math.round(clampNum(rawSpot.subjectLift, 0, 32, 0));
@@ -581,8 +581,65 @@ export function sanitizeAiRecipe(raw) {
   };
 }
 
+const VALID_MODEL_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$/;
+
+export function stripMarkdownFences(rawText) {
+  let s = String(rawText || "").trim();
+  if (s.startsWith("```")) {
+    const firstNewline = s.indexOf("\n");
+    if (firstNewline >= 0) {
+      s = s.slice(firstNewline + 1);
+    } else {
+      s = s.replace(/^```[a-zA-Z0-9_-]*/, "");
+    }
+    if (s.trimEnd().endsWith("```")) {
+      const lastFence = s.lastIndexOf("```");
+      s = s.slice(0, lastFence);
+    }
+  }
+  return s.trim();
+}
+
+export function mapGeminiHttpError(status, detail = "") {
+  const err = new Error();
+  err.status = status;
+  err.isAuthError = false;
+  const low = String(detail || "").toLowerCase();
+
+  if (status === 400 && (low.includes("api_key_invalid") || low.includes("api key not valid"))) {
+    err.message =
+      "Invalid Gemini API key (HTTP 400). Double-check your key from Google AI Studio and try again.";
+    err.isAuthError = true;
+    return err;
+  }
+  if (status === 401) {
+    err.message =
+      "Gemini API key rejected (HTTP 401). Brand-new AI Studio keys can take up to 1 minute to activate — wait 60s and retry.";
+    err.isAuthError = true;
+    return err;
+  }
+  if (status === 403) {
+    err.message =
+      "Gemini API key lacks access or was restricted (HTTP 403). Verify Generative Language API access in Google AI Studio (new keys can take up to 1 minute to activate).";
+    err.isAuthError = true;
+    return err;
+  }
+  if (status === 404) {
+    err.message =
+      "Selected Gemini model is unavailable on this API key (HTTP 404). Try switching to Gemini Helium or Gemini 3.5 Flash-Lite.";
+    return err;
+  }
+  if (status === 429) {
+    err.message =
+      "Gemini free-tier rate limit reached (HTTP 429). Wait a short moment and try again.";
+    return err;
+  }
+  err.message = `Gemini API error (HTTP ${status}): ${detail || "Request failed."}`;
+  return err;
+}
+
 /**
- * Calls the Google Gemini REST API directly from the extension with a compact base64 JPEG
+ * Calls the Google Gemini REST API directly from the browser with a compact base64 JPEG
  * and returns a sanitized, non-generative Human Darkroom + 57-Rule editing recipe.
  */
 export async function requestAiPhotoRecipe({
@@ -593,15 +650,23 @@ export async function requestAiPhotoRecipe({
   signals57 = null,
   imageWidth = 0,
   imageHeight = 0,
+  signal = null,
+  timeoutMs = 25000,
   fetchImpl = globalThis.fetch,
 }) {
   const cleanKey = (apiKey || "").trim();
   if (!cleanKey) {
-    throw new Error("Enter your Gemini API key in the AI Director tab to analyze photos.");
+    const err = new Error("Enter your Gemini API key in the AI tab to request a Second Opinion.");
+    err.isAuthError = true;
+    throw err;
   }
   if (!jpegBase64) {
     throw new Error("No photo data available to analyze.");
   }
+
+  const cleanModel = VALID_MODEL_ID_RE.test(String(model || "").trim())
+    ? String(model).trim()
+    : DEFAULT_GEMINI_MODEL;
 
   let telemetryHint = sceneSummary
     ? `Measured scene stats (${imageWidth}x${imageHeight}): subject=(${sceneSummary.subject_x}, ${sceneSummary.subject_y}, conf=${sceneSummary.subject_confidence}), gaze_bias_x=${sceneSummary.gaze_bias_x}, edge_clutter=${sceneSummary.edge_clutter}, detected_horizon=${sceneSummary.detected_horizon_deg} deg (y=${sceneSummary.horizon_y}), detected_keystone_v=${sceneSummary.detected_keystone_v}, p1_L=${sceneSummary.p1_L}, p50_L=${sceneSummary.p50_L}, p99_L=${sceneSummary.p99_L}, CCT=${sceneSummary.cct_kelvin}K, night=${Math.round((sceneSummary.night_weight || 0) * 100)}%, skin=${((sceneSummary.skin_coverage || 0) * 100).toFixed(1)}%.`
@@ -612,7 +677,7 @@ export async function requestAiPhotoRecipe({
     telemetryHint += ` 57-Rule CV telemetry: symmetry=${signals57.symmetryScore} (override=${signals57.hasSymmetryOverride}, 1pt=${signals57.hasOnePointPerspective}, leadingLines=${(signals57.leadingLines || []).length}), eyeLineY=${signals57.eyeLineY}, headroom=${signals57.headroomFrac}, faceDeficitEV=${signals57.faceLumaDeficitEv}, brightEdgeMax=${signals57.edgeBrightBlobs?.maxFrac ?? 0}, hasSky=${signals57.hasSky} (cov=${signals57.skyCoverage}, topL=${signals57.skyTopL}), warmCoolBalance=${signals57.warmCoolBalance}, palette=[${notes}].`;
   }
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent`;
 
   const payload = {
     systemInstruction: {
@@ -636,51 +701,99 @@ export async function requestAiPhotoRecipe({
     ],
     generationConfig: {
       thinkingConfig: {
-        thinkingLevel: "LOW",
+        thinkingLevel: "MINIMAL",
       },
       responseMimeType: "application/json",
       responseSchema: RESPONSE_SCHEMA,
     },
   };
 
+  const controller = new AbortController();
+  let timedOut = false;
+  const onExternalAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) {
+      const abortErr = new Error("AI request canceled.");
+      abortErr.name = "AbortError";
+      throw abortErr;
+    }
+    signal.addEventListener("abort", onExternalAbort, { once: true });
+  }
+  const timerId =
+    timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : null;
+
   const t0 = performance.now();
-  const resp = await fetchImpl(endpoint, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-goog-api-key": cleanKey,
-    },
-    body: JSON.stringify(payload),
-  });
+  let resp;
+  try {
+    resp = await fetchImpl(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": cleanKey,
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (timedOut) {
+      const tErr = new Error(`Gemini request timed out after ${Math.round(timeoutMs / 1000)}s. Please try again.`);
+      tErr.isTimeout = true;
+      throw tErr;
+    }
+    if (err?.name === "AbortError" || signal?.aborted) {
+      const aErr = new Error("AI request canceled.");
+      aErr.name = "AbortError";
+      throw aErr;
+    }
+    throw new Error(`Network error reaching Gemini API: ${err?.message || err}`);
+  } finally {
+    if (timerId !== null) clearTimeout(timerId);
+    if (signal) signal.removeEventListener("abort", onExternalAbort);
+  }
 
   if (!resp.ok) {
-    let detail = `HTTP ${resp.status}`;
+    let detail = "";
     try {
       const errJson = await resp.json();
       if (errJson?.error?.message) detail = errJson.error.message;
+      else if (errJson?.error?.status) detail = errJson.error.status;
     } catch (_) {
-      // Keep status text
+      // Keep empty detail
     }
-    const hint =
-      resp.status === 401
-        ? " (Tip: brand-new AI Studio auth keys can take up to 1 minute to activate — wait 60s and retry.)"
-        : "";
-    throw new Error(`Gemini API error: ${detail}${hint}`);
+    throw mapGeminiHttpError(resp.status, detail);
   }
 
   const data = await resp.json();
   const parts = data?.candidates?.[0]?.content?.parts || [];
-  const textPart =
-    parts.find((p) => typeof p?.text === "string" && !p.thought) ||
-    parts.find((p) => typeof p?.text === "string");
-  const text = textPart?.text;
-  if (!text) {
+  // Pick the LAST non-thought text part (matching Android AiDirectorProtocol.kt)
+  let rawText = null;
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    if (typeof p?.text === "string" && !p.thought && p.text.trim().length > 0) {
+      rawText = p.text;
+    }
+  }
+  if (!rawText) {
+    for (let i = parts.length - 1; i >= 0; i--) {
+      if (typeof parts[i]?.text === "string" && parts[i].text.trim().length > 0) {
+        rawText = parts[i].text;
+        break;
+      }
+    }
+  }
+  const cleaned = stripMarkdownFences(rawText || "");
+  if (!cleaned) {
     throw new Error("Gemini returned an empty response. Please try again.");
   }
 
   let parsed;
   try {
-    parsed = JSON.parse(text);
+    parsed = JSON.parse(cleaned);
   } catch (err) {
     throw new Error(`Could not parse AI recipe JSON: ${err.message}`);
   }
@@ -688,7 +801,7 @@ export async function requestAiPhotoRecipe({
   const sanitized = sanitizeAiRecipe(parsed);
   return {
     ...sanitized,
-    model,
+    model: cleanModel,
     aiElapsedMs: Math.round(performance.now() - t0),
     rawJson: parsed,
   };

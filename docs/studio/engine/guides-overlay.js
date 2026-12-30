@@ -85,14 +85,14 @@ export function drawOriginalGuides(ctx, w, h, guides, showGuides = true) {
     ctx.fillRect(0, ry, rx, rh);
     ctx.fillRect(rx + rw, ry, w - (rx + rw), rh);
 
-    drawThirdsGrid(ctx, rx, ry, rw, rh, "rgba(242, 208, 128, 0.42)", "rgba(242, 208, 128, 0.85)", lineW);
+    drawThirdsGrid(ctx, rx, ry, rw, rh, "rgba(233, 196, 106, 0.42)", "rgba(233, 196, 106, 0.85)", lineW);
 
     // Crisp warm-gold crop frame + corner brackets
-    ctx.strokeStyle = "#f2d080";
+    ctx.strokeStyle = "#e9c46a";
     ctx.lineWidth = Math.max(2, w / 340);
     ctx.strokeRect(rx + 1, ry + 1, rw - 2, rh - 2);
   } else {
-    drawThirdsGrid(ctx, 0, 0, w, h, "rgba(255, 255, 255, 0.22)", "rgba(242, 208, 128, 0.55)", lineW);
+    drawThirdsGrid(ctx, 0, 0, w, h, "rgba(255, 255, 255, 0.22)", "rgba(233, 196, 106, 0.55)", lineW);
   }
 
   // 2. Detected horizon line (if confident)
@@ -238,7 +238,7 @@ export function drawOriginalGuides(ctx, w, h, guides, showGuides = true) {
     // C5 Symmetry Axis override indicator
     if (s57.hasSymmetryOverride && !crop) {
       ctx.save();
-      ctx.strokeStyle = "rgba(242, 208, 128, 0.62)";
+      ctx.strokeStyle = "rgba(233, 196, 106, 0.62)";
       ctx.setLineDash([4, 4]);
       ctx.lineWidth = Math.max(1.3, lineW * 1.1);
       ctx.beginPath();
@@ -252,7 +252,7 @@ export function drawOriginalGuides(ctx, w, h, guides, showGuides = true) {
         h - fontSize * 2.2,
         "C5 Symmetry / 1-Pt Kept",
         "rgba(11, 16, 26, 0.86)",
-        "#f2d080",
+        "#e9c46a",
         Math.max(10, fontSize - 1)
       );
     }
@@ -280,7 +280,7 @@ export function drawOriginalGuides(ctx, w, h, guides, showGuides = true) {
     const zrx = (zone.radiusX ?? 0.26) * w;
     const zry = (zone.radiusY ?? 0.34) * h;
     ctx.save();
-    ctx.strokeStyle = guides.dof ? "rgba(110, 231, 183, 0.82)" : "rgba(242, 208, 128, 0.72)";
+    ctx.strokeStyle = guides.dof ? "rgba(110, 231, 183, 0.82)" : "rgba(233, 196, 106, 0.72)";
     ctx.setLineDash([7, 5]);
     ctx.lineWidth = Math.max(1.5, lineW * 1.25);
     ctx.beginPath();
@@ -296,12 +296,12 @@ export function drawOriginalGuides(ctx, w, h, guides, showGuides = true) {
   if (hasSubject) {
     const rad = Math.max(8, Math.min(18, w * 0.018));
     ctx.save();
-    ctx.strokeStyle = "#f2d080";
+    ctx.strokeStyle = "#e9c46a";
     ctx.lineWidth = Math.max(1.6, lineW * 1.3);
     ctx.beginPath();
     ctx.arc(sx, sy, rad, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.fillStyle = "#f2d080";
+    ctx.fillStyle = "#e9c46a";
     ctx.beginPath();
     ctx.arc(sx, sy, Math.max(2.5, rad * 0.22), 0, Math.PI * 2);
     ctx.fill();
@@ -358,7 +358,7 @@ export function drawOriginalGuides(ctx, w, h, guides, showGuides = true) {
       ry + rh - fontSize * 2.1,
       `${crop.ruleApplied || "Composition Crop"} · ${pctW}%×${pctH}%`,
       "rgba(12, 14, 20, 0.88)",
-      "#f2d080",
+      "#e9c46a",
       fontSize
     );
   }
@@ -373,5 +373,5 @@ export function drawOriginalGuides(ctx, w, h, guides, showGuides = true) {
 export function drawProcessedGuides(ctx, w, h, guides, showGuides = true) {
   if (!showGuides || !guides || w < 32 || h < 32) return;
   const lineW = Math.max(1.0, w / 680);
-  drawThirdsGrid(ctx, 0, 0, w, h, "rgba(242, 208, 128, 0.28)", "rgba(242, 208, 128, 0.72)", lineW);
+  drawThirdsGrid(ctx, 0, 0, w, h, "rgba(233, 196, 106, 0.28)", "rgba(233, 196, 106, 0.72)", lineW);
 }

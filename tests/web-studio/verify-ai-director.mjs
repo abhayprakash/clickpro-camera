@@ -9,8 +9,12 @@ import {
   cropRgba,
   detectVerticalKeystone,
   processRgba,
-} from "../../docs/studio-ai/engine/clickpro-engine.js";
-import { requestAiPhotoRecipe, sanitizeAiRecipe } from "../../docs/studio-ai/engine/ai-director.js";
+} from "../../docs/studio/engine/clickpro-engine.js";
+import {
+  requestAiPhotoRecipe,
+  sanitizeAiRecipe,
+  stripMarkdownFences,
+} from "../../docs/studio/engine/ai-director.js";
 
 // 1. Verify lossless pixel-exact cropRgba and over-crop safety clamping
 {
@@ -425,7 +429,7 @@ import { requestAiPhotoRecipe, sanitizeAiRecipe } from "../../docs/studio-ai/eng
   assert.equal(capturedUrl, "https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent");
   assert.equal(capturedHeaders["x-goog-api-key"], "test-key-123");
   assert.equal(capturedBody.generationConfig.temperature, undefined);
-  assert.deepEqual(capturedBody.generationConfig.thinkingConfig, { thinkingLevel: "LOW" });
+  assert.deepEqual(capturedBody.generationConfig.thinkingConfig, { thinkingLevel: "MINIMAL" });
   const sysText = capturedBody.systemInstruction.parts[0].text;
   for (const code of ["C1", "C5", "C8", "C12", "L1", "L7", "W1", "W8", "T1", "T6", "D1", "D6", "P1", "P8", "S1", "S6"]) {
     assert.ok(sysText.includes(code), `Expected 57-Rule Book code ${code} in Gemini Helium system prompt`);
@@ -588,7 +592,7 @@ import { requestAiPhotoRecipe, sanitizeAiRecipe } from "../../docs/studio-ai/eng
 
 // 11. Verify Complete 57-Rule Deterministic Engine (Catalog, C5 Symmetry, T6 Sky ND, C7 Edge Patrol & Per-Rule Toggles)
 {
-  const { PHOTOGRAPHY_RULES_57, RULE_CATEGORIES_7 } = await import("../../docs/studio-ai/engine/clickpro-engine.js");
+  const { PHOTOGRAPHY_RULES_57, RULE_CATEGORIES_7 } = await import("../../docs/studio/engine/clickpro-engine.js");
   assert.equal(PHOTOGRAPHY_RULES_57.length, 57, `Expected 57 canonical photography rules, got ${PHOTOGRAPHY_RULES_57.length}`);
   assert.equal(RULE_CATEGORIES_7.length, 7, "Expected 7 photography disciplines");
   const ids = new Set(PHOTOGRAPHY_RULES_57.map((r) => r.id));
@@ -704,4 +708,91 @@ import { requestAiPhotoRecipe, sanitizeAiRecipe } from "../../docs/studio-ai/eng
   );
 }
 
-console.log("\nALL 12 HUMAN DARKROOM, 57-RULE ENGINE & AI DIRECTOR TESTS PASSED!");
+// 13. Verify v1.5 Protocol Hardening: stripMarkdownFences, last non-thought part, HTTP 400/403/404/429, AbortController & S1-S6 bypass
+{
+  assert.equal(stripMarkdownFences("```json\n{\"look\":\"GOLDEN\"}\n```"), '{"look":"GOLDEN"}');
+
+  // Last non-thought part + markdown fences
+  const mockFenced = async () => ({
+    ok: true,
+    json: async () => ({
+      candidates: [
+        {
+          content: {
+            parts: [
+              { thought: true, text: "thinking..." },
+              { text: "preamble text" },
+              { text: "```json\n{\"look\":\"CRISP\",\"brilliance\":0.05,\"summary\":\"Final\",\"controls\":{},\"appliedRules\":[]}\n```" },
+            ],
+          },
+        },
+      ],
+    }),
+  });
+  const fencedRecipe = await requestAiPhotoRecipe({
+    apiKey: "test-key",
+    jpegBase64: "AAAA",
+    imageWidth: 64,
+    imageHeight: 64,
+    fetchImpl: mockFenced,
+  });
+  assert.equal(fencedRecipe.look, "CRISP");
+
+  // HTTP 400 API_KEY_INVALID, 403, 404, 429
+  for (const [status, msg, expectedRe, expectAuth] of [
+    [400, "API key not valid. Please pass a valid API key.", /Invalid Gemini API key/, true],
+    [403, "Permission denied", /HTTP 403/, true],
+    [404, "Model not found", /HTTP 404/, false],
+    [429, "Quota exceeded", /HTTP 429/, false],
+  ]) {
+    let caught = null;
+    try {
+      await requestAiPhotoRecipe({
+        apiKey: "bad-key",
+        jpegBase64: "AAAA",
+        imageWidth: 64,
+        imageHeight: 64,
+        fetchImpl: async () => ({ ok: false, status, json: async () => ({ error: { message: msg } }) }),
+      });
+    } catch (err) {
+      caught = err;
+    }
+    assert.ok(caught, `Expected HTTP ${status} to reject`);
+    assert.match(caught.message, expectedRe);
+    assert.equal(Boolean(caught.isAuthError), expectAuth, `isAuthError mismatch for HTTP ${status}`);
+  }
+
+  // AbortController cancels cleanly
+  const ac = new AbortController();
+  ac.abort();
+  await assert.rejects(
+    () =>
+      requestAiPhotoRecipe({
+        apiKey: "test-key",
+        jpegBase64: "AAAA",
+        imageWidth: 64,
+        imageHeight: 64,
+        signal: ac.signal,
+        fetchImpl: async () => ({ ok: true, json: async () => ({}) }),
+      }),
+    (err) => err?.name === "AbortError"
+  );
+
+  // S1-S6 bypass: disabling all 57 rules marks S1-S6 as OFF
+  const { PHOTOGRAPHY_RULES_57 } = await import("../../docs/studio/engine/clickpro-engine.js");
+  const allOff = {};
+  for (const r of PHOTOGRAPHY_RULES_57) allOff[r.id] = false;
+  const px = new Uint8ClampedArray(32 * 32 * 4).fill(128);
+  const resBypass = processRgba(px, 32, 32, {
+    look: "TRUE_BRIGHT",
+    ruleToggles: { ...STUDIO_RULE_TOGGLES },
+    enable57Rules: true,
+    rule57: allOff,
+  });
+  assert.equal(resBypass.report.summary57.enabledCount, 0);
+  assert.equal(resBypass.report.summary57.offCount, 57, "Expected all 57 rules including S1-S6 to report OFF when bypassed");
+
+  console.log("PASS 13: v1.5 protocol (MINIMAL, stripMarkdownFences, last part, 400/403/404/429, AbortController) & S1-S6 bypass verified");
+}
+
+console.log("\nALL 13 HUMAN DARKROOM, 57-RULE ENGINE & AI DIRECTOR TESTS PASSED!");

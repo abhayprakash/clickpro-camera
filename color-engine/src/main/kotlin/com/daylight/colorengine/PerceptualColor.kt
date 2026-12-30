@@ -123,11 +123,18 @@ object PerceptualColor {
             var aW = 0f
             var bW = 0f
             if (hw > 1e-5f) {
-                val wHi = ColorSpace.smoothstep(0.58f, 0.74f, lMapped) *
-                    (1f - ColorSpace.smoothstep(0.76f, 0.88f, lMapped))
-                if (wHi > 0f) {
-                    aW = hw * 0.45f * wHi
-                    bW = hw * 1.10f * wHi
+                // Protect pure neutral whites (plates, teeth, tees) while warming midtones and adding subtle cool shadow split
+                val wNeutralWhite = ColorSpace.smoothstep(0.70f, 0.85f, lMapped)
+                val wMidWarm = ColorSpace.smoothstep(0.28f, 0.48f, lMapped) *
+                    (1f - ColorSpace.smoothstep(0.74f, 0.88f, lMapped)) *
+                    (1f - wNeutralWhite)
+                if (wMidWarm > 0f) {
+                    aW = hw * 0.34f * wMidWarm
+                    bW = hw * 0.88f * wMidWarm
+                }
+                if (hw >= 0.008f) {
+                    val wShadowSplit = 1f - ColorSpace.smoothstep(0.10f, 0.24f, lMapped)
+                    bW -= 0.0025f * wShadowSplit
                 }
             }
             out.l = lMapped
@@ -168,7 +175,8 @@ object PerceptualColor {
             wCeruleanMid,
         )
 
-        val cDecayScale = ColorSpace.lerp(0.058f, 0.088f, nightWeight)
+        // Tighter vibrance decay at night so muted pavement gains richness without blowing out neon signs
+        val cDecayScale = ColorSpace.lerp(0.058f, 0.042f, nightWeight)
         val vBoost = (lookParams.vibranceStrength * 1.62f) * wChroma * hiVibranceTaper * fastExpPow160(cIn / cDecayScale)
         var sC = 1.0f + vBoost + 0.22f * wCeruleanMid * ColorSpace.smoothstep(0.005f, 0.014f, cIn)
 
@@ -242,13 +250,13 @@ object PerceptualColor {
             skinWeight = skinAdj.skinWeight
         }
 
-        // 3. Twilight Indigo Sky Density
+        // 3. Single controlled Twilight Indigo Sky Density pull (<= 0.070, zero banding)
         if (nightWeight > 0.05f && skinWeight < 0.2f) {
             val wCoolHue = 1f - ColorSpace.smoothstep(18f, 38f, ColorSpace.angleDiffDeg(hIn, 256f))
             if (wCoolHue > 0f) {
                 val wSkyBand = ColorSpace.smoothstep(0.26f, 0.42f, lIn) * (1f - ColorSpace.smoothstep(0.66f, 0.80f, lIn))
-                val skyPull = 0.114f * nightWeight * wCoolHue * wSkyBand
-                lOut = (lOut - skyPull).coerceAtLeast(0.032f)
+                val skyPull = 0.095f * nightWeight * wCoolHue * wSkyBand
+                lOut = (lOut - skyPull).coerceAtLeast(0.036f)
             }
         }
 
@@ -274,11 +282,11 @@ object PerceptualColor {
             }
         }
 
-        // 6. Shadow-floor chroma taper + M7 -6% bg taper
+        // 6. Shadow-floor chroma taper + night anti-neon cap (0.22 at night) + M7 -6% bg taper
         val tShadowDay = 0.24f + 0.76f * ColorSpace.smoothstep(0.11f, 0.25f, lOut)
         val tShadowNight = 0.38f + 0.62f * ColorSpace.smoothstep(0.025f, 0.12f, lOut)
         val tShadow = ColorSpace.lerp(tShadowDay, tShadowNight, nightWeight)
-        val effectiveCap = min(lookParams.chromaCap, 0.26f)
+        val effectiveCap = min(lookParams.chromaCap, ColorSpace.lerp(0.26f, 0.22f, nightWeight))
         val bgChromaFactor = 1.0f - (0.06f * (vignetteStrength / 0.065f).coerceIn(0f, 1.15f)) * vignetteWeight
         val taper = tShadow * bgChromaFactor
 
@@ -291,7 +299,6 @@ object PerceptualColor {
             finalA = postSkinA * ratio
             finalB = postSkinB * ratio
         } else if (hDeg == hIn) {
-            // Hue unchanged: skip cos/sin completely by scaling Cartesian (aIn, bIn) directly!
             val cOut = min(effectiveCap, cIn * sC * taper).coerceAtLeast(0f)
             val ratio = cOut / cIn
             finalA = aIn * ratio
@@ -303,14 +310,23 @@ object PerceptualColor {
             finalB = (cOut * sin(rad)).toFloat()
         }
 
+        // Editorial GOLDEN print warmth: warm sunlit midtones/skin/sunset while protecting neutral white plates, teeth & tees!
         val hw = lookParams.highlightWarmth
         if (hw > 1e-5f) {
-            val wHi = ColorSpace.smoothstep(0.58f, 0.74f, lOut) *
-                (1f - ColorSpace.smoothstep(0.76f, 0.88f, lOut)) *
-                (1f - 0.80f * skinWeight)
-            if (wHi > 0f) {
-                finalA += hw * 0.45f * wHi
-                finalB += hw * 1.10f * wHi
+            val wNeutralWhite = ColorSpace.smoothstep(0.70f, 0.85f, lOut) *
+                (1f - ColorSpace.smoothstep(0.015f, 0.035f, cIn))
+            val wWarmPrint = ColorSpace.smoothstep(0.26f, 0.48f, lOut) *
+                (1f - ColorSpace.smoothstep(0.76f, 0.90f, lOut)) *
+                (1f - wNeutralWhite) *
+                (1f - 0.65f * skinWeight)
+            if (wWarmPrint > 0f) {
+                finalA += hw * 0.34f * wWarmPrint
+                finalB += hw * 0.88f * wWarmPrint
+            }
+            if (hw >= 0.008f) {
+                val wShadowSplit = (1f - ColorSpace.smoothstep(0.10f, 0.24f, lOut)) *
+                    (1f - 0.80f * skinWeight)
+                finalB -= 0.0025f * wShadowSplit
             }
         }
 

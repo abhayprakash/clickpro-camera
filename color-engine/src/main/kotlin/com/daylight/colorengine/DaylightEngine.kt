@@ -99,7 +99,7 @@ object DaylightEngine {
             lookParams = lookParams,
             userBrilliance = config.brilliance,
         )
-        val vigStrength = SubjectSeparation.vignetteStrengthForConfidence(stats.subjectConfidence)
+        val vigStrength = SubjectSeparation.vignetteStrengthForScene(stats.subjectConfidence, stats.nightWeight)
         val uniforms = buildUniforms(
             wb = wb,
             toneParams = toneParams,
@@ -227,11 +227,11 @@ internal object DaylightPipeline {
         val effectiveBrilliance = if (aiRecipe != null) aiRecipe.brilliance * aiStrength else config.brilliance
         val lookParams = LookParams.forLook(effectiveLook)
 
-        // Stage 0: Lightweight linear-light scene analysis (160px proxy + 48x48 portrait coherence field)
-        val stats = SceneAnalyzer.analyze(image)
-
-        // Compact <= 160px snapshot of original pixels BEFORE in-place mutation for before/after 57-rule audit (~80 KB!)
-        val origAuditProxy = if (enable57) downscaleProxy(image, 160) else null
+        // Stage 0: Build ONE shared parallel 384px proxy so SceneAnalyzer, Signals57, Keystone, and origAuditProxy
+        // NEVER repeatedly traverse full 12.5 MP buffers! (HorizonLeveler uses parallel area-averaged luma pyramid.)
+        val sharedProxy384 = downscaleProxyParallel(image, 384)
+        val stats = SceneAnalyzer.analyze(sharedProxy384)
+        val origAuditProxy = if (enable57) downscaleProxyParallel(sharedProxy384, 160) else null
 
         // Detect horizon & architectural vertical keystone BEFORE any in-place mutation
         var detectedHorizonDeg = 0f
@@ -245,9 +245,9 @@ internal object DaylightPipeline {
             shouldAutoLevelHorizon = allowHorizon && est.shouldAutoLevel
         }
 
-        val signals57 = if (enable57) RulesCatalog57.extract57RuleSignals(image, stats, horizonEst) else null
+        val signals57 = if (enable57) RulesCatalog57.extract57RuleSignals(sharedProxy384, stats, horizonEst) else null
         val detectedKeystone = if (enable57 && isOn57("C2")) {
-            HumanDarkroom.detectVerticalKeystone(image)
+            HumanDarkroom.detectVerticalKeystone(sharedProxy384)
         } else {
             KeystoneEstimate()
         }
@@ -269,7 +269,7 @@ internal object DaylightPipeline {
         )
 
         val vigStrength = if (separationStage.isEnabled && isOn57("D2")) {
-            SubjectSeparation.vignetteStrengthForConfidence(stats.subjectConfidence)
+            SubjectSeparation.vignetteStrengthForScene(stats.subjectConfidence, stats.nightWeight)
         } else {
             0f
         }
@@ -296,8 +296,6 @@ internal object DaylightPipeline {
         val useClarity = clarityStage.isEnabled && isOn57("T5") && effectiveClarityStrength > 1e-4f && width >= 4 && height >= 4
         val dstArgb = if (inPlace) srcArgb else IntArray(n)
 
-        // Pre-compile extended 57-Rule & Human Darkroom passes BEFORE the main pixel loop so ALL
-        // OKLab color/tone/mask/spotlight/acutance stages fuse into ONE multi-core zero-alloc pass!
         var appliedSpotlight: SpotlightSpec? = null
         var compiledSpotlight: HumanDarkroom.CompiledSpotlight? = null
         var appliedDarkroom: DarkroomSummary? = null
@@ -309,6 +307,7 @@ internal object DaylightPipeline {
         var totalKeystoneV = 0
         var totalKeystoneH = 0
         var appliedCropMeta: CropRect? = null
+        var suggestedCropMeta: CropRect? = null
 
         if (enable57) {
             if (aiRecipe != null && aiRecipe.spotlight.enabled && config.applyAiSpotlight && aiStrength >= 0.02f) {
@@ -321,15 +320,16 @@ internal object DaylightPipeline {
                     compiledSpotlight = comp
                     appliedSpotlight = sp
                 }
-            } else if (aiRecipe == null && isOn57("D1") && stats.subjectConfidence >= 0.45f) {
+            } else if (aiRecipe == null && isOn57("D1") && (signals57?.hasPortrait == true || (stats.subjectConfidence >= 0.68f && stats.nightWeight < 0.35f))) {
+                // Only fire deterministic D1 spotlight on real portraits or clear daytime hero subjects (never dim night street walkers!)
                 val sp = SpotlightSpec(
                     enabled = true,
                     x = stats.subjectCenterX,
                     y = stats.subjectCenterY,
                     radiusX = 0.28f,
                     radiusY = 0.35f,
-                    subjectLift = kotlin.math.round(10f + stats.subjectConfidence * 8f).toInt(),
-                    backgroundDim = kotlin.math.round(10f + stats.subjectConfidence * 10f).toInt(),
+                    subjectLift = kotlin.math.round(8f + stats.subjectConfidence * 6f).toInt(),
+                    backgroundDim = kotlin.math.round(6f + stats.subjectConfidence * 4f).toInt(),
                 )
                 val comp = HumanDarkroom.compileSpotlight(sp)
                 if (comp != null) {
@@ -358,6 +358,7 @@ internal object DaylightPipeline {
                     signals = signals57,
                     rule57 = rule57,
                     darkroomSummary = appliedDarkroom,
+                    clarityActive = useClarity,
                 )
                 if (compiled57Optical != null) {
                     applied57Ops = compiled57Optical.ops
@@ -367,7 +368,6 @@ internal object DaylightPipeline {
 
         val skinCounter = java.util.concurrent.atomic.AtomicInteger(0)
 
-        // Scope temporary clarity / lBase16 buffers tightly so GC can reclaim them before geometry passes!
         run {
             val needLBase16 = useClarity ||
                 (compiled57Optical?.doD6Sharp == true) ||
@@ -480,7 +480,6 @@ internal object DaylightPipeline {
                             localSkinCount++
                         }
 
-                        // Fused Stage 10 (Spotlight), Stage 10B (Human Darkroom), Stage 10C (57-Rule Optical Pass)
                         spot?.applyInPlace(normX, normY, scratch)
                         darkroom?.applyPixelInPlace(
                             nx = normX,
@@ -521,32 +520,17 @@ internal object DaylightPipeline {
         var outImage = RgbImage(width, height, dstArgb)
         val skinCoverage = skinCounter.get().toFloat() / n.toFloat()
 
-        // Stage 11: Optical Shallow Depth of Field (parallel 8-core; AI or deterministic daylight portrait D5)
-        if (enable57) {
-            val hasFaceCluster = stats.skinField.coverageFraction >= 0.025f
-            if (aiRecipe != null && aiRecipe.depthOfField.enabled && config.applyAiDof && aiStrength >= 0.02f) {
-                val blurAmt = kotlin.math.round(aiRecipe.depthOfField.blurStrength * aiStrength).toInt()
-                if (blurAmt >= 2) {
-                    val dofSpec = aiRecipe.depthOfField.copy(blurStrength = blurAmt)
-                    outImage = HumanDarkroom.applyDepthOfField(outImage, dofSpec, stats.skinField, inPlace = true)
-                    appliedDof = dofSpec
-                }
-            } else if (aiRecipe == null && isOn57("D5") && hasFaceCluster && stats.subjectConfidence >= 0.55f && stats.nightWeight < 0.45f) {
-                val dofSpec = DepthOfFieldSpec(
-                    enabled = true,
-                    focusX = stats.subjectCenterX,
-                    focusY = stats.subjectCenterY,
-                    radiusX = 0.26f,
-                    radiusY = 0.36f,
-                    blurStrength = 22,
-                    protectSkin = true,
-                )
+        // Stage 11: Optical Shallow Depth of Field ONLY when explicitly requested via AI recipe (never misfire in offline mode!)
+        if (enable57 && aiRecipe != null && aiRecipe.depthOfField.enabled && config.applyAiDof && aiStrength >= 0.02f) {
+            val blurAmt = kotlin.math.round(aiRecipe.depthOfField.blurStrength * aiStrength).toInt()
+            if (blurAmt >= 2) {
+                val dofSpec = aiRecipe.depthOfField.copy(blurStrength = blurAmt)
                 outImage = HumanDarkroom.applyDepthOfField(outImage, dofSpec, stats.skinField, inPlace = true)
                 appliedDof = dofSpec
             }
         }
 
-        // Stage 8 (M6 / C1): Micro-Horizon Auto-Level
+        // Stage 8 (M6 / C1): Micro-Horizon Auto-Level (preserving aspect ratio)
         if (config.autoLevelHorizon && isOn57("C1") && horizonStage.isEnabled) {
             if (horizonStage === HorizonLeveler) {
                 if (shouldAutoLevelHorizon) {
@@ -561,7 +545,7 @@ internal object DaylightPipeline {
             }
         }
 
-        // Stage 9 (C2) & AI Controls Delta (with pop already folded into Pass 1 so clarity never runs twice!)
+        // Stage 9 (C2) & AI Controls Delta
         if (enable57 && isOn57("C2") && detectedKeystone.verticalKeystone != 0 && aiControlsScaled.verticalKeystone == 0) {
             val allowAutoKeystone = aiRecipe == null || config.applyAiPerspective
             if (allowAutoKeystone) {
@@ -578,7 +562,10 @@ internal object DaylightPipeline {
             appliedHorizonDeg += remainingAiControls.straightenDeg
         }
 
+        val retainedAfterGeo = (outImage.width.toFloat() * outImage.height.toFloat()) / maxOf(1f, n.toFloat())
+
         // Stage 12 (C3/C4/C5/C8/C12): Non-Generative Framing Crop
+        // Never crop silently without consent in offline mode — always emit optional suggestedCrop!
         if (enable57) {
             if (aiRecipe != null && aiRecipe.crop.enabled && config.applyAiCrop) {
                 val safeCrop = RulesCatalog57.applyC8SafetyGuard(aiRecipe.crop, signals57, rule57)
@@ -595,12 +582,16 @@ internal object DaylightPipeline {
                     height = outImage.height,
                     signals = signals57,
                     rule57 = rule57,
+                    priorRetainedAreaFrac = retainedAfterGeo,
                 )
                 if (autoCrop.enabled) {
-                    val (croppedImg, appliedRect) = HumanDarkroom.cropRgbImage(outImage, autoCrop)
-                    if (appliedRect.enabled) {
-                        outImage = croppedImg
-                        appliedCropMeta = appliedRect
+                    suggestedCropMeta = autoCrop.copy(source = "suggested")
+                    if (config.applyAutoCompositionCrop) {
+                        val (croppedImg, appliedRect) = HumanDarkroom.cropRgbImage(outImage, autoCrop)
+                        if (appliedRect.enabled) {
+                            outImage = croppedImg
+                            appliedCropMeta = appliedRect
+                        }
                     }
                 }
             }
@@ -616,6 +607,7 @@ internal object DaylightPipeline {
             skinActive = skinStage.isEnabled,
         )
 
+        val hasRealPortrait = if (enable57) (signals57?.hasPortrait == true) else (skinCoverage >= 0.025f)
         val rules = buildAppliedRules(
             wb = wb,
             toneParams = toneParams,
@@ -623,6 +615,9 @@ internal object DaylightPipeline {
             skinCoverage = skinCoverage,
             clarityActive = useClarity,
             subjectConfidence = if (separationStage.isEnabled) stats.subjectConfidence else 0f,
+            nightWeight = stats.nightWeight,
+            enable57 = enable57,
+            hasRealPortrait = hasRealPortrait,
             appliedHorizonDeg = appliedHorizonDeg,
             cropMeta = appliedCropMeta,
             totalKeystoneV = totalKeystoneV,
@@ -639,8 +634,14 @@ internal object DaylightPipeline {
             emptyList()
         }
 
+        val finalRetainedAreaFrac = (outImage.width.toFloat() * outImage.height.toFloat()) / maxOf(1f, n.toFloat())
         val (rules57List, summary57) = if (enable57 && origAuditProxy != null && signals57 != null) {
-            val metrics57 = RulesCatalog57.measureOutputQualityMetrics(origAuditProxy, outImage, stats)
+            val metrics57 = RulesCatalog57.measureOutputQualityMetrics(
+                orig = origAuditProxy,
+                out = outImage,
+                stats = stats,
+                cropRetainedAreaFrac = finalRetainedAreaFrac,
+            )
             RulesCatalog57.evaluateAll57Rules(
                 rule57 = rule57,
                 stats = stats,
@@ -701,13 +702,14 @@ internal object DaylightPipeline {
                 aiModel = aiRecipe?.model,
                 aiAppliedRules = activeAiAppliedRules,
                 usedAiDarkroom = aiRecipe != null,
+                suggestedCrop = suggestedCropMeta,
             ),
             uniforms = uniforms,
             autoControls = autoControls,
         )
     }
 
-    private fun downscaleProxy(image: RgbImage, maxDim: Int): RgbImage {
+    private fun downscaleProxyParallel(image: RgbImage, maxDim: Int): RgbImage {
         val w = image.width
         val h = image.height
         val big = maxOf(w, h)
@@ -717,11 +719,13 @@ internal object DaylightPipeline {
         val ph = maxOf(1, (h * scale).toInt())
         val src = image.argb
         val dst = IntArray(pw * ph)
-        for (y in 0 until ph) {
-            val sy = minOf(h - 1, (y * h) / ph) * w
-            val row = y * pw
-            for (x in 0 until pw) {
-                dst[row + x] = src[sy + minOf(w - 1, (x * w) / pw)]
+        ParallelRows.forRowStripes(pw, ph) { _, yStart, yEnd ->
+            for (y in yStart until yEnd) {
+                val sy = minOf(h - 1, (y * h) / ph) * w
+                val row = y * pw
+                for (x in 0 until pw) {
+                    dst[row + x] = src[sy + minOf(w - 1, (x * w) / pw)]
+                }
             }
         }
         return RgbImage(pw, ph, dst)
@@ -738,6 +742,9 @@ internal object DaylightPipeline {
         skinCoverage: Float,
         clarityActive: Boolean,
         subjectConfidence: Float,
+        nightWeight: Float = 0f,
+        enable57: Boolean = false,
+        hasRealPortrait: Boolean = skinCoverage >= 0.025f,
         appliedHorizonDeg: Float,
         cropMeta: CropRect? = null,
         totalKeystoneV: Int = 0,
@@ -762,6 +769,9 @@ internal object DaylightPipeline {
         }
         if (applied57Ops.skyDensityApplied) {
             list += AppliedRule(id = "T6", label = "Sky cloud depth", strength = 0.72f)
+        }
+        if (applied57Ops.backlitFaceRescued) {
+            list += AppliedRule(id = "L6", label = "Face shadows lifted", strength = 0.78f)
         }
         if (applied57Ops.nightSkyDeepened) {
             list += AppliedRule(id = "L7", label = "Deep night sky", strength = 0.76f)
@@ -803,7 +813,7 @@ internal object DaylightPipeline {
         }
 
         // M4: Skin-Tone Protection -> "Skin protected"
-        if (skinCoverage >= 0.015f) {
+        if (hasRealPortrait) {
             val skinStrength = (skinCoverage / 0.12f).coerceIn(0.25f, 1.0f)
             list += AppliedRule(
                 id = "M4",
@@ -823,7 +833,12 @@ internal object DaylightPipeline {
         }
 
         // M7: Optical Subject Separation -> "Subject lifted"
-        if (subjectConfidence >= 0.45f) {
+        val subjectLifted = if (enable57) {
+            hasRealPortrait || (subjectConfidence >= 0.68f && nightWeight < 0.35f)
+        } else {
+            subjectConfidence >= 0.45f
+        }
+        if (subjectLifted) {
             list += AppliedRule(
                 id = "M7",
                 label = "Subject lifted",
