@@ -122,16 +122,22 @@ class GeminiPhotoDirectorClient(
         private const val AI_PREVIEW_MAX_PIXELS: Long = 380_000L
 
         internal fun mapHttpError(statusCode: Int, responseBody: String): String {
+            val sanitizedDetail = Regex("\"message\"\\s*:\\s*\"([^\"]{1,120})\"")
+                .find(responseBody)?.groupValues?.getOrNull(1)
+                ?.replace(Regex("AIza[0-9A-Za-z_-]{10,}"), "[key]")
+                ?.trim()
+                .orEmpty()
+            val detailSuffix = if (sanitizedDetail.isNotEmpty()) " ($sanitizedDetail)" else ""
             if (statusCode == 400 && (responseBody.contains("API_KEY_INVALID", ignoreCase = true) ||
                     responseBody.contains("API key not valid", ignoreCase = true))
             ) {
-                return "Invalid Gemini API key. Check your key in AI Setup — saved with all 57 rules."
+                return "Invalid Gemini API key$detailSuffix. Create a new key in AI Studio — saved with all 57 rules."
             }
             return when (statusCode) {
-                401, 403 -> "Gemini API key rejected. New keys take up to 1 minute to activate — saved with all 57 rules."
-                429 -> "Gemini free-tier rate limit reached. Try again shortly — saved with all 57 rules."
-                404 -> "Selected Gemini model unavailable on this key. Try Gemini Helium."
-                else -> "Gemini service error ($statusCode). Saved with all 57 rules."
+                401, 403 -> "Gemini key rejected ($statusCode)$detailSuffix. Create a fresh Authorization key in AI Studio (older unrestricted keys are blocked) and wait ~1 minute."
+                429 -> "Gemini free-tier rate limit reached$detailSuffix. Try again shortly — saved with all 57 rules."
+                404 -> "Selected Gemini model unavailable on this key$detailSuffix. Try Gemini Helium."
+                else -> "Gemini service error ($statusCode)$detailSuffix. Saved with all 57 rules."
             }
         }
     }

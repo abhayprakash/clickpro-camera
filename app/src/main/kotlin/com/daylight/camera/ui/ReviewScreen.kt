@@ -750,7 +750,7 @@ fun ReviewScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        SparkleGlyph(tint = DaylightPalette.WarmGold, modifier = Modifier.size(13.dp))
+                        SlidersTuneGlyph(tint = DaylightPalette.WarmGold, modifier = Modifier.size(13.dp))
                         Text(
                             text = stringResource(R.string.review_what_we_did),
                             style = MaterialTheme.typography.labelLarge,

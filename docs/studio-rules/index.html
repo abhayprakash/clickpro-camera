@@ -37,14 +37,6 @@
       </button>
       <input id="fileInput" type="file" accept="image/*" multiple class="sr-only" tabindex="-1" />
 
-      <button id="webcamBtn" class="btn btn-secondary" type="button" aria-pressed="false" aria-label="Toggle live webcam tester">
-        <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M23 7l-7 5 7 5V7z" />
-          <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
-        </svg>
-        <span class="btn-label-desktop">Webcam</span>
-      </button>
-
       <div class="export-menu-wrap">
         <button id="exportMenuBtn" class="btn btn-primary" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="exportDropdown">
           <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -57,7 +49,6 @@
         <div id="exportDropdown" class="export-dropdown hidden" role="menu">
           <button id="exportJpgBtn" class="btn btn-primary" type="button" role="menuitem">Save Full-Res JPG</button>
           <button id="exportCompareBtn" class="btn btn-secondary" type="button" role="menuitem">Save Before/After PNG</button>
-          <a class="btn btn-ghost" href="../studio-ai/" role="menuitem">Switch to Optional AI Studio</a>
         </div>
       </div>
     </div>
@@ -69,8 +60,6 @@
         <div class="segmented" role="group" aria-label="View mode">
           <button class="seg-btn active" data-view="wipe" type="button" aria-pressed="true">Wipe</button>
           <button class="seg-btn" data-view="split" type="button" aria-pressed="false">Split</button>
-          <button class="seg-btn" data-view="original" type="button" aria-pressed="false">Original</button>
-          <button class="seg-btn" data-view="processed" type="button" aria-pressed="false">ClickPro</button>
         </div>
 
         <div class="toolbar-right">

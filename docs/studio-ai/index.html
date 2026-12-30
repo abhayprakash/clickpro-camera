@@ -27,13 +27,6 @@
     </div>
 
     <div class="top-actions">
-      <button id="topAiDirectBtn" class="btn btn-ai" type="button" title="Ask Gemini for an optional non-generative AI Second Opinion">
-        <svg class="icon-svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <path d="M12 2l2.2 6.8L21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2L12 2z" />
-        </svg>
-        <span class="btn-label-desktop">AI Opinion</span>
-      </button>
-
       <button id="loadPhotosBtn" class="btn btn-secondary" type="button" aria-label="Load photos from device">
         <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
@@ -43,14 +36,6 @@
         <span class="btn-label-desktop">Load Photos</span>
       </button>
       <input id="fileInput" type="file" accept="image/*" multiple class="sr-only" tabindex="-1" />
-
-      <button id="webcamBtn" class="btn btn-secondary" type="button" aria-pressed="false" aria-label="Toggle live webcam tester">
-        <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M23 7l-7 5 7 5V7z" />
-          <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
-        </svg>
-        <span class="btn-label-desktop">Webcam</span>
-      </button>
 
       <div class="export-menu-wrap">
         <button id="exportMenuBtn" class="btn btn-primary" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="exportDropdown">
@@ -64,7 +49,6 @@
         <div id="exportDropdown" class="export-dropdown hidden" role="menu">
           <button id="exportJpgBtn" class="btn btn-primary" type="button" role="menuitem">Save Full-Res JPG</button>
           <button id="exportCompareBtn" class="btn btn-secondary" type="button" role="menuitem">Save Before/After PNG</button>
-          <a class="btn btn-ghost" href="../studio-rules/" role="menuitem">Open Pure Offline Zero-AI Tester</a>
         </div>
       </div>
     </div>
@@ -76,8 +60,6 @@
         <div class="segmented" role="group" aria-label="View mode">
           <button class="seg-btn active" data-view="wipe" type="button" aria-pressed="true">Wipe</button>
           <button class="seg-btn" data-view="split" type="button" aria-pressed="false">Split</button>
-          <button class="seg-btn" data-view="original" type="button" aria-pressed="false">Original</button>
-          <button class="seg-btn" data-view="processed" type="button" aria-pressed="false">ClickPro</button>
         </div>
 
         <div class="toolbar-right">
@@ -268,7 +250,7 @@
               <input id="rememberKeyChk" type="checkbox" />
               <span>Remember key on this device</span>
             </label>
-            <p class="storage-hint">Unchecked by default: kept only in this browser tab (sessionStorage) and cleared when you close the tab.</p>
+            <p class="storage-hint">Unchecked by default: kept only in this browser tab (sessionStorage). New keys in Google AI Studio use Authorization keys and can take ~1 min to activate; older unrestricted keys are rejected.</p>
 
             <label class="field-label" for="geminiModelSelect">Vision Model</label>
             <select id="geminiModelSelect" class="select-input"></select>

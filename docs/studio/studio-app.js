@@ -1565,7 +1565,7 @@ async function startWebcam() {
     compareStage.classList.add("hidden");
     splitStage.classList.add("hidden");
     webcamStage.classList.remove("hidden");
-    webcamBtn.setAttribute("aria-pressed", "true");
+    if (webcamBtn) webcamBtn.setAttribute("aria-pressed", "true");
     showToast("Live webcam preview active (color & tone rules running live).");
 
     const loop = async () => {
@@ -1630,17 +1630,20 @@ function stopWebcam() {
   }
   webcamVideo.srcObject = null;
   webcamStage.classList.add("hidden");
-  webcamBtn.setAttribute("aria-pressed", "false");
+  if (webcamBtn) webcamBtn.setAttribute("aria-pressed", "false");
   updateWipeVisuals();
 }
 
-webcamBtn.addEventListener("click", () => {
-  if (state.webcamStream) stopWebcam();
-  else startWebcam();
-});
-stopWebcamBtn.addEventListener("click", stopWebcam);
+if (webcamBtn) {
+  webcamBtn.addEventListener("click", () => {
+    if (state.webcamStream) stopWebcam();
+    else startWebcam();
+  });
+}
+if (stopWebcamBtn) stopWebcamBtn.addEventListener("click", stopWebcam);
 
-snapWebcamBtn.addEventListener("click", () => {
+if (snapWebcamBtn) {
+  snapWebcamBtn.addEventListener("click", () => {
   if (!state.webcamStream || webcamVideo.videoWidth <= 0) return;
   const snap = document.createElement("canvas");
   snap.width = webcamVideo.videoWidth;
@@ -1659,6 +1662,7 @@ snapWebcamBtn.addEventListener("click", () => {
     0.94
   );
 });
+}
 
 // ---------------------------------------------------------------------------
 // Export Dropdown & Async canvas.toBlob() Exports (<= 16 MP iOS-Safe)

@@ -612,29 +612,31 @@ export function mapGeminiHttpError(status, detail = "") {
     err.isAuthError = true;
     return err;
   }
+  const cleanDetail = String(detail || "").replace(/AIza[0-9A-Za-z_-]{10,}/g, "[key]").slice(0, 140);
+  const detailSuffix = cleanDetail ? ` (${cleanDetail})` : "";
   if (status === 401) {
     err.message =
-      "Gemini API key rejected (HTTP 401). Brand-new AI Studio keys can take up to 1 minute to activate — wait 60s and retry.";
+      `Gemini API key rejected (HTTP 401)${detailSuffix}. Create a fresh Authorization key in Google AI Studio (older unrestricted Standard keys are rejected) and wait ~1 minute.`;
     err.isAuthError = true;
     return err;
   }
   if (status === 403) {
     err.message =
-      "Gemini API key lacks access or was restricted (HTTP 403). Verify Generative Language API access in Google AI Studio (new keys can take up to 1 minute to activate).";
+      `Gemini API key lacks access or is restricted (HTTP 403)${detailSuffix}. Create a fresh Authorization key in Google AI Studio (restricted to Generative Language API) and wait ~1 minute.`;
     err.isAuthError = true;
     return err;
   }
   if (status === 404) {
     err.message =
-      "Selected Gemini model is unavailable on this API key (HTTP 404). Try switching to Gemini Helium or Gemini 3.5 Flash-Lite.";
+      `Selected Gemini model is unavailable on this API key (HTTP 404)${detailSuffix}. Try switching to Gemini Helium or Gemini 3.5 Flash-Lite.`;
     return err;
   }
   if (status === 429) {
     err.message =
-      "Gemini free-tier rate limit reached (HTTP 429). Wait a short moment and try again.";
+      `Gemini free-tier rate limit reached (HTTP 429)${detailSuffix}. Wait a short moment and try again.`;
     return err;
   }
-  err.message = `Gemini API error (HTTP ${status}): ${detail || "Request failed."}`;
+  err.message = `Gemini API error (HTTP ${status}): ${cleanDetail || "Request failed."}`;
   return err;
 }
 
