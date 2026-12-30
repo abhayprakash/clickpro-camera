@@ -154,7 +154,7 @@ class Rules57AndDarkroomTest {
         }
         val userText = reqObj.arr("contents")!![0].asObj()!!.arr("parts")!![0].asObj()!!.str("text")!!
         assertTrue(userText.contains("57-Rule CV telemetry"))
-        assertEquals("LOW", reqObj.obj("generationConfig")!!.obj("thinkingConfig")!!.str("thinkingLevel"))
+        assertEquals("MINIMAL", reqObj.obj("generationConfig")!!.obj("thinkingConfig")!!.str("thinkingLevel"))
 
         // Mock Gemini response with a thought part followed by the JSON recipe (with out-of-bounds values to test sanitizer!)
         val mockResponse = """

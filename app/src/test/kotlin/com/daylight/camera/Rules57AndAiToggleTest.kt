@@ -24,10 +24,15 @@ class Rules57AndAiToggleTest {
         assertEquals(57, initial.toEngineConfig().rule57Enabled.size)
         assertTrue(initial.toEngineConfig().rule57Enabled.values.all { it })
 
-        // Toggling to AI without a key switches mode and opens Gemini AI Setup sheet
+        // Toggling to AI without a key keeps mode cleanly on offline 57 Rules and immediately opens Gemini AI Setup sheet
         val aiNoKey = CameraStateReducer.toggleProcessingMode(initial)
-        assertEquals(ProcessingMode.AI_DARKROOM, aiNoKey.processingMode)
+        assertEquals(ProcessingMode.RULES_57, aiNoKey.processingMode)
         assertTrue(aiNoKey.isAiSetupOpen)
+
+        // Closing setup without saving a key leaves mode cleanly on 57 Rules
+        val dismissed = CameraStateReducer.closeAiSetup(aiNoKey)
+        assertEquals(ProcessingMode.RULES_57, dismissed.processingMode)
+        assertFalse(dismissed.isAiSetupOpen)
 
         // Saving a Gemini key closes setup and enables AI mode on Gemini Helium
         val aiSaved = CameraStateReducer.saveAiSettings(aiNoKey, "AIzaTestKey123", "gemini-helium")

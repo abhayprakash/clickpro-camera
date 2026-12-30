@@ -158,6 +158,7 @@ fun AiSetupSheet(
     val view = LocalView.current
     var apiKeyText by remember(currentApiKey) { mutableStateOf(currentApiKey) }
     var selectedModel by remember(currentModel) { mutableStateOf(currentModel) }
+    var showEmptyKeyHint by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -235,7 +236,11 @@ fun AiSetupSheet(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(DaylightPalette.PureBlack)
-                    .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(12.dp))
+                    .border(
+                        width = 1.dp,
+                        color = if (showEmptyKeyHint) DaylightPalette.WarmGold else DaylightPalette.HairlineWhite,
+                        shape = RoundedCornerShape(12.dp),
+                    )
                     .padding(horizontal = 14.dp, vertical = 12.dp),
             ) {
                 if (apiKeyText.isEmpty()) {
@@ -247,12 +252,23 @@ fun AiSetupSheet(
                 }
                 BasicTextField(
                     value = apiKeyText,
-                    onValueChange = { apiKeyText = it },
+                    onValueChange = {
+                        apiKeyText = it
+                        if (it.isNotBlank()) showEmptyKeyHint = false
+                    },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = DaylightPalette.PureWhite),
                     cursorBrush = SolidColor(DaylightPalette.WarmGold),
                     modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            if (showEmptyKeyHint) {
+                Text(
+                    text = stringResource(R.string.ai_key_required_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DaylightPalette.WarmGold,
                 )
             }
         }
@@ -311,7 +327,12 @@ fun AiSetupSheet(
                     .background(DaylightPalette.WarmGold)
                     .clickable(role = Role.Button) {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        onSave(apiKeyText.trim(), selectedModel)
+                        val trimmed = apiKeyText.trim()
+                        if (trimmed.isEmpty()) {
+                            showEmptyKeyHint = true
+                        } else {
+                            onSave(trimmed, selectedModel)
+                        }
                     }
                     .padding(vertical = 12.dp),
                 contentAlignment = Alignment.Center,

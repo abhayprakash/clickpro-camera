@@ -367,99 +367,136 @@ object HumanDarkroom {
         val dst = IntArray(w * h)
         val cx = (w - 1) * 0.5f
         val cy = (h - 1) * 0.5f
+        val invCx = 1f / max(1f, cx)
+        val invCy = 1f / max(1f, cy)
 
-        var idx = 0
-        for (y in 0 until h) {
-            val yn = ((y - cy) / max(1f, cy)) * safeScale
-            val scaleXAtY = (1f + kv * yn * 0.5f).coerceIn(0.60f, 1.45f)
-            for (x in 0 until w) {
-                val xn = ((x - cx) / max(1f, cx)) * safeScale
-                val scaleYAtX = (1f + kh * xn * 0.5f).coerceIn(0.60f, 1.45f)
+        ParallelRows.forRowStripes(w, h) { _, yStart, yEnd ->
+            for (y in yStart until yEnd) {
+                val yn = ((y - cy) * invCy) * safeScale
+                val scaleXAtY = (1f + kv * yn * 0.5f).coerceIn(0.60f, 1.45f)
+                var idx = y * w
+                for (x in 0 until w) {
+                    val xn = ((x - cx) * invCx) * safeScale
+                    val scaleYAtX = (1f + kh * xn * 0.5f).coerceIn(0.60f, 1.45f)
 
-                val sx = (cx + xn * scaleXAtY * cx).coerceIn(0f, (w - 1).toFloat())
-                val sy = (cy + yn * scaleYAtX * cy).coerceIn(0f, (h - 1).toFloat())
+                    val sx = (cx + xn * scaleXAtY * cx).coerceIn(0f, (w - 1).toFloat())
+                    val sy = (cy + yn * scaleYAtX * cy).coerceIn(0f, (h - 1).toFloat())
 
-                dst[idx++] = sampleBilinearArgb(src, w, h, sx, sy)
+                    dst[idx++] = sampleBilinearArgb(src, w, h, sx, sy)
+                }
             }
         }
         return RgbImage(w, h, dst)
     }
 
+    internal class CompiledSpotlight(
+        val cx: Float,
+        val cy: Float,
+        val invRx: Float,
+        val invRy: Float,
+        val liftDelta: Float,
+        val dimFactor: Float,
+        val liftChroma: Float,
+        val dimChroma: Float,
+    ) {
+        fun applyInPlace(nx: Float, ny: Float, scratch: PerceptualScratch): Boolean {
+            val dx = (nx - cx) * invRx
+            val dy = (ny - cy) * invRy
+            val d = sqrt(dx * dx + dy * dy)
+            val wIn = 1f - ColorSpace.smoothstep(0.35f, 1.15f, d)
+            val wOut = ColorSpace.smoothstep(0.85f, 2.05f, d)
+            if (wIn <= 1e-4f && wOut <= 1e-4f) return false
+            var lOut = scratch.l
+            if (liftDelta > 0f && wIn > 0f) {
+                val midProtect = (1f - ColorSpace.smoothstep(0.76f, 0.96f, lOut)) *
+                    ColorSpace.smoothstep(0.04f, 0.18f, lOut)
+                lOut += liftDelta * wIn * midProtect
+            }
+            if (dimFactor > 0f && wOut > 0f) {
+                lOut *= (1f - dimFactor * wOut)
+            }
+            scratch.l = lOut.coerceIn(0.008f, 0.996f)
+            val cScale = (1f + liftChroma * wIn - dimChroma * wOut).coerceIn(0.88f, 1.08f)
+            scratch.a *= cScale
+            scratch.b *= cScale
+            return true
+        }
+    }
+
+    internal fun compileSpotlight(spec: SpotlightSpec?): CompiledSpotlight? {
+        if (spec == null || !spec.enabled) return null
+        val lift = spec.subjectLift.coerceIn(0, 40)
+        val dim = spec.backgroundDim.coerceIn(0, 45)
+        if (lift < 2 && dim < 2) return null
+        return CompiledSpotlight(
+            cx = spec.x.coerceIn(0.08f, 0.92f),
+            cy = spec.y.coerceIn(0.08f, 0.92f),
+            invRx = 1f / spec.radiusX.coerceIn(0.14f, 0.65f),
+            invRy = 1f / spec.radiusY.coerceIn(0.14f, 0.65f),
+            liftDelta = (lift / 100f) * 0.14f,
+            dimFactor = (dim / 100f) * 0.30f,
+            liftChroma = 0.05f * (lift / 40f),
+            dimChroma = 0.08f * (dim / 45f),
+        )
+    }
+
     /**
-     * Subject-anchored optical Dodge & Burn spotlight (`D1` / `M7`), in-place on `argb`.
+     * Subject-anchored optical Dodge & Burn spotlight (`D1` / `M7`), parallel & in-place on `argb`.
      */
     fun applySubjectSpotlight(
         image: RgbImage,
         spec: SpotlightSpec,
         inPlace: Boolean = false,
     ): RgbImage {
-        val lift = spec.subjectLift.coerceIn(0, 40)
-        val dim = spec.backgroundDim.coerceIn(0, 45)
-        if (!spec.enabled || (lift < 2 && dim < 2)) {
-            return if (inPlace) image else image.copy()
-        }
+        val compiled = compileSpotlight(spec)
+            ?: return if (inPlace) image else image.copy()
         val w = image.width
         val h = image.height
         val src = image.argb
         val dst = if (inPlace) src else IntArray(src.size)
         val lut = ColorSpace.SRGB8_TO_LINEAR
-
-        val cx = spec.x.coerceIn(0.08f, 0.92f)
-        val cy = spec.y.coerceIn(0.08f, 0.92f)
-        val invRx = 1f / spec.radiusX.coerceIn(0.14f, 0.65f)
-        val invRy = 1f / spec.radiusY.coerceIn(0.14f, 0.65f)
-        val liftDelta = (lift / 100f) * 0.14f
-        val dimFactor = (dim / 100f) * 0.30f
-
-        var idx = 0
         val invW = 1f / w
         val invH = 1f / h
-        for (y in 0 until h) {
-            val dy = ((y + 0.5f) * invH - cy) * invRy
-            val dy2 = dy * dy
-            for (x in 0 until w) {
-                val dx = ((x + 0.5f) * invW - cx) * invRx
-                val d = sqrt(dx * dx + dy2)
-                val wIn = 1f - ColorSpace.smoothstep(0.35f, 1.15f, d)
-                val wOut = ColorSpace.smoothstep(0.85f, 2.05f, d)
-                val p = src[idx]
-                if (wIn <= 1e-4f && wOut <= 1e-4f) {
-                    dst[idx] = p
+
+        ParallelRows.forRowStripes(w, h) { _, yStart, yEnd ->
+            val scratch = PerceptualScratch()
+            for (y in yStart until yEnd) {
+                val ny = (y + 0.5f) * invH
+                var idx = y * w
+                for (x in 0 until w) {
+                    val nx = (x + 0.5f) * invW
+                    val p = src[idx]
+                    val dx = (nx - compiled.cx) * compiled.invRx
+                    val dy = (ny - compiled.cy) * compiled.invRy
+                    val d = sqrt(dx * dx + dy * dy)
+                    val wIn = 1f - ColorSpace.smoothstep(0.35f, 1.15f, d)
+                    val wOut = ColorSpace.smoothstep(0.85f, 2.05f, d)
+                    if (wIn <= 1e-4f && wOut <= 1e-4f) {
+                        dst[idx] = p
+                        idx++
+                        continue
+                    }
+                    val alpha = p and -0x1000000
+                    val rLin = lut[(p ushr 16) and 0xFF]
+                    val gLin = lut[(p ushr 8) and 0xFF]
+                    val bLin = lut[p and 0xFF]
+                    val lC = ColorSpace.fastCbrt(0.41222147f * rLin + 0.53633254f * gLin + 0.05144599f * bLin)
+                    val mC = ColorSpace.fastCbrt(0.21190350f * rLin + 0.68069955f * gLin + 0.10739696f * bLin)
+                    val sC = ColorSpace.fastCbrt(0.08830246f * rLin + 0.28171884f * gLin + 0.62997870f * bLin)
+                    scratch.l = 0.21045426f * lC + 0.79361779f * mC - 0.00407205f * sC
+                    scratch.a = 1.97799850f * lC - 2.42859221f * mC + 0.45059371f * sC
+                    scratch.b = 0.02590404f * lC + 0.78277177f * mC - 0.80867577f * sC
+                    compiled.applyInPlace(nx, ny, scratch)
+                    dst[idx] = alpha or GamutMap.gamutMapOklabToRgb24(scratch.l, scratch.a, scratch.b, steps = 5)
                     idx++
-                    continue
                 }
-                val alpha = p and -0x1000000
-                val lab = ColorSpace.linearSrgbToOklab(
-                    lut[(p ushr 16) and 0xFF],
-                    lut[(p ushr 8) and 0xFF],
-                    lut[p and 0xFF],
-                )
-                var lOut = lab.l
-                if (liftDelta > 0f && wIn > 0f) {
-                    val midProtect = (1f - ColorSpace.smoothstep(0.76f, 0.96f, lOut)) *
-                        ColorSpace.smoothstep(0.04f, 0.18f, lOut)
-                    lOut += liftDelta * wIn * midProtect
-                }
-                if (dimFactor > 0f && wOut > 0f) {
-                    lOut *= (1f - dimFactor * wOut)
-                }
-                lOut = lOut.coerceIn(0.008f, 0.996f)
-                val cScale = (1f + 0.05f * wIn * (lift / 40f) - 0.08f * wOut * (dim / 45f)).coerceIn(0.88f, 1.08f)
-                val rgb = GamutMap.gamutMapOklabToLinearSrgb(lOut, lab.a * cScale, lab.b * cScale, steps = 5)
-                dst[idx] = alpha or
-                    (ColorSpace.linearToSrgb8(rgb.r) shl 16) or
-                    (ColorSpace.linearToSrgb8(rgb.g) shl 8) or
-                    ColorSpace.linearToSrgb8(rgb.b)
-                idx++
             }
         }
         return RgbImage(w, h, dst)
     }
 
     /**
-     * Ultra-low-memory skin-protected optical shallow Depth-of-Field (`D5` / `M10`).
-     * Builds a smooth 3-pass separable box-blurred optical field at `maxEdge <= 480` (< 0.9 MB RAM)
-     * and blends in-place with feathered elliptical distance + spatial skin field protection!
+     * Ultra-low-memory skin-protected optical shallow Depth-of-Field (`D5` / `M10`), parallelized across CPU cores.
      */
     fun applyDepthOfField(
         image: RgbImage,
@@ -513,127 +550,321 @@ object HumanDarkroom {
         val maxBlend = (strength / 60f).coerceIn(0.08f, 0.92f)
         val protectSkin = spec.protectSkin && skinField != null && skinField.coverageFraction >= 0.015f
 
-        var idx = 0
         val invW = 1f / w
         val invH = 1f / h
-        for (y in 0 until h) {
-            val normY = (y + 0.5f) * invH
-            val dy = (normY - fy) * invRy
-            val dy2 = dy * dy
-            val byF = (normY * bh - 0.5f).coerceIn(0f, (bh - 1).toFloat())
-            val by0 = floor(byF).toInt().coerceIn(0, bh - 1)
-            val by1 = min(bh - 1, by0 + 1)
-            val wy = byF - by0
-            val r0 = by0 * bw
-            val r1 = by1 * bw
+        ParallelRows.forRowStripes(w, h) { _, yStart, yEnd ->
+            for (y in yStart until yEnd) {
+                val normY = (y + 0.5f) * invH
+                val dy = (normY - fy) * invRy
+                val dy2 = dy * dy
+                val byF = (normY * bh - 0.5f).coerceIn(0f, (bh - 1).toFloat())
+                val by0 = floor(byF).toInt().coerceIn(0, bh - 1)
+                val by1 = min(bh - 1, by0 + 1)
+                val wy = byF - by0
+                val r0 = by0 * bw
+                val r1 = by1 * bw
 
-            for (x in 0 until w) {
-                val normX = (x + 0.5f) * invW
-                val dx = (normX - fx) * invRx
-                val dist = sqrt(dx * dx + dy2)
-                var wBlur = ColorSpace.smoothstep(0.85f, 1.85f, dist) * maxBlend
-                if (wBlur <= 0.005f) {
-                    idx++
-                    continue
-                }
-                if (protectSkin && skinField != null) {
-                    val sp = skinField.sample(normX, normY)
-                    if (sp > 0.08f) {
-                        wBlur *= (1f - sp * 0.95f).coerceAtLeast(0f)
+                var idx = y * w
+                for (x in 0 until w) {
+                    val normX = (x + 0.5f) * invW
+                    val dx = (normX - fx) * invRx
+                    val dist = sqrt(dx * dx + dy2)
+                    var wBlur = ColorSpace.smoothstep(0.85f, 1.85f, dist) * maxBlend
+                    if (wBlur <= 0.005f) {
+                        idx++
+                        continue
                     }
-                }
-                if (wBlur <= 0.005f) {
+                    if (protectSkin) {
+                        val sp = skinField!!.sample(normX, normY)
+                        if (sp > 0.08f) {
+                            wBlur *= (1f - sp * 0.95f).coerceAtLeast(0f)
+                        }
+                    }
+                    if (wBlur <= 0.005f) {
+                        idx++
+                        continue
+                    }
+
+                    val bxF = (normX * bw - 0.5f).coerceIn(0f, (bw - 1).toFloat())
+                    val bx0 = floor(bxF).toInt().coerceIn(0, bw - 1)
+                    val bx1 = min(bw - 1, bx0 + 1)
+                    val wx = bxF - bx0
+                    val i00 = r0 + bx0
+                    val i10 = r0 + bx1
+                    val i01 = r1 + bx0
+                    val i11 = r1 + bx1
+                    val w00 = (1f - wx) * (1f - wy)
+                    val w10 = wx * (1f - wy)
+                    val w01 = (1f - wx) * wy
+                    val w11 = wx * wy
+
+                    val blurR = bR[i00] * w00 + bR[i10] * w10 + bR[i01] * w01 + bR[i11] * w11
+                    val blurG = bG[i00] * w00 + bG[i10] * w10 + bG[i01] * w01 + bG[i11] * w11
+                    val blurB = bB[i00] * w00 + bB[i10] * w10 + bB[i01] * w01 + bB[i11] * w11
+
+                    val p = dst[idx]
+                    val alpha = p and -0x1000000
+                    val sr = (p ushr 16) and 0xFF
+                    val sg = (p ushr 8) and 0xFF
+                    val sb = p and 0xFF
+                    val keep = 1f - wBlur
+                    val nr = (sr * keep + blurR * wBlur + 0.5f).toInt().coerceIn(0, 255)
+                    val ng = (sg * keep + blurG * wBlur + 0.5f).toInt().coerceIn(0, 255)
+                    val nb = (sb * keep + blurB * wBlur + 0.5f).toInt().coerceIn(0, 255)
+                    dst[idx] = alpha or (nr shl 16) or (ng shl 8) or nb
                     idx++
-                    continue
                 }
-
-                val bxF = (normX * bw - 0.5f).coerceIn(0f, (bw - 1).toFloat())
-                val bx0 = floor(bxF).toInt().coerceIn(0, bw - 1)
-                val bx1 = min(bw - 1, bx0 + 1)
-                val wx = bxF - bx0
-                val i00 = r0 + bx0
-                val i10 = r0 + bx1
-                val i01 = r1 + bx0
-                val i11 = r1 + bx1
-                val w00 = (1f - wx) * (1f - wy)
-                val w10 = wx * (1f - wy)
-                val w01 = (1f - wx) * wy
-                val w11 = wx * wy
-
-                val blurR = bR[i00] * w00 + bR[i10] * w10 + bR[i01] * w01 + bR[i11] * w11
-                val blurG = bG[i00] * w00 + bG[i10] * w10 + bG[i01] * w01 + bG[i11] * w11
-                val blurB = bB[i00] * w00 + bB[i10] * w10 + bB[i01] * w01 + bB[i11] * w11
-
-                val p = dst[idx]
-                val alpha = p and -0x1000000
-                val sr = (p ushr 16) and 0xFF
-                val sg = (p ushr 8) and 0xFF
-                val sb = p and 0xFF
-                val keep = 1f - wBlur
-                val nr = (sr * keep + blurR * wBlur + 0.5f).toInt().coerceIn(0, 255)
-                val ng = (sg * keep + blurG * wBlur + 0.5f).toInt().coerceIn(0, 255)
-                val nb = (sb * keep + blurB * wBlur + 0.5f).toInt().coerceIn(0, 255)
-                dst[idx] = alpha or (nr shl 16) or (ng shl 8) or nb
-                idx++
             }
         }
         return RgbImage(w, h, dst)
     }
 
-    /**
-     * Human Darkroom Local Masks (Graduated ND + Radial Dodge/Burn Brushes), 8-Channel Skin-Safe HSL,
-     * and 3-Way OKLab Split-Tone Film Grade — 100% non-generative, executing in-place on `argb`.
-     */
-    fun applyDarkroomGrade(
-        image: RgbImage,
-        darkroom: HumanDarkroomRecipe,
-        skinField: SpatialSkinField? = null,
-        inPlace: Boolean = false,
-    ): Pair<RgbImage, DarkroomSummary?> {
-        val strength = darkroom.strength.coerceIn(0f, 1f)
-        if (strength < 0.01f) {
-            return (if (inPlace) image else image.copy()) to null
+    internal class LinCompiled(
+        val label: String,
+        val sx: Float,
+        val sy: Float,
+        val vx: Float,
+        val vy: Float,
+        val invLen2: Float,
+        val exp: Float,
+        val con: Float,
+        val hi: Float,
+        val sh: Float,
+        val warm: Float,
+        val sat: Float,
+        val dh: Float,
+    )
+
+    internal class RadCompiled(
+        val label: String,
+        val cx: Float,
+        val cy: Float,
+        val invRx: Float,
+        val invRy: Float,
+        val edge0: Float,
+        val edge1: Float,
+        val invert: Boolean,
+        val exp: Float,
+        val sh: Float,
+        val hi: Float,
+        val warm: Float,
+        val sat: Float,
+        val clar: Float,
+    )
+
+    internal class HslCompiled(
+        val key: String,
+        val centerDeg: Float,
+        val halfWidth: Float,
+        val skinProtect: Boolean,
+        val hueDeg: Float,
+        val sat: Float,
+        val lum: Float,
+    )
+
+    internal class CompiledDarkroom(
+        val linList: Array<LinCompiled>,
+        val radList: Array<RadCompiled>,
+        val activeHsl: Array<HslCompiled>,
+        val needLocalClarity: Boolean,
+        val hasCg: Boolean,
+        val cgShA: Float,
+        val cgShB: Float,
+        val cgHiA: Float,
+        val cgHiB: Float,
+        val cgPivot: Float,
+        val summary: DarkroomSummary,
+    ) {
+        fun applyPixelInPlace(
+            nx: Float,
+            ny: Float,
+            x: Int,
+            y: Int,
+            w: Int,
+            h: Int,
+            origL: Float,
+            l16: ShortArray?,
+            clarityCursor: LocalClarity.StripeClarityCursor?,
+            skinField: SpatialSkinField?,
+            hasSkinField: Boolean,
+            scratch: PerceptualScratch,
+        ): Boolean {
+            var lOut = scratch.l
+            var aOut = scratch.a
+            var bOut = scratch.b
+            var changed = false
+
+            // 1. Graduated Linear ND / Atmosphere Masks
+            var i = 0
+            while (i < linList.size) {
+                val m = linList[i]
+                val t = ((nx - m.sx) * m.vx + (ny - m.sy) * m.vy) * m.invLen2
+                val wm = 1f - ColorSpace.smoothstep(0f, 1f, t)
+                if (wm > 0.002f) {
+                    changed = true
+                    if (abs(m.exp) > 1e-4f) {
+                        val safe = if (m.exp > 0f) {
+                            (1f - ColorSpace.smoothstep(0.76f, 0.96f, lOut)) * ColorSpace.smoothstep(0.02f, 0.14f, lOut)
+                        } else {
+                            ColorSpace.smoothstep(0.06f, 0.28f, lOut)
+                        }
+                        lOut += m.exp * 0.42f * wm * safe
+                    }
+                    if (abs(m.hi) > 1e-4f) {
+                        lOut += m.hi * 0.30f * wm * ColorSpace.smoothstep(0.55f, 0.92f, lOut)
+                    }
+                    if (abs(m.sh) > 1e-4f) {
+                        lOut += m.sh * 0.30f * wm * (1f - ColorSpace.smoothstep(0.14f, 0.52f, lOut))
+                    }
+                    if (abs(m.con) > 1e-4f) {
+                        lOut = 0.5f + (lOut - 0.5f) * (1f + m.con * 0.65f * wm)
+                    }
+                    if (abs(m.dh) > 1e-4f) {
+                        val floorPull = (1f - ColorSpace.smoothstep(0.10f, 0.72f, lOut)) * ColorSpace.smoothstep(0.04f, 0.18f, lOut)
+                        lOut -= m.dh * 0.24f * wm * floorPull
+                        val sc = 1f + m.dh * 0.26f * wm
+                        aOut *= sc
+                        bOut *= sc
+                    }
+                    if (abs(m.warm) > 1e-4f) {
+                        val wMid = ColorSpace.smoothstep(0.08f, 0.26f, lOut) * (1f - ColorSpace.smoothstep(0.86f, 0.99f, lOut))
+                        aOut += m.warm * 0.024f * wm * wMid
+                        bOut += m.warm * 0.056f * wm * wMid
+                    }
+                    if (abs(m.sat) > 1e-4f) {
+                        val sc = (1f + m.sat * 0.75f * wm).coerceAtLeast(0.15f)
+                        aOut *= sc
+                        bOut *= sc
+                    }
+                }
+                i++
+            }
+
+            // 2. Radial Dodge / Burn / Local Clarity Brushes
+            i = 0
+            while (i < radList.size) {
+                val m = radList[i]
+                val dx = (nx - m.cx) * m.invRx
+                val dy = (ny - m.cy) * m.invRy
+                val dist = sqrt(dx * dx + dy * dy)
+                val wmRaw = 1f - ColorSpace.smoothstep(m.edge0, m.edge1, dist)
+                val wm = if (m.invert) 1f - wmRaw else wmRaw
+                if (wm > 0.002f) {
+                    changed = true
+                    if (abs(m.exp) > 1e-4f) {
+                        val safe = if (m.exp > 0f) {
+                            (1f - ColorSpace.smoothstep(0.75f, 0.96f, lOut)) * ColorSpace.smoothstep(0.02f, 0.14f, lOut)
+                        } else {
+                            ColorSpace.smoothstep(0.06f, 0.26f, lOut)
+                        }
+                        lOut += m.exp * 0.38f * wm * safe
+                    }
+                    if (abs(m.sh) > 1e-4f) {
+                        lOut += m.sh * 0.28f * wm * (1f - ColorSpace.smoothstep(0.14f, 0.52f, lOut))
+                    }
+                    if (abs(m.hi) > 1e-4f) {
+                        lOut += m.hi * 0.28f * wm * ColorSpace.smoothstep(0.56f, 0.92f, lOut)
+                    }
+                    if (abs(m.warm) > 1e-4f) {
+                        val wMid = ColorSpace.smoothstep(0.08f, 0.26f, lOut) * (1f - ColorSpace.smoothstep(0.86f, 0.99f, lOut))
+                        aOut += m.warm * 0.022f * wm * wMid
+                        bOut += m.warm * 0.052f * wm * wMid
+                    }
+                    if (abs(m.sat) > 1e-4f) {
+                        val sc = (1f + m.sat * 0.72f * wm).coerceAtLeast(0.15f)
+                        aOut *= sc
+                        bOut *= sc
+                    }
+                    if (abs(m.clar) >= 0.015f) {
+                        val sp = if (hasSkinField && skinField != null) skinField.sample(nx, ny) else 0f
+                        if (clarityCursor != null) {
+                            lOut = clarityCursor.clarifyPixel(x, y, origL, lOut, sp * 0.8f, m.clar * wm * 0.95f)
+                        } else if (l16 != null && x in 1 until (w - 1) && y in 1 until (h - 1)) {
+                            val row = y * w
+                            val cL = LocalClarity.decodeL16(l16[row + x])
+                            val avg = 0.25f * (
+                                LocalClarity.decodeL16(l16[row + x - 1]) +
+                                    LocalClarity.decodeL16(l16[row + x + 1]) +
+                                    LocalClarity.decodeL16(l16[(y - 1) * w + x]) +
+                                    LocalClarity.decodeL16(l16[(y + 1) * w + x])
+                                )
+                            val hp = (cL - avg).coerceIn(-0.06f, 0.06f)
+                            lOut += hp * m.clar * wm * (1f - sp * 0.65f) * 0.85f
+                        }
+                    }
+                }
+                i++
+            }
+
+            lOut = lOut.coerceIn(0.005f, 0.996f)
+
+            // 3. 8-Channel Skin-Safe OKLCh HSL Color Sculptor
+            if (activeHsl.isNotEmpty()) {
+                val c = sqrt(aOut * aOut + bOut * bOut)
+                if (c > 0.010f) {
+                    val hDeg = ColorSpace.fastAtan2Deg(bOut, aOut)
+                    val chromaGate = ColorSpace.smoothstep(0.010f, 0.032f, c)
+                    val sp = if (hasSkinField && skinField != null) skinField.sample(nx, ny) else 0f
+                    var hueDelta = 0f
+                    var satDelta = 0f
+                    var lumDelta = 0f
+                    var k = 0
+                    while (k < activeHsl.size) {
+                        val b = activeHsl[k]
+                        val diff = ColorSpace.angleDiffDeg(hDeg, b.centerDeg)
+                        if (diff < b.halfWidth * 1.45f) {
+                            val wb = (1f - ColorSpace.smoothstep(b.halfWidth * 0.35f, b.halfWidth * 1.45f, diff)) * chromaGate
+                            if (b.skinProtect && sp > 0.15f) {
+                                hueDelta += b.hueDeg * wb * (1f - sp * 0.75f)
+                                satDelta += b.sat * wb * (1f - sp * 0.55f)
+                                lumDelta += b.lum * wb * (1f - sp * 0.30f)
+                            } else {
+                                hueDelta += b.hueDeg * wb
+                                satDelta += b.sat * wb
+                                lumDelta += b.lum * wb
+                            }
+                        }
+                        k++
+                    }
+                    if (abs(hueDelta) > 0.05f || abs(satDelta) > 0.002f || abs(lumDelta) > 0.002f) {
+                        changed = true
+                        val newC = c * (1f + satDelta * 0.85f).coerceIn(0.15f, 1.48f)
+                        if (abs(hueDelta) <= 0.05f) {
+                            val ratio = newC / c
+                            aOut *= ratio
+                            bOut *= ratio
+                        } else {
+                            val newH = (hDeg + hueDelta) * (PI / 180.0)
+                            aOut = (newC * cos(newH)).toFloat()
+                            bOut = (newC * sin(newH)).toFloat()
+                        }
+                        lOut = (lOut + lumDelta * 0.24f * ColorSpace.smoothstep(0.10f, 0.30f, lOut) * (1f - ColorSpace.smoothstep(0.84f, 0.98f, lOut)))
+                            .coerceIn(0.005f, 0.996f)
+                    }
+                }
+            }
+
+            // 4. 3-Way OKLab Split-Tone Film Grade (pure black & pure white preserved bit-exact!)
+            if (hasCg && lOut > 0.025f && lOut < 0.975f) {
+                val wSh = ColorSpace.smoothstep(0.025f, 0.15f, lOut) * (1f - ColorSpace.smoothstep(cgPivot - 0.12f, cgPivot + 0.18f, lOut))
+                val wHi = ColorSpace.smoothstep(cgPivot - 0.10f, cgPivot + 0.20f, lOut) * (1f - ColorSpace.smoothstep(0.86f, 0.975f, lOut))
+                if (wSh > 0.002f || wHi > 0.002f) {
+                    changed = true
+                    aOut += cgShA * wSh + cgHiA * wHi
+                    bOut += cgShB * wSh + cgHiB * wHi
+                }
+            }
+
+            scratch.l = lOut
+            scratch.a = aOut
+            scratch.b = bOut
+            return changed
         }
+    }
 
-        data class LinCompiled(
-            val label: String,
-            val sx: Float,
-            val sy: Float,
-            val vx: Float,
-            val vy: Float,
-            val invLen2: Float,
-            val exp: Float,
-            val con: Float,
-            val hi: Float,
-            val sh: Float,
-            val warm: Float,
-            val sat: Float,
-            val dh: Float,
-        )
-
-        data class RadCompiled(
-            val label: String,
-            val cx: Float,
-            val cy: Float,
-            val invRx: Float,
-            val invRy: Float,
-            val edge0: Float,
-            val edge1: Float,
-            val invert: Boolean,
-            val exp: Float,
-            val sh: Float,
-            val hi: Float,
-            val warm: Float,
-            val sat: Float,
-            val clar: Float,
-        )
-
-        data class HslCompiled(
-            val def: HslBandDef,
-            val hueDeg: Float,
-            val sat: Float,
-            val lum: Float,
-        )
+    internal fun compileDarkroom(darkroom: HumanDarkroomRecipe): CompiledDarkroom? {
+        val strength = darkroom.strength.coerceIn(0f, 1f)
+        if (strength < 0.01f) return null
 
         val linList = ArrayList<LinCompiled>(2)
         for (m in darkroom.linearMasks.take(2)) {
@@ -708,7 +939,7 @@ object HumanDarkroom {
             val sat = (adj.sat.coerceIn(-def.maxSat, def.maxSat) / 100f) * strength
             val lum = (adj.lum.coerceIn(-def.maxLum, def.maxLum) / 100f) * strength
             if (abs(hue) < 0.25f && abs(sat) < 0.01f && abs(lum) < 0.01f) continue
-            activeHsl += HslCompiled(def, hue, sat, lum)
+            activeHsl += HslCompiled(def.key, def.centerDeg, def.halfWidth, def.skinProtect, hue, sat, lum)
         }
 
         val cgIn = darkroom.colorGrade
@@ -724,8 +955,44 @@ object HumanDarkroom {
         val cgPivot = (0.48f - (cgIn.balance.coerceIn(-50, 50) / 100f) * 0.20f).coerceIn(0.32f, 0.64f)
 
         if (linList.isEmpty() && radList.isEmpty() && activeHsl.isEmpty() && !hasCg) {
-            return (if (inPlace) image else image.copy()) to null
+            return null
         }
+
+        val summary = DarkroomSummary(
+            linearCount = linList.size,
+            radialCount = radList.size,
+            linearMasks = linList.map { CompiledLinearMaskSummary(it.label, it.sy, it.exp, it.hi) },
+            radialMasks = radList.map { CompiledRadialMaskSummary(it.label, it.exp, it.sh) },
+            hslBands = activeHsl.map { it.key },
+            colorGrade = if (hasCg) cgIn else null,
+        )
+        return CompiledDarkroom(
+            linList = linList.toTypedArray(),
+            radList = radList.toTypedArray(),
+            activeHsl = activeHsl.toTypedArray(),
+            needLocalClarity = needLocalClarity,
+            hasCg = hasCg,
+            cgShA = cgShA,
+            cgShB = cgShB,
+            cgHiA = cgHiA,
+            cgHiB = cgHiB,
+            cgPivot = cgPivot,
+            summary = summary,
+        )
+    }
+
+    /**
+     * Human Darkroom Local Masks (Graduated ND + Radial Dodge/Burn Brushes), 8-Channel Skin-Safe HSL,
+     * and 3-Way OKLab Split-Tone Film Grade — 100% non-generative, parallel & in-place on `argb`.
+     */
+    fun applyDarkroomGrade(
+        image: RgbImage,
+        darkroom: HumanDarkroomRecipe,
+        skinField: SpatialSkinField? = null,
+        inPlace: Boolean = false,
+    ): Pair<RgbImage, DarkroomSummary?> {
+        val compiled = compileDarkroom(darkroom)
+            ?: return (if (inPlace) image else image.copy()) to null
 
         val w = image.width
         val h = image.height
@@ -735,201 +1002,77 @@ object HumanDarkroom {
         val lut = ColorSpace.SRGB8_TO_LINEAR
         val hasSkinField = skinField != null && skinField.coverageFraction >= 0.012f
 
-        // Optional compact 16-bit OKLab L streaming clarity for local brush clarity
-        val clarityCtx = if (needLocalClarity && w >= 4 && h >= 4) {
-            val l16 = ShortArray(n)
-            for (i in 0 until n) {
-                val p = src[i]
-                val lIn = ColorSpace.linearSrgbToOklabL(
-                    lut[(p ushr 16) and 0xFF],
-                    lut[(p ushr 8) and 0xFF],
-                    lut[p and 0xFF],
-                )
-                l16[i] = LocalClarity.encodeL16(lIn)
+        val l16 = if (compiled.needLocalClarity && w >= 4 && h >= 4) {
+            ShortArray(n).also { arr ->
+                ParallelRows.forRowStripes(w, h) { _, yStart, yEnd ->
+                    for (y in yStart until yEnd) {
+                        var i = y * w
+                        val end = i + w
+                        while (i < end) {
+                            val p = src[i]
+                            arr[i] = LocalClarity.encodeL16(
+                                ColorSpace.linearSrgbToOklabL(
+                                    lut[(p ushr 16) and 0xFF],
+                                    lut[(p ushr 8) and 0xFF],
+                                    lut[p and 0xFF],
+                                ),
+                            )
+                            i++
+                        }
+                    }
+                }
             }
-            LocalClarity.prepareStreaming(w, h, l16)
         } else {
             null
         }
 
         val invW = 1f / w
         val invH = 1f / h
-        var idx = 0
-        for (y in 0 until h) {
-            clarityCtx?.prepareRow(y)
-            val ny = (y + 0.5f) * invH
-            for (x in 0 until w) {
-                val nx = (x + 0.5f) * invW
-                val p = src[idx]
-                val alpha = p and -0x1000000
-                val lab = ColorSpace.linearSrgbToOklab(
-                    lut[(p ushr 16) and 0xFF],
-                    lut[(p ushr 8) and 0xFF],
-                    lut[p and 0xFF],
-                )
-                var lOut = lab.l
-                var aOut = lab.a
-                var bOut = lab.b
-                val origL = lab.l
-                var changed = false
+        ParallelRows.forRowStripes(w, h) { _, yStart, yEnd ->
+            val scratch = PerceptualScratch()
+            for (y in yStart until yEnd) {
+                val ny = (y + 0.5f) * invH
+                var idx = y * w
+                for (x in 0 until w) {
+                    val nx = (x + 0.5f) * invW
+                    val p = src[idx]
+                    val alpha = p and -0x1000000
+                    val rLin = lut[(p ushr 16) and 0xFF]
+                    val gLin = lut[(p ushr 8) and 0xFF]
+                    val bLin = lut[p and 0xFF]
+                    val lC = ColorSpace.fastCbrt(0.41222147f * rLin + 0.53633254f * gLin + 0.05144599f * bLin)
+                    val mC = ColorSpace.fastCbrt(0.21190350f * rLin + 0.68069955f * gLin + 0.10739696f * bLin)
+                    val sC = ColorSpace.fastCbrt(0.08830246f * rLin + 0.28171884f * gLin + 0.62997870f * bLin)
+                    val origL = 0.21045426f * lC + 0.79361779f * mC - 0.00407205f * sC
+                    scratch.l = origL
+                    scratch.a = 1.97799850f * lC - 2.42859221f * mC + 0.45059371f * sC
+                    scratch.b = 0.02590404f * lC + 0.78277177f * mC - 0.80867577f * sC
 
-                // 1. Graduated Linear ND / Atmosphere Masks
-                for (i in linList.indices) {
-                    val m = linList[i]
-                    val t = ((nx - m.sx) * m.vx + (ny - m.sy) * m.vy) * m.invLen2
-                    val wm = 1f - ColorSpace.smoothstep(0f, 1f, t)
-                    if (wm <= 0.002f) continue
-                    changed = true
-                    if (abs(m.exp) > 1e-4f) {
-                        val safe = if (m.exp > 0f) {
-                            (1f - ColorSpace.smoothstep(0.76f, 0.96f, lOut)) * ColorSpace.smoothstep(0.02f, 0.14f, lOut)
-                        } else {
-                            ColorSpace.smoothstep(0.06f, 0.28f, lOut)
-                        }
-                        lOut += m.exp * 0.42f * wm * safe
+                    val changed = compiled.applyPixelInPlace(
+                        nx = nx,
+                        ny = ny,
+                        x = x,
+                        y = y,
+                        w = w,
+                        h = h,
+                        origL = origL,
+                        l16 = l16,
+                        clarityCursor = null,
+                        skinField = skinField,
+                        hasSkinField = hasSkinField,
+                        scratch = scratch,
+                    )
+                    dst[idx] = if (!changed) {
+                        p
+                    } else {
+                        alpha or GamutMap.gamutMapOklabToRgb24(scratch.l, scratch.a, scratch.b, steps = 5)
                     }
-                    if (abs(m.hi) > 1e-4f) {
-                        lOut += m.hi * 0.30f * wm * ColorSpace.smoothstep(0.55f, 0.92f, lOut)
-                    }
-                    if (abs(m.sh) > 1e-4f) {
-                        lOut += m.sh * 0.30f * wm * (1f - ColorSpace.smoothstep(0.14f, 0.52f, lOut))
-                    }
-                    if (abs(m.con) > 1e-4f) {
-                        lOut = 0.5f + (lOut - 0.5f) * (1f + m.con * 0.65f * wm)
-                    }
-                    if (abs(m.dh) > 1e-4f) {
-                        val floorPull = (1f - ColorSpace.smoothstep(0.10f, 0.72f, lOut)) * ColorSpace.smoothstep(0.04f, 0.18f, lOut)
-                        lOut -= m.dh * 0.24f * wm * floorPull
-                        val sc = 1f + m.dh * 0.26f * wm
-                        aOut *= sc
-                        bOut *= sc
-                    }
-                    if (abs(m.warm) > 1e-4f) {
-                        val wMid = ColorSpace.smoothstep(0.08f, 0.26f, lOut) * (1f - ColorSpace.smoothstep(0.86f, 0.99f, lOut))
-                        aOut += m.warm * 0.024f * wm * wMid
-                        bOut += m.warm * 0.056f * wm * wMid
-                    }
-                    if (abs(m.sat) > 1e-4f) {
-                        val sc = (1f + m.sat * 0.75f * wm).coerceAtLeast(0.15f)
-                        aOut *= sc
-                        bOut *= sc
-                    }
+                    idx++
                 }
-
-                // 2. Radial Dodge / Burn / Local Clarity Brushes
-                for (i in radList.indices) {
-                    val m = radList[i]
-                    val dx = (nx - m.cx) * m.invRx
-                    val dy = (ny - m.cy) * m.invRy
-                    val dist = sqrt(dx * dx + dy * dy)
-                    val wmRaw = 1f - ColorSpace.smoothstep(m.edge0, m.edge1, dist)
-                    val wm = if (m.invert) 1f - wmRaw else wmRaw
-                    if (wm <= 0.002f) continue
-                    changed = true
-                    if (abs(m.exp) > 1e-4f) {
-                        val safe = if (m.exp > 0f) {
-                            (1f - ColorSpace.smoothstep(0.75f, 0.96f, lOut)) * ColorSpace.smoothstep(0.02f, 0.14f, lOut)
-                        } else {
-                            ColorSpace.smoothstep(0.06f, 0.26f, lOut)
-                        }
-                        lOut += m.exp * 0.38f * wm * safe
-                    }
-                    if (abs(m.sh) > 1e-4f) {
-                        lOut += m.sh * 0.28f * wm * (1f - ColorSpace.smoothstep(0.14f, 0.52f, lOut))
-                    }
-                    if (abs(m.hi) > 1e-4f) {
-                        lOut += m.hi * 0.28f * wm * ColorSpace.smoothstep(0.56f, 0.92f, lOut)
-                    }
-                    if (abs(m.warm) > 1e-4f) {
-                        val wMid = ColorSpace.smoothstep(0.08f, 0.26f, lOut) * (1f - ColorSpace.smoothstep(0.86f, 0.99f, lOut))
-                        aOut += m.warm * 0.022f * wm * wMid
-                        bOut += m.warm * 0.052f * wm * wMid
-                    }
-                    if (abs(m.sat) > 1e-4f) {
-                        val sc = (1f + m.sat * 0.72f * wm).coerceAtLeast(0.15f)
-                        aOut *= sc
-                        bOut *= sc
-                    }
-                    if (clarityCtx != null && abs(m.clar) >= 0.015f) {
-                        val sp = if (hasSkinField && skinField != null) skinField.sample(nx, ny) else 0f
-                        val cl = clarityCtx.clarifyPixel(x, y, origL, lOut, sp * 0.8f, m.clar * wm * 0.95f)
-                        lOut = cl
-                    }
-                }
-
-                lOut = lOut.coerceIn(0.005f, 0.996f)
-
-                // 3. 8-Channel Skin-Safe OKLCh HSL Color Sculptor
-                if (activeHsl.isNotEmpty()) {
-                    val c = hypot(aOut.toDouble(), bOut.toDouble()).toFloat()
-                    if (c > 0.010f) {
-                        val hDeg = ((atan2(bOut.toDouble(), aOut.toDouble()) * 180.0 / PI) + 360.0).toFloat() % 360f
-                        val chromaGate = ColorSpace.smoothstep(0.010f, 0.032f, c)
-                        val sp = if (hasSkinField && skinField != null) skinField.sample(nx, ny) else 0f
-                        var hueDelta = 0f
-                        var satDelta = 0f
-                        var lumDelta = 0f
-                        for (i in activeHsl.indices) {
-                            val b = activeHsl[i]
-                            val diff = ColorSpace.angleDiffDeg(hDeg, b.def.centerDeg)
-                            if (diff >= b.def.halfWidth * 1.45f) continue
-                            var wb = (1f - ColorSpace.smoothstep(b.def.halfWidth * 0.35f, b.def.halfWidth * 1.45f, diff)) * chromaGate
-                            if (b.def.skinProtect && sp > 0.15f) {
-                                // Extra skin protection so face hues never shift unnaturally
-                                hueDelta += b.hueDeg * wb * (1f - sp * 0.75f)
-                                satDelta += b.sat * wb * (1f - sp * 0.55f)
-                                lumDelta += b.lum * wb * (1f - sp * 0.30f)
-                            } else {
-                                hueDelta += b.hueDeg * wb
-                                satDelta += b.sat * wb
-                                lumDelta += b.lum * wb
-                            }
-                        }
-                        if (abs(hueDelta) > 0.05f || abs(satDelta) > 0.002f || abs(lumDelta) > 0.002f) {
-                            changed = true
-                            val newC = (c * (1f + satDelta * 0.85f).coerceIn(0.15f, 1.48f))
-                            val newH = ((hDeg + hueDelta) * PI / 180.0)
-                            aOut = (newC * cos(newH)).toFloat()
-                            bOut = (newC * sin(newH)).toFloat()
-                            lOut = (lOut + lumDelta * 0.24f * ColorSpace.smoothstep(0.10f, 0.30f, lOut) * (1f - ColorSpace.smoothstep(0.84f, 0.98f, lOut)))
-                                .coerceIn(0.005f, 0.996f)
-                        }
-                    }
-                }
-
-                // 4. 3-Way OKLab Split-Tone Film Grade (pure black & pure white preserved bit-exact!)
-                if (hasCg && lOut > 0.025f && lOut < 0.975f) {
-                    val wSh = ColorSpace.smoothstep(0.025f, 0.15f, lOut) * (1f - ColorSpace.smoothstep(cgPivot - 0.12f, cgPivot + 0.18f, lOut))
-                    val wHi = ColorSpace.smoothstep(cgPivot - 0.10f, cgPivot + 0.20f, lOut) * (1f - ColorSpace.smoothstep(0.86f, 0.975f, lOut))
-                    if (wSh > 0.002f || wHi > 0.002f) {
-                        changed = true
-                        aOut += cgShA * wSh + cgHiA * wHi
-                        bOut += cgShB * wSh + cgHiB * wHi
-                    }
-                }
-
-                if (!changed) {
-                    dst[idx] = p
-                } else {
-                    val rgb = GamutMap.gamutMapOklabToLinearSrgb(lOut, aOut, bOut, steps = 5)
-                    dst[idx] = alpha or
-                        (ColorSpace.linearToSrgb8(rgb.r) shl 16) or
-                        (ColorSpace.linearToSrgb8(rgb.g) shl 8) or
-                        ColorSpace.linearToSrgb8(rgb.b)
-                }
-                idx++
             }
         }
 
-        val summary = DarkroomSummary(
-            linearCount = linList.size,
-            radialCount = radList.size,
-            linearMasks = linList.map { CompiledLinearMaskSummary(it.label, it.sy, it.exp, it.hi) },
-            radialMasks = radList.map { CompiledRadialMaskSummary(it.label, it.exp, it.sh) },
-            hslBands = activeHsl.map { it.def.key },
-            colorGrade = if (hasCg) cgIn else null,
-        )
-        return RgbImage(w, h, dst) to summary
+        return RgbImage(w, h, dst) to compiled.summary
     }
 
     private fun sampleBilinearArgb(src: IntArray, w: Int, h: Int, fx: Float, fy: Float): Int {

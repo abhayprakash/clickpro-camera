@@ -41,6 +41,7 @@ data class CameraUiState(
     val aiStrength: Float = 1f,
     val lastAiRecipe: AiPhotoRecipe? = null,
     val isReprocessing: Boolean = false,
+    val reprocessingMessageRes: Int? = null,
     val isImportingPhoto: Boolean = false,
     val captureWorkflow: CaptureWorkflow = CaptureWorkflow.AUTO_SAVE,
     val saveFolder: SaveFolder = SaveFolder.DCIM_CAMERA,
@@ -130,10 +131,15 @@ object CameraStateReducer {
     }
 
     fun selectProcessingMode(state: CameraUiState, mode: ProcessingMode): CameraUiState {
-        val openSetup = mode == ProcessingMode.AI_DARKROOM && !state.hasGeminiApiKey
+        if (mode == ProcessingMode.AI_DARKROOM && !state.hasGeminiApiKey) {
+            return state.copy(
+                processingMode = ProcessingMode.RULES_57,
+                isAiSetupOpen = true,
+            )
+        }
         return state.copy(
             processingMode = mode,
-            isAiSetupOpen = openSetup || state.isAiSetupOpen,
+            isAiSetupOpen = state.isAiSetupOpen,
         )
     }
 
@@ -156,7 +162,7 @@ object CameraStateReducer {
         return state.copy(
             geminiApiKey = cleanKey,
             geminiModel = cleanModel,
-            processingMode = if (cleanKey.isNotEmpty()) ProcessingMode.AI_DARKROOM else state.processingMode,
+            processingMode = if (cleanKey.isNotEmpty()) ProcessingMode.AI_DARKROOM else ProcessingMode.RULES_57,
             isAiSetupOpen = false,
         )
     }

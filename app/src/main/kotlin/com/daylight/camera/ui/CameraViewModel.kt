@@ -209,6 +209,11 @@ class CameraViewModel(
     }
 
     fun onSelectProcessingMode(mode: ProcessingMode) {
+        val current = _uiState.value
+        if (mode == ProcessingMode.AI_DARKROOM && !current.hasGeminiApiKey) {
+            _uiState.update { CameraStateReducer.selectProcessingMode(it, mode) }
+            return
+        }
         aiPreferencesStore.saveMode(mode)
         _uiState.update { CameraStateReducer.selectProcessingMode(it, mode) }
     }
@@ -227,7 +232,10 @@ class CameraViewModel(
         aiPreferencesStore.saveModel(model)
         if (cleanKey.isNotEmpty()) {
             aiPreferencesStore.saveMode(ProcessingMode.AI_DARKROOM)
+        } else {
+            aiPreferencesStore.saveMode(ProcessingMode.RULES_57)
         }
+        val wasInReview = _uiState.value.isReviewOpen && _uiState.value.lastPhotoUri != null
         _uiState.update { current ->
             val next = CameraStateReducer.saveAiSettings(current, cleanKey, model)
             if (cleanKey.isNotEmpty()) {
@@ -235,6 +243,14 @@ class CameraViewModel(
             } else {
                 next
             }
+        }
+        // If user just pasted their key after tapping "AI" in Review, immediately apply live Gemini AI!
+        if (cleanKey.isNotEmpty() && wasInReview) {
+            onReprocessLastPhoto(
+                targetMode = ProcessingMode.AI_DARKROOM,
+                allowOfflinePreview = false,
+                forceRefreshAi = true,
+            )
         }
     }
 
@@ -266,8 +282,8 @@ class CameraViewModel(
 
     /**
      * Re-renders the last captured photo non-destructively from its original sidecar using either
-     * All 57 Deterministic Rules or Gemini Helium Human Darkroom AI (+ optional offline preview),
-     * then saves directly to Google Photos (`DCIM/Camera`).
+     * All 57 Deterministic Rules or Gemini Helium Human Darkroom AI, then saves directly to
+     * Google Photos (`DCIM/Camera`). If AI is requested without a saved key, opens AI Setup instead.
      */
     fun onReprocessLastPhoto(
         targetMode: ProcessingMode,
@@ -277,14 +293,28 @@ class CameraViewModel(
     ) {
         val snapshot = _uiState.value
         val fallbackUri = snapshot.lastPhotoUri ?: return
-        if (snapshot.isReprocessing || snapshot.isSavingAdjustment) return
+        if (snapshot.isReprocessing || snapshot.isSavingAdjustment || snapshot.isImportingPhoto) return
+
+        // Always prompt for Gemini API key if user requested live AI without one!
+        if (targetMode == ProcessingMode.AI_DARKROOM && !allowOfflinePreview && !snapshot.hasGeminiApiKey) {
+            _uiState.update { CameraStateReducer.openAiSetup(it) }
+            return
+        }
+
+        val willCallGemini = targetMode == ProcessingMode.AI_DARKROOM &&
+            !allowOfflinePreview &&
+            snapshot.hasGeminiApiKey &&
+            (forceRefreshAi || snapshot.lastAiRecipe == null || snapshot.lastAiRecipe.isPreviewFallback)
 
         aiPreferencesStore.saveMode(targetMode)
         _uiState.update {
             it.copy(
                 processingMode = targetMode,
                 isReprocessing = true,
+                reprocessingMessageRes = if (willCallGemini) R.string.review_asking_gemini else R.string.review_reprocessing,
                 errorMessageRes = null,
+                statusMessageRes = null,
+                statusMessageText = null,
             )
         }
         viewModelScope.launch {
@@ -314,6 +344,7 @@ class CameraViewModel(
                     previousThumbnail = current.lastThumbnail
                     current.copy(
                         isReprocessing = false,
+                        reprocessingMessageRes = null,
                         lastPhotoUri = saved.contentUri,
                         lastThumbnail = saved.thumbnail,
                         lastReport = saved.report,
@@ -336,7 +367,10 @@ class CameraViewModel(
             }.onFailure { error ->
                 val msgRes = CameraErrorMapper.mapCaptureOrSaveError(error, isSaveStage = true)
                 _uiState.update {
-                    CameraStateReducer.onError(it.copy(isReprocessing = false), msgRes)
+                    CameraStateReducer.onError(
+                        it.copy(isReprocessing = false, reprocessingMessageRes = null),
+                        msgRes,
+                    )
                 }
             }
         }

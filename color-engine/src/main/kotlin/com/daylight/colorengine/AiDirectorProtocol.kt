@@ -172,7 +172,7 @@ Return ONLY valid JSON matching this exact structure (no markdown fences):
             append("}}]}],")
             append("\"generationConfig\":{")
             append("\"responseMimeType\":\"application/json\",")
-            append("\"thinkingConfig\":{\"thinkingLevel\":\"LOW\"}")
+            append("\"thinkingConfig\":{\"thinkingLevel\":\"MINIMAL\"}")
             append("}}")
         }
     }

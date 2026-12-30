@@ -134,7 +134,12 @@ fun ReviewScreen(
     disabledRules57: Set<String> = emptySet(),
     aiStrength: Float = 1f,
     isReprocessing: Boolean = false,
+    reprocessingMessageRes: Int? = null,
     isImportingPhoto: Boolean = false,
+    statusMessageRes: Int? = null,
+    statusMessageText: String? = null,
+    errorMessageRes: Int? = null,
+    onDismissBanner: () -> Unit = {},
     onToggleRule57: (String) -> Unit = {},
     onAllRules57On: () -> Unit = {},
     onAiStrengthChange: (Float) -> Unit = {},
@@ -479,8 +484,25 @@ fun ReviewScreen(
             }
         }
 
+        LaunchedEffect(errorMessageRes, statusMessageText, statusMessageRes) {
+            if (errorMessageRes != null || !statusMessageText.isNullOrBlank() || statusMessageRes != null) {
+                delay(3200L)
+                onDismissBanner()
+            }
+        }
+
+        val activeBannerText: String? = when {
+            isImportingPhoto -> stringResource(R.string.review_importing_photo)
+            isReprocessing -> stringResource(reprocessingMessageRes ?: R.string.review_reprocessing)
+            errorMessageRes != null -> stringResource(errorMessageRes)
+            !statusMessageText.isNullOrBlank() -> statusMessageText
+            statusMessageRes != null -> stringResource(statusMessageRes)
+            reviewBannerRes != null -> stringResource(reviewBannerRes!!)
+            else -> null
+        }
+
         AnimatedVisibility(
-            visible = reviewBannerRes != null || isReprocessing || isImportingPhoto,
+            visible = activeBannerText != null,
             enter = fadeIn(tween(180)),
             exit = fadeOut(tween(240)),
             modifier = Modifier
@@ -488,12 +510,7 @@ fun ReviewScreen(
                 .statusBarsPadding()
                 .padding(top = 72.dp, start = 24.dp, end = 24.dp),
         ) {
-            val msgRes = when {
-                isImportingPhoto -> R.string.review_importing_photo
-                isReprocessing -> R.string.review_reprocessing
-                else -> reviewBannerRes
-            }
-            msgRes?.let { resId ->
+            activeBannerText?.let { banner ->
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
@@ -502,7 +519,7 @@ fun ReviewScreen(
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
                     Text(
-                        text = stringResource(resId),
+                        text = banner,
                         style = MaterialTheme.typography.labelLarge,
                         color = DaylightPalette.SoftWhite,
                     )
@@ -540,7 +557,7 @@ fun ReviewScreen(
                         hasApiKey = hasApiKey,
                         onSelectMode = { nextMode ->
                             if (nextMode == com.daylight.colorengine.ProcessingMode.AI_DARKROOM && !hasApiKey) {
-                                onSwitchProcessingMode(nextMode, true)
+                                onOpenAiSetup()
                             } else {
                                 onSwitchProcessingMode(nextMode, false)
                             }

@@ -284,112 +284,26 @@ internal object DaylightPipeline {
         val wbG = wb.g
         val wbB = wb.b
 
-        val useClarity = clarityStage.isEnabled && isOn57("T5") && lookParams.clarityStrength > 1e-4f && width >= 4 && height >= 4
+        val aiControlsScaled = if (enable57 && aiRecipe != null && aiStrength >= 0.02f) {
+            aiRecipe.controls.scaledForStrength(aiStrength, includePerspective = config.applyAiPerspective)
+        } else {
+            GooglePhotosControls.ZERO
+        }
+        val aiPopFoldedIntoPass1 = aiControlsScaled.pop > 0 && clarityStage.isEnabled && isOn57("T5") && width >= 4 && height >= 4
+        val effectiveClarityStrength = lookParams.clarityStrength +
+            if (aiPopFoldedIntoPass1) (aiControlsScaled.pop / 100f) * 0.42f else 0f
+
+        val useClarity = clarityStage.isEnabled && isOn57("T5") && effectiveClarityStrength > 1e-4f && width >= 4 && height >= 4
         val dstArgb = if (inPlace) srcArgb else IntArray(n)
 
-        var protectedSkinPixels = 0
-
-        // Scope temporary clarity buffers tightly so GC can reclaim them before geometry passes!
-        run {
-            val clarityCtx: LocalClarity.StreamingClarityContext? = if (useClarity) {
-                val lBase16 = ShortArray(n)
-                for (i in 0 until n) {
-                    val p = srcArgb[i]
-                    val rLin = lut[(p ushr 16) and 0xFF] * wbR
-                    val gLin = lut[(p ushr 8) and 0xFF] * wbG
-                    val bLin = lut[p and 0xFF] * wbB
-                    lBase16[i] = LocalClarity.encodeL16(ColorSpace.linearSrgbToOklabL(rLin, gLin, bLin))
-                }
-                LocalClarity.prepareStreaming(width, height, lBase16)
-            } else {
-                null
-            }
-
-            val invW = 1f / width
-            val invH = 1f / height
-            val clarityStrength = lookParams.clarityStrength
-            val vigEnabled = separationStage.isEnabled && vigStrength > 0f
-            val skinField = stats.skinField
-            val nightWeight = stats.nightWeight
-            val subCx = stats.subjectCenterX
-            val subCy = stats.subjectCenterY
-
-            var idx = 0
-            for (y in 0 until height) {
-                clarityCtx?.prepareRow(y)
-                val normY = (y + 0.5f) * invH
-                for (x in 0 until width) {
-                    val normX = (x + 0.5f) * invW
-                    val p = srcArgb[idx]
-                    val alpha = p and -0x1000000
-
-                    val rLin = lut[(p ushr 16) and 0xFF] * wbR
-                    val gLin = lut[(p ushr 8) and 0xFF] * wbG
-                    val bLin = lut[p and 0xFF] * wbB
-
-                    val lab = ColorSpace.linearSrgbToOklab(rLin, gLin, bLin)
-                    val lIn = lab.l
-                    val aIn = lab.a
-                    val bIn = lab.b
-                    val lTm = if (toneActive) ToneCurve.evaluate(lIn, toneParams) else lIn
-
-                    val spW = skinField.sample(normX, normY)
-                    val approxSkin = if (spW > 0.08f) {
-                        val c = sqrt(aIn * aIn + bIn * bIn)
-                        val lch = ColorSpace.oklabToOklch(lIn, aIn, bIn)
-                        minOf(spW, SceneAnalyzer.skinLikelihood(lIn, c, lch.hDeg))
-                    } else {
-                        0f
-                    }
-
-                    var lMapped = if (clarityCtx != null) {
-                        clarityCtx.clarifyPixel(x, y, lIn, lTm, approxSkin, clarityStrength)
-                    } else {
-                        lTm
-                    }
-
-                    val wVig = if (vigEnabled) {
-                        val v = separationStage.vignetteWeight(normX, normY, subCx, subCy)
-                        lMapped = (lMapped * (1f - vigStrength * v)).coerceIn(0.014f, 0.994f)
-                        v
-                    } else {
-                        0f
-                    }
-
-                    val colorOut = PerceptualColor.apply(
-                        lIn = lIn,
-                        aIn = aIn,
-                        bIn = bIn,
-                        lMapped = lMapped,
-                        lookParams = lookParams,
-                        nightWeight = nightWeight,
-                        spatialSkinWeight = spW,
-                        vignetteWeight = wVig,
-                        vignetteStrength = vigStrength,
-                        skinStage = skinStage,
-                    )
-                    if (colorOut.skinWeight >= 0.28f && spW >= 0.20f) {
-                        protectedSkinPixels++
-                    }
-
-                    val rgbOut = GamutMap.gamutMapOklabToLinearSrgb(colorOut.l, colorOut.a, colorOut.b, steps = 6)
-                    val r8 = ColorSpace.linearToSrgb8(rgbOut.r)
-                    val g8 = ColorSpace.linearToSrgb8(rgbOut.g)
-                    val b8 = ColorSpace.linearToSrgb8(rgbOut.b)
-
-                    dstArgb[idx] = alpha or (r8 shl 16) or (g8 shl 8) or b8
-                    idx++
-                }
-            }
-        }
-
-        var outImage = RgbImage(width, height, dstArgb)
-        val skinCoverage = protectedSkinPixels.toFloat() / n.toFloat()
-
-        // --- Extended 57-Rule & Human Darkroom Stages (skipped completely when legacy default config!) ---
+        // Pre-compile extended 57-Rule & Human Darkroom passes BEFORE the main pixel loop so ALL
+        // OKLab color/tone/mask/spotlight/acutance stages fuse into ONE multi-core zero-alloc pass!
         var appliedSpotlight: SpotlightSpec? = null
+        var compiledSpotlight: HumanDarkroom.CompiledSpotlight? = null
         var appliedDarkroom: DarkroomSummary? = null
+        var compiledDarkroom: HumanDarkroom.CompiledDarkroom? = null
         var applied57Ops = Applied57Ops()
+        var compiled57Optical: RulesCatalog57.CompiledRules57Optical? = null
         var appliedDof: DepthOfFieldSpec? = null
         var appliedHorizonDeg = 0f
         var totalKeystoneV = 0
@@ -397,14 +311,14 @@ internal object DaylightPipeline {
         var appliedCropMeta: CropRect? = null
 
         if (enable57) {
-            // Stage 10: Subject Spotlight (AI or deterministic D1)
             if (aiRecipe != null && aiRecipe.spotlight.enabled && config.applyAiSpotlight && aiStrength >= 0.02f) {
                 val sp = aiRecipe.spotlight.copy(
                     subjectLift = kotlin.math.round(aiRecipe.spotlight.subjectLift * aiStrength).toInt(),
                     backgroundDim = kotlin.math.round(aiRecipe.spotlight.backgroundDim * aiStrength).toInt(),
                 )
-                if (sp.subjectLift >= 2 || sp.backgroundDim >= 2) {
-                    outImage = HumanDarkroom.applySubjectSpotlight(outImage, sp, inPlace = true)
+                val comp = HumanDarkroom.compileSpotlight(sp)
+                if (comp != null) {
+                    compiledSpotlight = comp
                     appliedSpotlight = sp
                 }
             } else if (aiRecipe == null && isOn57("D1") && stats.subjectConfidence >= 0.45f) {
@@ -417,11 +331,13 @@ internal object DaylightPipeline {
                     subjectLift = kotlin.math.round(10f + stats.subjectConfidence * 8f).toInt(),
                     backgroundDim = kotlin.math.round(10f + stats.subjectConfidence * 10f).toInt(),
                 )
-                outImage = HumanDarkroom.applySubjectSpotlight(outImage, sp, inPlace = true)
-                appliedSpotlight = sp
+                val comp = HumanDarkroom.compileSpotlight(sp)
+                if (comp != null) {
+                    compiledSpotlight = comp
+                    appliedSpotlight = sp
+                }
             }
 
-            // Stage 10B: Human Darkroom Local Masks (Graduated ND + Radial Brushes), 8-Band HSL & Split-Tone
             if (aiRecipe != null && aiStrength >= 0.02f && (config.applyAiMasks || config.applyAiGrade)) {
                 val drSpec = HumanDarkroomRecipe(
                     linearMasks = if (config.applyAiMasks) aiRecipe.darkroom.linearMasks else emptyList(),
@@ -430,26 +346,183 @@ internal object DaylightPipeline {
                     colorGrade = if (config.applyAiGrade) aiRecipe.darkroom.colorGrade else SplitToneGrade(enabled = false),
                     strength = aiStrength,
                 )
-                val (drImg, drSummary) = HumanDarkroom.applyDarkroomGrade(outImage, drSpec, stats.skinField, inPlace = true)
-                outImage = drImg
-                appliedDarkroom = drSummary
+                compiledDarkroom = HumanDarkroom.compileDarkroom(drSpec)
+                appliedDarkroom = compiledDarkroom?.summary
             }
 
-            // Stage 10C: Overlap-aware Deterministic 57-Rule Optical Pass (T6/L7/C7/L6/D3/D4/D6)
             if (signals57 != null) {
-                val (optImg, ops) = RulesCatalog57.applyRules57OpticalPass(
-                    image = outImage,
+                compiled57Optical = RulesCatalog57.compileRules57Optical(
+                    width = width,
+                    height = height,
                     stats = stats,
                     signals = signals57,
                     rule57 = rule57,
-                    inPlace = true,
                     darkroomSummary = appliedDarkroom,
                 )
-                outImage = optImg
-                applied57Ops = ops
+                if (compiled57Optical != null) {
+                    applied57Ops = compiled57Optical.ops
+                }
+            }
+        }
+
+        val skinCounter = java.util.concurrent.atomic.AtomicInteger(0)
+
+        // Scope temporary clarity / lBase16 buffers tightly so GC can reclaim them before geometry passes!
+        run {
+            val needLBase16 = useClarity ||
+                (compiled57Optical?.doD6Sharp == true) ||
+                (compiledDarkroom?.needLocalClarity == true)
+
+            val lBase16: ShortArray? = if (needLBase16 && width >= 4 && height >= 4) {
+                ShortArray(n).also { arr ->
+                    ParallelRows.forRowStripes(width, height) { _, yStart, yEnd ->
+                        for (y in yStart until yEnd) {
+                            var i = y * width
+                            val end = i + width
+                            while (i < end) {
+                                val p = srcArgb[i]
+                                val rLin = lut[(p ushr 16) and 0xFF] * wbR
+                                val gLin = lut[(p ushr 8) and 0xFF] * wbG
+                                val bLin = lut[p and 0xFF] * wbB
+                                arr[i] = LocalClarity.encodeL16(ColorSpace.linearSrgbToOklabL(rLin, gLin, bLin))
+                                i++
+                            }
+                        }
+                    }
+                }
+            } else {
+                null
             }
 
-            // Stage 11: Optical Shallow Depth of Field (AI or deterministic daylight portrait D5)
+            val clarityCtx: LocalClarity.StreamingClarityContext? = if (useClarity && lBase16 != null) {
+                LocalClarity.prepareStreaming(width, height, lBase16)
+            } else {
+                null
+            }
+
+            val invW = 1f / width
+            val invH = 1f / height
+            val clarityStrength = effectiveClarityStrength
+            val vigEnabled = separationStage.isEnabled && vigStrength > 0f
+            val skinField = stats.skinField
+            val hasSkinField = skinField.coverageFraction >= 0.012f
+            val nightWeight = stats.nightWeight
+            val subCx = stats.subjectCenterX
+            val subCy = stats.subjectCenterY
+            val spot = compiledSpotlight
+            val darkroom = compiledDarkroom
+            val opt57 = compiled57Optical
+
+            ParallelRows.forRowStripes(width, height) { _, yStart, yEnd ->
+                val cursor = clarityCtx?.newStripeCursor()
+                val scratch = PerceptualScratch()
+                var localSkinCount = 0
+
+                for (y in yStart until yEnd) {
+                    cursor?.prepareRow(y)
+                    val normY = (y + 0.5f) * invH
+                    var idx = y * width
+                    for (x in 0 until width) {
+                        val normX = (x + 0.5f) * invW
+                        val p = srcArgb[idx]
+                        val alpha = p and -0x1000000
+
+                        val rLin = lut[(p ushr 16) and 0xFF] * wbR
+                        val gLin = lut[(p ushr 8) and 0xFF] * wbG
+                        val bLin = lut[p and 0xFF] * wbB
+
+                        val lC = ColorSpace.fastCbrt(0.41222147f * rLin + 0.53633254f * gLin + 0.05144599f * bLin)
+                        val mC = ColorSpace.fastCbrt(0.21190350f * rLin + 0.68069955f * gLin + 0.10739696f * bLin)
+                        val sC = ColorSpace.fastCbrt(0.08830246f * rLin + 0.28171884f * gLin + 0.62997870f * bLin)
+                        val lIn = 0.21045426f * lC + 0.79361779f * mC - 0.00407205f * sC
+                        val aIn = 1.97799850f * lC - 2.42859221f * mC + 0.45059371f * sC
+                        val bIn = 0.02590404f * lC + 0.78277177f * mC - 0.80867577f * sC
+
+                        val lTm = if (toneActive) ToneCurve.evaluate(lIn, toneParams) else lIn
+
+                        val spW = skinField.sample(normX, normY)
+                        val approxSkin = if (spW > 0.08f) {
+                            val c = sqrt(aIn * aIn + bIn * bIn)
+                            val hDeg = if (c < 1e-7f) 0f else ColorSpace.fastAtan2Deg(bIn, aIn)
+                            minOf(spW, SceneAnalyzer.skinLikelihood(lIn, c, hDeg))
+                        } else {
+                            0f
+                        }
+
+                        var lMapped = if (cursor != null) {
+                            cursor.clarifyPixel(x, y, lIn, lTm, approxSkin, clarityStrength)
+                        } else {
+                            lTm
+                        }
+
+                        val wVig = if (vigEnabled) {
+                            val v = separationStage.vignetteWeight(normX, normY, subCx, subCy)
+                            lMapped = (lMapped * (1f - vigStrength * v)).coerceIn(0.014f, 0.994f)
+                            v
+                        } else {
+                            0f
+                        }
+
+                        PerceptualColor.applyInto(
+                            out = scratch,
+                            lIn = lIn,
+                            aIn = aIn,
+                            bIn = bIn,
+                            lMapped = lMapped,
+                            lookParams = lookParams,
+                            nightWeight = nightWeight,
+                            spatialSkinWeight = spW,
+                            vignetteWeight = wVig,
+                            vignetteStrength = vigStrength,
+                            skinStage = skinStage,
+                        )
+                        if (scratch.skinWeight >= 0.28f && spW >= 0.20f) {
+                            localSkinCount++
+                        }
+
+                        // Fused Stage 10 (Spotlight), Stage 10B (Human Darkroom), Stage 10C (57-Rule Optical Pass)
+                        spot?.applyInPlace(normX, normY, scratch)
+                        darkroom?.applyPixelInPlace(
+                            nx = normX,
+                            ny = normY,
+                            x = x,
+                            y = y,
+                            w = width,
+                            h = height,
+                            origL = lIn,
+                            l16 = lBase16,
+                            clarityCursor = cursor,
+                            skinField = skinField,
+                            hasSkinField = hasSkinField,
+                            scratch = scratch,
+                        )
+                        opt57?.applyPixelInPlace(
+                            nx = normX,
+                            ny = normY,
+                            x = x,
+                            y = y,
+                            w = width,
+                            h = height,
+                            idx = idx,
+                            l16 = lBase16,
+                            scratch = scratch,
+                        )
+
+                        dstArgb[idx] = alpha or GamutMap.gamutMapOklabToRgb24(scratch.l, scratch.a, scratch.b, steps = 6)
+                        idx++
+                    }
+                }
+                if (localSkinCount > 0) {
+                    skinCounter.addAndGet(localSkinCount)
+                }
+            }
+        }
+
+        var outImage = RgbImage(width, height, dstArgb)
+        val skinCoverage = skinCounter.get().toFloat() / n.toFloat()
+
+        // Stage 11: Optical Shallow Depth of Field (parallel 8-core; AI or deterministic daylight portrait D5)
+        if (enable57) {
             val hasFaceCluster = stats.skinField.coverageFraction >= 0.025f
             if (aiRecipe != null && aiRecipe.depthOfField.enabled && config.applyAiDof && aiStrength >= 0.02f) {
                 val blurAmt = kotlin.math.round(aiRecipe.depthOfField.blurStrength * aiStrength).toInt()
@@ -488,13 +561,7 @@ internal object DaylightPipeline {
             }
         }
 
-        // Stage 9 (C2) & AI Controls Delta
-        val aiControlsScaled = if (aiRecipe != null && aiStrength >= 0.02f) {
-            aiRecipe.controls.scaledForStrength(aiStrength, includePerspective = config.applyAiPerspective)
-        } else {
-            GooglePhotosControls.ZERO
-        }
-
+        // Stage 9 (C2) & AI Controls Delta (with pop already folded into Pass 1 so clarity never runs twice!)
         if (enable57 && isOn57("C2") && detectedKeystone.verticalKeystone != 0 && aiControlsScaled.verticalKeystone == 0) {
             val allowAutoKeystone = aiRecipe == null || config.applyAiPerspective
             if (allowAutoKeystone) {
@@ -503,11 +570,12 @@ internal object DaylightPipeline {
             }
         }
 
-        if (!aiControlsScaled.isZero()) {
-            outImage = GooglePhotosAdjuster.applyDelta(outImage, aiControlsScaled, inPlace = true)
-            totalKeystoneV += aiControlsScaled.verticalKeystone
-            totalKeystoneH += aiControlsScaled.horizontalKeystone
-            appliedHorizonDeg += aiControlsScaled.straightenDeg
+        val remainingAiControls = if (aiPopFoldedIntoPass1) aiControlsScaled.copy(pop = 0) else aiControlsScaled
+        if (!remainingAiControls.isZero()) {
+            outImage = GooglePhotosAdjuster.applyDelta(outImage, remainingAiControls, inPlace = true)
+            totalKeystoneV += remainingAiControls.verticalKeystone
+            totalKeystoneH += remainingAiControls.horizontalKeystone
+            appliedHorizonDeg += remainingAiControls.straightenDeg
         }
 
         // Stage 12 (C3/C4/C5/C8/C12): Non-Generative Framing Crop

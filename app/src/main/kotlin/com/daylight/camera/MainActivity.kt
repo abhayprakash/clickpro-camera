@@ -193,7 +193,15 @@ class MainActivity : ComponentActivity() {
                                 disabledRules57 = uiState.disabledRules57,
                                 aiStrength = uiState.aiStrength,
                                 isReprocessing = uiState.isReprocessing,
+                                reprocessingMessageRes = uiState.reprocessingMessageRes,
                                 isImportingPhoto = uiState.isImportingPhoto,
+                                statusMessageRes = uiState.statusMessageRes,
+                                statusMessageText = uiState.statusMessageText,
+                                errorMessageRes = uiState.errorMessageRes,
+                                onDismissBanner = {
+                                    cameraViewModel.onDismissStatusMessage()
+                                    cameraViewModel.onDismissError()
+                                },
                                 onToggleRule57 = cameraViewModel::onToggleRule57,
                                 onAllRules57On = { cameraViewModel.onSetAllRules57(true) },
                                 onAiStrengthChange = cameraViewModel::onAiStrengthChanged,

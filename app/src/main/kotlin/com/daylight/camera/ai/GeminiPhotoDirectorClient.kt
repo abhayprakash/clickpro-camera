@@ -34,8 +34,8 @@ interface AiPhotoDirector {
  * Strictly non-generative: returns only structured optical/framing/mask recipes executed locally.
  */
 class GeminiPhotoDirectorClient(
-    private val connectTimeoutMs: Int = 18_000,
-    private val readTimeoutMs: Int = 35_000,
+    private val connectTimeoutMs: Int = 10_000,
+    private val readTimeoutMs: Int = 20_000,
 ) : AiPhotoDirector {
 
     override fun requestRecipeFromJpeg(
@@ -49,7 +49,7 @@ class GeminiPhotoDirectorClient(
             throw AiDirectorException("Add your Gemini API key to use AI mode.")
         }
 
-        // Decode a compact <= 768px preview (< 2 MB RAM) to keep mobile memory ultra-low and uploads fast
+        // Decode a compact ~640x480 preview (< 1.5 MB RAM, ~45 KB upload) for fast Gemini response
         val previewBitmap = BitmapOrientationDecoder.decodeUprightArgb8888(
             jpegBytes = jpegBytes,
             fallbackRotationDegrees = rotationDegrees,
@@ -62,8 +62,8 @@ class GeminiPhotoDirectorClient(
         try {
             val rgbProxy = RgbImageBridge.toRgbImage(previewBitmap)
             telemetry = DaylightEngine.analyzeForAi57(rgbProxy)
-            val baos = ByteArrayOutputStream(64 * 1024)
-            previewBitmap.compress(Bitmap.CompressFormat.JPEG, 82, baos)
+            val baos = ByteArrayOutputStream(48 * 1024)
+            previewBitmap.compress(Bitmap.CompressFormat.JPEG, 78, baos)
             jpegBase64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
         } finally {
             if (!previewBitmap.isRecycled) {
@@ -118,10 +118,15 @@ class GeminiPhotoDirectorClient(
     }
 
     companion object {
-        // 768x576 ~= 442k pixels -> fast ~80 KB JPEG upload and < 2 MB RAM during AI analysis
-        private const val AI_PREVIEW_MAX_PIXELS: Long = 520_000L
+        // ~640x480 ~= 307k-380k pixels -> fast ~45 KB JPEG upload and < 1.5 MB RAM during AI analysis
+        private const val AI_PREVIEW_MAX_PIXELS: Long = 380_000L
 
         internal fun mapHttpError(statusCode: Int, responseBody: String): String {
+            if (statusCode == 400 && (responseBody.contains("API_KEY_INVALID", ignoreCase = true) ||
+                    responseBody.contains("API key not valid", ignoreCase = true))
+            ) {
+                return "Invalid Gemini API key. Check your key in AI Setup — saved with all 57 rules."
+            }
             return when (statusCode) {
                 401, 403 -> "Gemini API key rejected. New keys take up to 1 minute to activate — saved with all 57 rules."
                 429 -> "Gemini free-tier rate limit reached. Try again shortly — saved with all 57 rules."

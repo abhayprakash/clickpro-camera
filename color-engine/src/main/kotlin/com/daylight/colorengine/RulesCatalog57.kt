@@ -583,19 +583,166 @@ object RulesCatalog57 {
         )
     }
 
-    /**
-     * Overlap-aware deterministic 57-Rule optical pass (T6 Sky ND, L7 Night Sky Depth, C7 Edge Patrol,
-     * L6/P8 Backlit Face Bounce, D3 Bg Quiet, D4 Foreground Anchor, D6 Sharp Eyes Micro-Acutance).
-     * Runs strictly in-place on `argb` (~2 bytes/px max temporary RAM when D6 sharpens).
-     */
-    fun applyRules57OpticalPass(
-        image: RgbImage,
+    internal class CompiledRules57Optical(
+        val doT6Sky: Boolean,
+        val doL7Night: Boolean,
+        val doC7Edge: Boolean,
+        val doL6Face: Boolean,
+        val doD3BgQuiet: Boolean,
+        val doD4Depth: Boolean,
+        val doD6Sharp: Boolean,
+        val guardSpec: Boolean,
+        val signals: Signals57,
+        val skinField: SpatialSkinField,
+        val hasSkinField: Boolean,
+        val subCx: Float,
+        val subCy: Float,
+        val faceCx: Float,
+        val faceCy: Float,
+        val invFaceRx: Float,
+        val invFaceRy: Float,
+        val faceLiftAmt: Float,
+        val skyEndY: Float,
+        val ops: Applied57Ops,
+    ) {
+        fun applyPixelInPlace(
+            nx: Float,
+            ny: Float,
+            x: Int,
+            y: Int,
+            w: Int,
+            h: Int,
+            idx: Int,
+            l16: ShortArray?,
+            scratch: PerceptualScratch,
+        ): Boolean {
+            var lOut = scratch.l
+            var aOut = scratch.a
+            var bOut = scratch.b
+            var modified = false
+
+            // T6: Sky Density Graduated ND
+            if (doT6Sky && ny < skyEndY + 0.08f) {
+                val wSky = 1f - ColorSpace.smoothstep(skyEndY * 0.15f, skyEndY + 0.06f, ny)
+                val brightSky = ColorSpace.smoothstep(0.42f, 0.74f, lOut)
+                val wEff = wSky * brightSky
+                if (wEff > 0.01f) {
+                    lOut -= 0.056f * wEff
+                    val sc = 1f + 0.10f * wEff
+                    aOut *= sc
+                    bOut *= sc
+                    modified = true
+                }
+            }
+
+            // L7: Night Twilight Sky Depth
+            if (doL7Night && ny < 0.42f) {
+                val wSky = 1f - ColorSpace.smoothstep(0.05f, 0.40f, ny)
+                val notLight = 1f - ColorSpace.smoothstep(0.76f, 0.90f, lOut)
+                val wEff = wSky * notLight
+                if (wEff > 0.01f) {
+                    lOut -= 0.048f * wEff * ColorSpace.smoothstep(0.14f, 0.44f, lOut)
+                    bOut -= 0.006f * wEff
+                    modified = true
+                }
+            }
+
+            // C7: Edge Patrol Bright-Blob Burn
+            if (doC7Edge && lOut > 0.66f) {
+                var wEdge = 0f
+                if (signals.edgeLeftBright > 0.04f && nx < 0.10f) wEdge = max(wEdge, 1f - ColorSpace.smoothstep(0.01f, 0.10f, nx))
+                if (signals.edgeRightBright > 0.04f && nx > 0.90f) wEdge = max(wEdge, ColorSpace.smoothstep(0.90f, 0.99f, nx))
+                if (signals.edgeTopBright > 0.04f && ny < 0.08f) wEdge = max(wEdge, 1f - ColorSpace.smoothstep(0.01f, 0.08f, ny))
+                if (signals.edgeBotBright > 0.04f && ny > 0.92f) wEdge = max(wEdge, ColorSpace.smoothstep(0.92f, 0.99f, ny))
+                if (wEdge > 0.01f) {
+                    val sp = if (hasSkinField) skinField.sample(nx, ny) else 0f
+                    val wEff = wEdge * (1f - sp * 0.9f) * ColorSpace.smoothstep(0.66f, 0.86f, lOut)
+                    if (wEff > 0.01f) {
+                        lOut -= 0.052f * wEff
+                        modified = true
+                    }
+                }
+            }
+
+            // L6 / P8: Backlit Face Catchlight Bounce
+            if (doL6Face) {
+                val dfx = (nx - faceCx) * invFaceRx
+                val dfy = (ny - faceCy) * invFaceRy
+                val dFace = sqrt(dfx * dfx + dfy * dfy)
+                val wFace = 1f - ColorSpace.smoothstep(0.35f, 1.20f, dFace)
+                if (wFace > 0.01f) {
+                    val hiSafe = (1f - ColorSpace.smoothstep(0.74f, 0.94f, lOut)) * ColorSpace.smoothstep(0.06f, 0.20f, lOut)
+                    lOut += faceLiftAmt * wFace * hiSafe
+                    modified = true
+                }
+            }
+
+            // D3: Far Background Chroma Quieting
+            if (doD3BgQuiet) {
+                val dsx = (nx - subCx) * (1f / 0.30f)
+                val dsy = (ny - subCy) * (1f / 0.36f)
+                val dSub = sqrt(dsx * dsx + dsy * dsy)
+                val wBg = ColorSpace.smoothstep(1.05f, 2.00f, dSub)
+                if (wBg > 0.01f) {
+                    val sp = if (hasSkinField) skinField.sample(nx, ny) else 0f
+                    val cFactor = 1f - 0.06f * wBg * (1f - sp)
+                    aOut *= cFactor
+                    bOut *= cFactor
+                    modified = true
+                }
+            }
+
+            // D4: Foreground Depth Anchor
+            if (doD4Depth && ny > 0.76f) {
+                val wFg = ColorSpace.smoothstep(0.76f, 0.98f, ny)
+                if (wFg > 0.01f) {
+                    lOut -= 0.024f * wFg * ColorSpace.smoothstep(0.14f, 0.45f, lOut)
+                    modified = true
+                }
+            }
+
+            // D6: Localized Hero / Eye Micro-Acutance (skin-pore safe, zero halos)
+            if (doD6Sharp && l16 != null && x > 0 && x < w - 1 && y > 0 && y < h - 1) {
+                val dhx = (nx - subCx) * (1f / 0.26f)
+                val dhy = (ny - subCy) * (1f / 0.32f)
+                val dHero = sqrt(dhx * dhx + dhy * dhy)
+                val wHero = 1f - ColorSpace.smoothstep(0.45f, 1.15f, dHero)
+                if (wHero > 0.01f) {
+                    val cL = LocalClarity.decodeL16(l16[idx])
+                    val avg = 0.25f * (
+                        LocalClarity.decodeL16(l16[idx - 1]) +
+                            LocalClarity.decodeL16(l16[idx + 1]) +
+                            LocalClarity.decodeL16(l16[idx - w]) +
+                            LocalClarity.decodeL16(l16[idx + w])
+                        )
+                    val hp = (cL - avg).coerceIn(-0.045f, 0.045f)
+                    if (abs(hp) > 0.002f) {
+                        val sp = if (hasSkinField) skinField.sample(nx, ny) else 0f
+                        val skinDamp = 1f - sp * 0.65f
+                        val specGuard = if (guardSpec) 1f - ColorSpace.smoothstep(0.86f, 0.96f, lOut) else 1f
+                        lOut += hp * 0.36f * wHero * skinDamp * specGuard
+                        modified = true
+                    }
+                }
+            }
+
+            if (modified) {
+                scratch.l = lOut.coerceIn(0.005f, 0.996f)
+                scratch.a = aOut
+                scratch.b = bOut
+            }
+            return modified
+        }
+    }
+
+    internal fun compileRules57Optical(
+        width: Int,
+        height: Int,
         stats: SceneStats,
         signals: Signals57,
         rule57: Map<String, Boolean>,
-        inPlace: Boolean = true,
         darkroomSummary: DarkroomSummary? = null,
-    ): Pair<RgbImage, Applied57Ops> {
+    ): CompiledRules57Optical? {
         val isOn = { id: String -> rule57[id] != false }
         val drLin = darkroomSummary?.linearMasks.orEmpty()
         val drRad = darkroomSummary?.radialMasks.orEmpty()
@@ -610,181 +757,20 @@ object RulesCatalog57 {
             signals.faceBox != null && signals.faceLumaDeficitStops >= 0.65f
         val doD3BgQuiet = isOn("D3") && stats.subjectConfidence >= 0.45f
         val doD4Depth = isOn("D4") && !aiHasBottomAnchor && !signals.hasPortrait && signals.depthSpread >= 0.08f
-        val doD6Sharp = isOn("D6") && stats.subjectConfidence >= 0.45f && image.width >= 16 && image.height >= 16
+        val doD6Sharp = isOn("D6") && stats.subjectConfidence >= 0.45f && width >= 16 && height >= 16
         val guardSpec = isOn("L8") || isOn("P6")
 
         if (!doT6Sky && !doL7Night && !doC7Edge && !doL6Face && !doD3BgQuiet && !doD4Depth && !doD6Sharp) {
-            return (if (inPlace) image else image.copy()) to Applied57Ops()
-        }
-
-        val w = image.width
-        val h = image.height
-        val n = w * h
-        val src = image.argb
-        val dst = if (inPlace) src else IntArray(n)
-        val lut = ColorSpace.SRGB8_TO_LINEAR
-        val skinField = stats.skinField
-        val hasSkinField = skinField.coverageFraction >= 0.015f
-        val subCx = stats.subjectCenterX
-        val subCy = stats.subjectCenterY
-
-        // Compact 16-bit OKLab L copy only if D6 localized micro-acutance is active
-        val l16Orig = if (doD6Sharp) {
-            ShortArray(n) { i ->
-                val p = src[i]
-                LocalClarity.encodeL16(
-                    ColorSpace.linearSrgbToOklabL(
-                        lut[(p ushr 16) and 0xFF],
-                        lut[(p ushr 8) and 0xFF],
-                        lut[p and 0xFF],
-                    ),
-                )
-            }
-        } else {
-            null
+            return null
         }
 
         val fb = signals.faceBox
+        val subCx = stats.subjectCenterX
+        val subCy = stats.subjectCenterY
         val faceCx = if (fb != null) 0.5f * (fb.minX + fb.maxX) else subCx
         val faceCy = if (fb != null) 0.5f * (fb.minY + fb.maxY) else subCy
         val faceRx = if (fb != null) max(0.12f, (fb.maxX - fb.minX) * 0.72f) else 0.18f
         val faceRy = if (fb != null) max(0.14f, (fb.maxY - fb.minY) * 0.72f) else 0.22f
-        val skyEndY = signals.skyHorizonY.coerceIn(0.24f, 0.65f)
-
-        val invW = 1f / w
-        val invH = 1f / h
-        var idx = 0
-        for (y in 0 until h) {
-            val ny = (y + 0.5f) * invH
-            val row = y * w
-            for (x in 0 until w) {
-                val nx = (x + 0.5f) * invW
-                val p = src[idx]
-                val alpha = p and -0x1000000
-                val lab = ColorSpace.linearSrgbToOklab(
-                    lut[(p ushr 16) and 0xFF],
-                    lut[(p ushr 8) and 0xFF],
-                    lut[p and 0xFF],
-                )
-                var lOut = lab.l
-                var aOut = lab.a
-                var bOut = lab.b
-                var modified = false
-
-                // T6: Sky Density Graduated ND
-                if (doT6Sky && ny < skyEndY + 0.08f) {
-                    val wSky = 1f - ColorSpace.smoothstep(skyEndY * 0.15f, skyEndY + 0.06f, ny)
-                    val brightSky = ColorSpace.smoothstep(0.42f, 0.74f, lOut)
-                    val wEff = wSky * brightSky
-                    if (wEff > 0.01f) {
-                        lOut -= 0.056f * wEff
-                        val sc = 1f + 0.10f * wEff
-                        aOut *= sc
-                        bOut *= sc
-                        modified = true
-                    }
-                }
-
-                // L7: Night Twilight Sky Depth
-                if (doL7Night && ny < 0.42f) {
-                    val wSky = 1f - ColorSpace.smoothstep(0.05f, 0.40f, ny)
-                    val notLight = 1f - ColorSpace.smoothstep(0.76f, 0.90f, lOut)
-                    val wEff = wSky * notLight
-                    if (wEff > 0.01f) {
-                        lOut -= 0.048f * wEff * ColorSpace.smoothstep(0.14f, 0.44f, lOut)
-                        bOut -= 0.006f * wEff
-                        modified = true
-                    }
-                }
-
-                // C7: Edge Patrol Bright-Blob Burn
-                if (doC7Edge && lOut > 0.66f) {
-                    var wEdge = 0f
-                    if (signals.edgeLeftBright > 0.04f && nx < 0.10f) wEdge = max(wEdge, 1f - ColorSpace.smoothstep(0.01f, 0.10f, nx))
-                    if (signals.edgeRightBright > 0.04f && nx > 0.90f) wEdge = max(wEdge, ColorSpace.smoothstep(0.90f, 0.99f, nx))
-                    if (signals.edgeTopBright > 0.04f && ny < 0.08f) wEdge = max(wEdge, 1f - ColorSpace.smoothstep(0.01f, 0.08f, ny))
-                    if (signals.edgeBotBright > 0.04f && ny > 0.92f) wEdge = max(wEdge, ColorSpace.smoothstep(0.92f, 0.99f, ny))
-                    if (wEdge > 0.01f) {
-                        val sp = if (hasSkinField) skinField.sample(nx, ny) else 0f
-                        val wEff = wEdge * (1f - sp * 0.9f) * ColorSpace.smoothstep(0.66f, 0.86f, lOut)
-                        if (wEff > 0.01f) {
-                            lOut -= 0.052f * wEff
-                            modified = true
-                        }
-                    }
-                }
-
-                // L6 / P8: Backlit Face Catchlight Bounce
-                if (doL6Face) {
-                    val dFace = hypot(((nx - faceCx) / faceRx).toDouble(), ((ny - faceCy) / faceRy).toDouble()).toFloat()
-                    val wFace = 1f - ColorSpace.smoothstep(0.35f, 1.20f, dFace)
-                    if (wFace > 0.01f) {
-                        val liftAmt = (signals.faceLumaDeficitStops * 0.028f).coerceIn(0.012f, 0.055f)
-                        val hiSafe = (1f - ColorSpace.smoothstep(0.74f, 0.94f, lOut)) * ColorSpace.smoothstep(0.06f, 0.20f, lOut)
-                        lOut += liftAmt * wFace * hiSafe
-                        modified = true
-                    }
-                }
-
-                // D3: Far Background Chroma Quieting
-                if (doD3BgQuiet) {
-                    val dSub = hypot(((nx - subCx) / 0.30f).toDouble(), ((ny - subCy) / 0.36f).toDouble()).toFloat()
-                    val wBg = ColorSpace.smoothstep(1.05f, 2.00f, dSub)
-                    if (wBg > 0.01f) {
-                        val sp = if (hasSkinField) skinField.sample(nx, ny) else 0f
-                        val cFactor = 1f - 0.06f * wBg * (1f - sp)
-                        aOut *= cFactor
-                        bOut *= cFactor
-                        modified = true
-                    }
-                }
-
-                // D4: Foreground Depth Anchor
-                if (doD4Depth && ny > 0.76f) {
-                    val wFg = ColorSpace.smoothstep(0.76f, 0.98f, ny)
-                    if (wFg > 0.01f) {
-                        lOut -= 0.024f * wFg * ColorSpace.smoothstep(0.14f, 0.45f, lOut)
-                        modified = true
-                    }
-                }
-
-                // D6: Localized Hero / Eye Micro-Acutance (skin-pore safe, zero halos)
-                if (l16Orig != null && x in 1 until (w - 1) && y in 1 until (h - 1)) {
-                    val dHero = hypot(((nx - subCx) / 0.26f).toDouble(), ((ny - subCy) / 0.32f).toDouble()).toFloat()
-                    val wHero = 1f - ColorSpace.smoothstep(0.45f, 1.15f, dHero)
-                    if (wHero > 0.01f) {
-                        val cL = (l16Orig[idx].toInt() and 0xFFFF) / 65535f
-                        val avg = 0.25f * (
-                            ((l16Orig[row + x - 1].toInt() and 0xFFFF) +
-                                (l16Orig[row + x + 1].toInt() and 0xFFFF) +
-                                (l16Orig[(y - 1) * w + x].toInt() and 0xFFFF) +
-                                (l16Orig[(y + 1) * w + x].toInt() and 0xFFFF)) / 65535f
-                            )
-                        val hp = (cL - avg).coerceIn(-0.045f, 0.045f)
-                        val sp = if (hasSkinField) skinField.sample(nx, ny) else 0f
-                        val skinDamp = 1f - sp * 0.65f
-                        val specGuard = if (guardSpec) 1f - ColorSpace.smoothstep(0.86f, 0.96f, lOut) else 1f
-                        if (abs(hp) > 0.002f) {
-                            lOut += hp * 0.36f * wHero * skinDamp * specGuard
-                            modified = true
-                        }
-                    }
-                }
-
-                if (!modified) {
-                    dst[idx] = p
-                } else {
-                    lOut = lOut.coerceIn(0.005f, 0.996f)
-                    val rgb = GamutMap.gamutMapOklabToLinearSrgb(lOut, aOut, bOut, steps = 5)
-                    dst[idx] = alpha or
-                        (ColorSpace.linearToSrgb8(rgb.r) shl 16) or
-                        (ColorSpace.linearToSrgb8(rgb.g) shl 8) or
-                        ColorSpace.linearToSrgb8(rgb.b)
-                }
-                idx++
-            }
-        }
-
         val ops = Applied57Ops(
             skyDensityApplied = doT6Sky,
             nightSkyDeepened = doL7Night,
@@ -794,7 +780,115 @@ object RulesCatalog57 {
             foregroundAnchored = doD4Depth,
             subjectSharpened = doD6Sharp,
         )
-        return RgbImage(w, h, dst) to ops
+        return CompiledRules57Optical(
+            doT6Sky = doT6Sky,
+            doL7Night = doL7Night,
+            doC7Edge = doC7Edge,
+            doL6Face = doL6Face,
+            doD3BgQuiet = doD3BgQuiet,
+            doD4Depth = doD4Depth,
+            doD6Sharp = doD6Sharp,
+            guardSpec = guardSpec,
+            signals = signals,
+            skinField = stats.skinField,
+            hasSkinField = stats.skinField.coverageFraction >= 0.015f,
+            subCx = subCx,
+            subCy = subCy,
+            faceCx = faceCx,
+            faceCy = faceCy,
+            invFaceRx = 1f / faceRx,
+            invFaceRy = 1f / faceRy,
+            faceLiftAmt = (signals.faceLumaDeficitStops * 0.028f).coerceIn(0.012f, 0.055f),
+            skyEndY = signals.skyHorizonY.coerceIn(0.24f, 0.65f),
+            ops = ops,
+        )
+    }
+
+    /**
+     * Overlap-aware deterministic 57-Rule optical pass (T6 Sky ND, L7 Night Sky Depth, C7 Edge Patrol,
+     * L6/P8 Backlit Face Bounce, D3 Bg Quiet, D4 Foreground Anchor, D6 Sharp Eyes Micro-Acutance).
+     * Runs strictly in-place & parallel across CPU cores.
+     */
+    fun applyRules57OpticalPass(
+        image: RgbImage,
+        stats: SceneStats,
+        signals: Signals57,
+        rule57: Map<String, Boolean>,
+        inPlace: Boolean = true,
+        darkroomSummary: DarkroomSummary? = null,
+    ): Pair<RgbImage, Applied57Ops> {
+        val compiled = compileRules57Optical(
+            width = image.width,
+            height = image.height,
+            stats = stats,
+            signals = signals,
+            rule57 = rule57,
+            darkroomSummary = darkroomSummary,
+        ) ?: return (if (inPlace) image else image.copy()) to Applied57Ops()
+
+        val w = image.width
+        val h = image.height
+        val n = w * h
+        val src = image.argb
+        val dst = if (inPlace) src else IntArray(n)
+        val lut = ColorSpace.SRGB8_TO_LINEAR
+
+        val l16Orig = if (compiled.doD6Sharp) {
+            ShortArray(n).also { arr ->
+                ParallelRows.forRowStripes(w, h) { _, yStart, yEnd ->
+                    for (y in yStart until yEnd) {
+                        var i = y * w
+                        val end = i + w
+                        while (i < end) {
+                            val p = src[i]
+                            arr[i] = LocalClarity.encodeL16(
+                                ColorSpace.linearSrgbToOklabL(
+                                    lut[(p ushr 16) and 0xFF],
+                                    lut[(p ushr 8) and 0xFF],
+                                    lut[p and 0xFF],
+                                ),
+                            )
+                            i++
+                        }
+                    }
+                }
+            }
+        } else {
+            null
+        }
+
+        val invW = 1f / w
+        val invH = 1f / h
+        ParallelRows.forRowStripes(w, h) { _, yStart, yEnd ->
+            val scratch = PerceptualScratch()
+            for (y in yStart until yEnd) {
+                val ny = (y + 0.5f) * invH
+                var idx = y * w
+                for (x in 0 until w) {
+                    val nx = (x + 0.5f) * invW
+                    val p = src[idx]
+                    val alpha = p and -0x1000000
+                    val rLin = lut[(p ushr 16) and 0xFF]
+                    val gLin = lut[(p ushr 8) and 0xFF]
+                    val bLin = lut[p and 0xFF]
+                    val lC = ColorSpace.fastCbrt(0.41222147f * rLin + 0.53633254f * gLin + 0.05144599f * bLin)
+                    val mC = ColorSpace.fastCbrt(0.21190350f * rLin + 0.68069955f * gLin + 0.10739696f * bLin)
+                    val sC = ColorSpace.fastCbrt(0.08830246f * rLin + 0.28171884f * gLin + 0.62997870f * bLin)
+                    scratch.l = 0.21045426f * lC + 0.79361779f * mC - 0.00407205f * sC
+                    scratch.a = 1.97799850f * lC - 2.42859221f * mC + 0.45059371f * sC
+                    scratch.b = 0.02590404f * lC + 0.78277177f * mC - 0.80867577f * sC
+
+                    val modified = compiled.applyPixelInPlace(nx, ny, x, y, w, h, idx, l16Orig, scratch)
+                    dst[idx] = if (!modified) {
+                        p
+                    } else {
+                        alpha or GamutMap.gamutMapOklabToRgb24(scratch.l, scratch.a, scratch.b, steps = 5)
+                    }
+                    idx++
+                }
+            }
+        }
+        return RgbImage(w, h, dst) to compiled.ops
     }
 
     /**

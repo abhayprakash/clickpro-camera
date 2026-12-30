@@ -311,18 +311,20 @@ object HorizonLeveler : HorizonLevelStage {
         val srcArgb = image.argb
         val dstArgb = IntArray(outW * outH)
 
-        var outIdx = 0
-        for (oy in 0 until outH) {
-            val dy = oy - cyOut
-            for (ox in 0 until outW) {
-                val dx = ox - cxOut
-                // Inverse mapping for clockwise rotation alpha = -theta:
-                // dx_src = dx * cos(theta) - dy * sin(theta)
-                // dy_src = dx * sin(theta) + dy * cos(theta)
-                val sx = cxSrc + dx * cosT - dy * sinT
-                val sy = cySrc + dx * sinT + dy * cosT
+        ParallelRows.forRowStripes(outW, outH) { _, yStart, yEnd ->
+            for (oy in yStart until yEnd) {
+                val dy = oy - cyOut
+                var outIdx = oy * outW
+                for (ox in 0 until outW) {
+                    val dx = ox - cxOut
+                    // Inverse mapping for clockwise rotation alpha = -theta:
+                    // dx_src = dx * cos(theta) - dy * sin(theta)
+                    // dy_src = dx * sin(theta) + dy * cos(theta)
+                    val sx = cxSrc + dx * cosT - dy * sinT
+                    val sy = cySrc + dx * sinT + dy * cosT
 
-                dstArgb[outIdx++] = sampleBicubicArgb(srcArgb, srcW, srcH, sx, sy)
+                    dstArgb[outIdx++] = sampleBicubicArgb(srcArgb, srcW, srcH, sx, sy)
+                }
             }
         }
 

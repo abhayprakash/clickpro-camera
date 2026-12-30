@@ -296,7 +296,7 @@ fun Rules57Sheet(
                         .background(DaylightPalette.WarmGold)
                         .clickable(enabled = !isReprocessing, role = Role.Button) {
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            if (hasApiKey) onRunAiLive() else onRunAiPreview()
+                            if (hasApiKey) onRunAiLive() else onOpenAiSetup()
                         }
                         .padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center,
@@ -305,7 +305,7 @@ fun Rules57Sheet(
                         text = when {
                             isReprocessing -> stringResource(R.string.review_reprocessing)
                             hasApiKey -> stringResource(R.string.review_ai_run_live)
-                            else -> stringResource(R.string.review_ai_preview)
+                            else -> stringResource(R.string.review_ai_add_key)
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = DaylightPalette.PureBlack,
@@ -395,7 +395,7 @@ fun Rules57Sheet(
                 .clickable(enabled = !isReprocessing, role = Role.Button) {
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     if (processingMode == ProcessingMode.AI_DARKROOM) {
-                        if (report?.usedAiDarkroom == true || hasApiKey) onRunAiLive() else onRunAiPreview()
+                        if (hasApiKey) onRunAiLive() else onOpenAiSetup()
                     } else {
                         onRunRules57()
                     }
