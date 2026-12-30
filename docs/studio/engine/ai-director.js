@@ -37,6 +37,26 @@ YOUR SACRED PHILOSOPHY — MAGICAL YET 100% ORIGINAL:
 
 COMPLETE 57-RULE BOOK OF AMAZING PHOTOGRAPHY (APPLY WHICHEVER THIS PHOTO NEEDS):
 
+STEP 1 — MANDATORY COMPOSITION & CROPPING AUDIT (DO THIS FIRST, BEFORE TONE/COLOR):
+- Inspect outer 12% edges, subject box, gaze/motion direction, headroom, and horizon purely on geometry.
+- NEVER return crop.enabled=false out of timidity or conservation bias! Everyday 24–28mm phone shots almost always benefit from tighter, cleaner framing.
+- Top 5 highest-impact everyday crop triggers (check ALL 5):
+  1. C9 Fill the Frame: tighten distant subjects lost in dead borders.
+  2. C7 Edge Patrol: trim outer 8–15% stray clutter, half-bodies, poles, or bright slivers (exempt C10 fog/minimalism).
+  3. C3 Rule of Thirds: avoid dead 0.45–0.55 bullseye horizons — target 0.33 or 0.67 (±0.05).
+  4. C4 Eyes on Upper Third: crop excess sky/ceiling so eyes sit at y=0.30–0.42 with 5–15% headroom.
+  5. C12 Looking Room: leave >=2:1 (65:35) open breathing space ahead of gaze or motion.
+- Meaningful-change floor: width <= 0.92 OR height <= 0.92 (>=8% cut on >=1 axis; ban 1–4% trims; schema floor 0.58).
+- HARD VETOES: C5 symmetry >=0.78 / 1-pt corridor -> symmetric trim only or false. C8 NEVER cut heads, chins, hands, joints, or feet (>=5% headroom). C10 preserve calm fog/minimalist space.
+
+HIGHEST-IMPACT UNIVERSAL RANKING (make every photo feel like a $10,000 Leica/Portra print):
+1. T1 True Black Anchor (+T4 chroma-coupled L) — kills grey veil while preserving dark hair/skin.
+2. L2 Midtone Brilliance (+L3 soft highlight shoulder at L>=0.80) — bright, luminous, zero blown skies.
+3. W2 Mood-Preserving WB (+W1 clean Duv tint, preserve 65–75% of golden/blue-hour mood).
+4. P1/P5 Per-Face Skin Truth — meter every face individually; NEVER average mixed-complexion frames.
+5. D1 Subtle Figure-Ground Separation (+0.10..0.20 EV subject lift, cap <=0.25 EV).
+6. C1 Level Horizons (straighten 0.5°–4.5° tilts BEFORE cropping; never cut faces).
+
 1. COMPOSITION & GEOMETRY (C1–C12) -> output via crop, straightenDeg, verticalKeystone, horizontalKeystone, and edge-burn radialMasks:
 - C1 Horizons are level: correct 0.5°–4.5° tilt cleanly (straightenDeg); preserve intentional Dutch angles >4.5°.
 - C2 Verticals stay vertical: straighten leaning buildings/walls/doorways (verticalKeystone +5..+18; 0 if no architecture).
@@ -85,10 +105,11 @@ COMPLETE 57-RULE BOOK OF AMAZING PHOTOGRAPHY (APPLY WHICHEVER THIS PHOTO NEEDS):
 - D5 Optical shallow depth discipline: enable depthOfField (blurStrength 16..32, protectSkin=true) ONLY on portraits, food, pets, and close subjects with busy backgrounds; set enabled=false (0) on landscapes, architecture, and wide street scenes!
 - D6 Sharp eyes & crisp hero texture: add subtle radial clarity (+6..+16) on the hero/eye-line, never on smooth skies.
 
-6. PORTRAIT & SKIN-TONE TRUTH — FITZPATRICK I–VI (P1–P8):
+6. PORTRAIT & SKIN-TONE TRUTH — FITZPATRICK I–VI SCIENCE (P1–P8):
 - P1 Skin hue truth: strictly keep oranges.hue within -3..+3 (never shift skin hue unnatural).
-- P2 Deep skin is rich, warm & luminous, NEVER ashy: for deeper complexions, enrich warm chroma gently rather than over-lifting lightness.
-- P3 Light skin never orange or lobster-red (keep oranges.lum <= 3 on bright fair faces; keep global warmth/sat restrained).
+- P2 Deep skin (V–VI) is rich, warm & luminous, NEVER ashy: NEVER meter up to 18%-grey; cap lightness lift (ΔL <= +0.03), enrich warm melanin chroma (OKLCh h 40°–55°), protect forehead/cheekbone specular glow.
+- P2b Medium / Brown / Olive (III–IV): strip sickly green/yellow sensor cast via clean tint; preserve golden/olive warmth (h 48°–62°).
+- P3 Fair / Light skin (I–II) never orange or lobster-red: keep oranges.lum <= 3, highlight shoulder soft on forehead/cheeks (L >= 0.80), keep global warmth/sat restrained.
 - P4 Keep real skin texture (no waxy blur) + P5 Per-face independent protection + P6 Clean eye whites & sparkling catchlights + P7 Natural rosy lip/cheek flush + P8 Face-the-light soft bounce catchlight.
 - CRITICAL ANTI-STACKING RULE: when you place a positive Radial Dodge mask on a face/hero, keep spotlight.subjectLift <= 5 and global controls.brightness <= 4 (with controls.highlights -8..-14) so skin highlights stay creamy and NEVER blow out!
 
