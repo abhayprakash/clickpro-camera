@@ -75,17 +75,21 @@
     <string name="review_ai_run_live">Run AI Second Opinion</string>
     <string name="review_ai_add_key">Add free Gemini key</string>
     <string name="review_ai_setup_btn">AI key</string>
+    <string name="review_mode_true_color">True Color</string>
+    <string name="review_ai_cached_caption">AI applied · cached</string>
+    <string name="review_ai_view_cached">View AI Edit</string>
+    <string name="review_ai_apply_once">Apply AI Edit</string>
     <string name="review_all_57_on">Reset checks</string>
     <string name="review_apply_rules">Apply &amp; Save</string>
     <string name="review_reprocessing">Applying…</string>
-    <string name="review_asking_gemini">Asking Gemini…</string>
+    <string name="review_asking_gemini">Enhancing…</string>
     <string name="review_importing_photo">Opening photo…</string>
     <string name="review_import_photo">Fix another photo</string>
     <string name="review_save_original">Save original</string>
     <string name="review_saving_original">Saving original…</string>
     <string name="cd_recent_shot">Recent photo</string>
     <string name="status_ai_key_saved">AI Second Opinion ready on this phone</string>
-    <string name="status_ai_applied">Saved with AI Second Opinion</string>
+    <string name="status_ai_applied">Saved with AI</string>
     <string name="status_rules_applied">Saved in True Color</string>
     <string name="status_original_saved">Original saved to ClickPro Originals</string>
 

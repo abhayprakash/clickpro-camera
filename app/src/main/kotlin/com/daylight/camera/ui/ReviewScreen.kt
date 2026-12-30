@@ -27,6 +27,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,6 +66,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
@@ -81,8 +84,10 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -177,6 +182,7 @@ fun ReviewScreen(
     onAiStrengthChange: (Float) -> Unit = {},
     onSwitchProcessingMode: (ProcessingMode, Boolean) -> Unit = { _, _ -> },
     onOpenAiSetup: () -> Unit = {},
+    hasCachedAi: Boolean = false,
     onPickExternalPhoto: () -> Unit = {},
     onSelectRecentShot: (String) -> Unit = {},
     onSaveOriginal: () -> Unit = {},
@@ -731,9 +737,113 @@ fun ReviewScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val isAiActive = report?.usedAiDarkroom == true
+                    // Two-way non-destructive segmented switch: True Color | ✦ AI
+                    Row(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(DaylightPalette.DarkroomSurface.copy(alpha = 0.92f))
+                            .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
+                            .selectableGroup()
+                            .padding(horizontal = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .selectable(
+                                    selected = !isAiActive,
+                                    enabled = !isBusy,
+                                    role = Role.RadioButton,
+                                    onClick = {
+                                        if (isAiActive) {
+                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                            onSwitchProcessingMode(ProcessingMode.RULES_57, false)
+                                        }
+                                    },
+                                )
+                                .padding(vertical = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(
+                                        if (!isAiActive) DaylightPalette.DarkroomElevated else Color.Transparent,
+                                    )
+                                    .padding(horizontal = 11.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.review_mode_true_color),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (!isAiActive) DaylightPalette.PureWhite else DaylightPalette.LookUnselectedWhite,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .selectable(
+                                    selected = isAiActive,
+                                    enabled = !isBusy,
+                                    role = Role.RadioButton,
+                                    onClick = {
+                                        if (!isAiActive) {
+                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                            onSwitchProcessingMode(ProcessingMode.AI_DARKROOM, false)
+                                        }
+                                    },
+                                )
+                                .padding(vertical = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(
+                                        if (isAiActive) DaylightPalette.WarmGoldSoft.copy(alpha = 0.24f)
+                                        else Color.Transparent,
+                                    )
+                                    .border(
+                                        width = if (isAiActive) 1.dp else 0.dp,
+                                        color = if (isAiActive) DaylightPalette.WarmGold else Color.Transparent,
+                                        shape = RoundedCornerShape(999.dp),
+                                    )
+                                    .padding(horizontal = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                SparkleGlyph(tint = DaylightPalette.WarmGold, modifier = Modifier.size(13.dp))
+                                Text(
+                                    text = stringResource(
+                                        if (isReprocessing && processingMode == ProcessingMode.AI_DARKROOM) {
+                                            R.string.review_asking_gemini
+                                        } else {
+                                            R.string.mode_ai
+                                        },
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (isAiActive) DaylightPalette.WarmGold else DaylightPalette.LookUnselectedWhite,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+
                     Row(
                         modifier = Modifier
                             .heightIn(min = 48.dp)
@@ -744,51 +854,18 @@ fun ReviewScreen(
                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                 rulesSheetOpen = true
                             }
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                            .padding(horizontal = 11.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
                             text = stringResource(R.string.review_what_we_did),
                             style = MaterialTheme.typography.labelLarge,
                             color = DaylightPalette.SoftWhite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         ChevronGlyph(pointingUp = true, modifier = Modifier.size(14.dp))
-                    }
-
-                    // Quiet secondary AI Second Opinion pill (strictly optional Gemini key)
-                    val isAiActive = report?.usedAiDarkroom == true
-                    Row(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(
-                                if (isAiActive) DaylightPalette.WarmGoldSoft.copy(alpha = 0.24f)
-                                else DaylightPalette.DarkroomSurface.copy(alpha = 0.92f),
-                            )
-                            .border(
-                                width = 1.dp,
-                                color = if (isAiActive) DaylightPalette.WarmGold else DaylightPalette.HairlineWhite,
-                                shape = RoundedCornerShape(999.dp),
-                            )
-                            .clickable(enabled = !isBusy, role = Role.Button) {
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                if (isAiActive) {
-                                    onSwitchProcessingMode(ProcessingMode.RULES_57, false)
-                                } else {
-                                    onSwitchProcessingMode(ProcessingMode.AI_DARKROOM, false)
-                                }
-                            }
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        SparkleGlyph(tint = DaylightPalette.WarmGold, modifier = Modifier.size(13.dp))
-                        Text(
-                            text = stringResource(R.string.mode_ai),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (isAiActive) DaylightPalette.WarmGold else DaylightPalette.SoftWhite,
-                        )
                     }
                 }
 
@@ -887,6 +964,7 @@ fun ReviewScreen(
                 disabledRules57 = disabledRules57,
                 aiStrength = aiStrength,
                 isReprocessing = isReprocessing,
+                hasCachedAi = hasCachedAi,
                 hasOriginalAvailable = !originalSidecarPath.isNullOrBlank(),
                 isSavingOriginal = isSavingOriginal,
                 onSaveOriginal = onSaveOriginal,

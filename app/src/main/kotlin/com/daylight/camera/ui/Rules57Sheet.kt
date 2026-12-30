@@ -78,9 +78,10 @@ fun Rules57Sheet(
     onAiStrengthChange: (Float) -> Unit,
     onRunRules57: () -> Unit,
     onRunAiLive: () -> Unit,
-    onOpenAiSetup: () -> Unit,
+    onOpenAiSetup: () -> Unit = {},
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    hasCachedAi: Boolean = false,
     hasOriginalAvailable: Boolean = false,
     isSavingOriginal: Boolean = false,
     onSaveOriginal: () -> Unit = {},
@@ -209,18 +210,40 @@ fun Rules57Sheet(
                 .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // 1. Plain-English 3–5 bullet summary
+            // 1. Plain-English summary of whichever mode is active (AI summary OR True Color bullets)
             item(key = "human_summary") {
+                val aiPlan = report?.aiSummary?.takeIf { report.usedAiDarkroom && it.isNotBlank() }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .background(DaylightPalette.DarkroomElevated.copy(alpha = 0.72f))
-                        .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(14.dp))
+                        .border(
+                            width = 1.dp,
+                            color = if (report?.usedAiDarkroom == true) DaylightPalette.WarmGoldSoft else DaylightPalette.HairlineWhite,
+                            shape = RoundedCornerShape(14.dp),
+                        )
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
-                    if (humanSummaryBullets.isEmpty()) {
+                    if (aiPlan != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            SparkleGlyph(tint = DaylightPalette.WarmGold, modifier = Modifier.size(13.dp))
+                            Text(
+                                text = stringResource(R.string.review_ai_cached_caption),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DaylightPalette.WarmGold,
+                            )
+                        }
+                        Text(
+                            text = aiPlan,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = DaylightPalette.PureWhite,
+                        )
+                    } else if (humanSummaryBullets.isEmpty()) {
                         Text(
                             text = stringResource(R.string.review_captured_naturally),
                             style = MaterialTheme.typography.bodyMedium,
@@ -249,98 +272,53 @@ fun Rules57Sheet(
                 }
             }
 
-            // 2. Quiet Optional Second Opinion card (Try Offline Preview + optional Gemini AI)
-            item(key = "second_opinion_card") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(DaylightPalette.DarkroomElevated)
-                        .border(
-                            width = 1.dp,
-                            color = if (report?.usedAiDarkroom == true) DaylightPalette.WarmGoldSoft else DaylightPalette.HairlineWhite,
-                            shape = RoundedCornerShape(14.dp),
-                        )
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+            // 2. State-driven AI control row (NO "AI key", NO duplicate re-run button once applied!)
+            val isAiActive = report?.usedAiDarkroom == true
+            if (isAiActive) {
+                item(key = "ai_strength_card") {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(DaylightPalette.DarkroomElevated)
+                            .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(14.dp))
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            SparkleGlyph(tint = DaylightPalette.WarmGold, modifier = Modifier.size(14.dp))
-                            Text(
-                                text = stringResource(R.string.review_ai_second_opinion),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = DaylightPalette.PureWhite,
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable(role = Role.Button, onClick = onOpenAiSetup)
-                                .padding(horizontal = 8.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.review_ai_setup_btn),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = DaylightPalette.WarmGold,
-                            )
-                        }
-                    }
-
-                    val aiPlan = report?.aiSummary
-                    if (!aiPlan.isNullOrBlank()) {
                         Text(
-                            text = aiPlan,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = DaylightPalette.SoftWhite,
+                            text = stringResource(R.string.review_ai_strength),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DaylightPalette.MutedWhite,
+                        )
+                        Slider(
+                            value = aiStrength,
+                            onValueChange = onAiStrengthChange,
+                            valueRange = 0f..1f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = DaylightPalette.WarmGold,
+                                activeTrackColor = DaylightPalette.WarmGold,
+                                inactiveTrackColor = DaylightPalette.HairlineWhite,
+                            ),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "${(aiStrength * 100f).roundToInt()}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DaylightPalette.WarmGold,
                         )
                     }
-
-                    if (report?.usedAiDarkroom == true) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.review_ai_strength),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = DaylightPalette.MutedWhite,
-                            )
-                            Slider(
-                                value = aiStrength,
-                                onValueChange = onAiStrengthChange,
-                                valueRange = 0f..1f,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = DaylightPalette.WarmGold,
-                                    activeTrackColor = DaylightPalette.WarmGold,
-                                    inactiveTrackColor = DaylightPalette.HairlineWhite,
-                                ),
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = "${(aiStrength * 100f).roundToInt()}%",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = DaylightPalette.WarmGold,
-                            )
-                        }
-                    }
-
+                }
+            } else if (hasCachedAi) {
+                item(key = "ai_view_cached") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(DaylightPalette.WarmGold)
+                            .background(DaylightPalette.DarkroomElevated)
+                            .border(1.dp, DaylightPalette.WarmGoldSoft, RoundedCornerShape(999.dp))
                             .clickable(enabled = !isReprocessing, role = Role.Button) {
                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                 onRunAiLive()
@@ -349,9 +327,9 @@ fun Rules57Sheet(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = stringResource(R.string.review_ai_run_live),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = DaylightPalette.PureBlack,
+                            text = stringResource(R.string.review_ai_view_cached),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = DaylightPalette.WarmGold,
                         )
                     }
                 }

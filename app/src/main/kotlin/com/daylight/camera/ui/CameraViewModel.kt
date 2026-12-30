@@ -87,6 +87,10 @@ class CameraViewModel(
     )
     val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
 
+    // In-memory cache of completed AI recipes keyed by shot ID so switching True Color <-> AI
+    // or revisiting a recent photo never re-calls Gemini or burns extra credits.
+    private val aiRecipeCache = java.util.concurrent.ConcurrentHashMap<String, com.daylight.colorengine.AiPhotoRecipe>()
+
     private val captureQueue = CaptureQueue<QueuedCapture>(
         scope = viewModelScope,
         workerDispatcher = workerDispatcher,
@@ -357,10 +361,12 @@ class CameraViewModel(
             return
         }
         val targetUri = runCatching { Uri.parse(target.contentUri) }.getOrNull() ?: return
+        val cachedAi = aiRecipeCache[target.id]
         _uiState.update { current ->
             CameraStateReducer.selectRecentShot(current, shotId).copy(
                 lastPhotoUri = targetUri,
                 lastReport = null,
+                lastAiRecipe = cachedAi,
                 lastAutoControls = GooglePhotosControls.ZERO,
             )
         }
@@ -476,6 +482,10 @@ class CameraViewModel(
                 val persistedList = withContext(ioDispatcher) {
                     recentShotsStore.upsert(updatedRecord)
                 }
+                val cachedOrNewRecipe = saved.aiRecipe?.takeIf { !it.isPreviewFallback }
+                if (cachedOrNewRecipe != null) {
+                    aiRecipeCache[updatedRecord.id] = cachedOrNewRecipe
+                }
                 val isNewestShot = persistedList.firstOrNull()?.id == updatedRecord.id
                 _uiState.update { current ->
                     val withShot = CameraStateReducer.upsertRecentShot(
@@ -489,7 +499,7 @@ class CameraViewModel(
                         lastPhotoUri = saved.contentUri,
                         lastThumbnail = if (isNewestShot) saved.thumbnail else current.lastThumbnail,
                         lastReport = saved.report,
-                        lastAiRecipe = saved.aiRecipe,
+                        lastAiRecipe = saved.aiRecipe ?: current.lastAiRecipe,
                         lastAutoControls = saved.autoControls,
                         lastUserAdjustDelta = GooglePhotosControls.ZERO,
                         lastOriginalSidecarPath = saved.originalSidecarPath,

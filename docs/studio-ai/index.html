@@ -216,47 +216,21 @@
           </p>
         </div>
 
-        <details class="panel-group ai-card" style="padding: 12px 14px;">
-          <summary style="cursor: pointer; font-size: 13px; font-weight: 600; color: var(--text-muted, #c9cdd4);">
-            Optional: use your own Gemini API key
-            <span id="keyStatusBadge" class="key-badge" style="margin-left: 8px;">Built-in</span>
-          </summary>
-
-          <div id="apiKeyEditor" class="key-editor" style="margin-top: 10px;">
-            <label class="field-label" for="geminiKeyInput">Google AI Studio Key (Optional)</label>
-            <div class="key-row">
-              <input id="geminiKeyInput" type="password" class="text-input" placeholder="Leave blank for built-in AI" autocomplete="off" spellcheck="false" />
-              <button id="toggleKeyVisBtn" class="icon-btn" type="button" aria-pressed="false" aria-label="Show API key" title="Show API key">
-                <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-                  <circle cx="12" cy="12" r="3" />
-                </svg>
-              </button>
-              <button id="saveKeyBtn" class="btn btn-secondary btn-sm" type="button">Save</button>
-            </div>
-
-            <label class="remember-row">
-              <input id="rememberKeyChk" type="checkbox" />
-              <span>Remember key on this device</span>
-            </label>
-            <p class="storage-hint">Leave blank to use ClickPro's built-in Gemini AI. Custom keys stay only in this browser tab unless remembered.</p>
-
-            <label class="field-label" for="geminiModelSelect">Vision Model</label>
+        <div class="hidden" aria-hidden="true">
+          <span id="keyStatusBadge" class="key-badge">Built-in</span>
+          <div id="apiKeyEditor" class="key-editor">
+            <input id="geminiKeyInput" type="password" class="text-input" value="" autocomplete="off" spellcheck="false" />
+            <button id="toggleKeyVisBtn" class="icon-btn" type="button"></button>
+            <button id="saveKeyBtn" class="btn btn-secondary btn-sm" type="button"></button>
+            <input id="rememberKeyChk" type="checkbox" />
             <select id="geminiModelSelect" class="select-input"></select>
-
-            <div class="key-links">
-              <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="ext-link">
-                Get free Gemini API key &#x2197;
-              </a>
-              <button id="clearKeyBtn" class="link-btn link-muted" type="button">Clear key</button>
-            </div>
+            <button id="clearKeyBtn" class="link-btn link-muted" type="button"></button>
           </div>
-
           <div id="apiKeyCompact" class="key-compact hidden">
             <span id="compactModelLabel" class="compact-model">Gemini Helium</span>
-            <button id="editKeyBtn" class="link-btn" type="button">Change key / model</button>
+            <button id="editKeyBtn" class="link-btn" type="button"></button>
           </div>
-        </details>
+        </div>
 
         <div class="panel-group ai-cta-stack">
           <button id="runAiBtn" class="btn btn-primary btn-block" type="button">

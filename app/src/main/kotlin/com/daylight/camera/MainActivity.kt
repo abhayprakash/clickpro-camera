@@ -239,6 +239,7 @@ class MainActivity : ComponentActivity() {
                                     )
                                 },
                                 onOpenAiSetup = cameraViewModel::onOpenAiSetup,
+                                hasCachedAi = uiState.lastAiRecipe != null && uiState.lastAiRecipe?.isPreviewFallback == false,
                                 onPickExternalPhoto = launchPhotoPicker,
                                 onSelectRecentShot = cameraViewModel::onSelectRecentShot,
                                 onSaveOriginal = cameraViewModel::onSaveOriginalToGallery,
