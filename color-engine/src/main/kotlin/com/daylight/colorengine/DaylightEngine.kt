@@ -227,13 +227,13 @@ internal object DaylightPipeline {
         val effectiveBrilliance = if (aiRecipe != null) aiRecipe.brilliance * aiStrength else config.brilliance
         val lookParams = LookParams.forLook(effectiveLook)
 
-        // Stage 0: Build ONE shared parallel 384px proxy so SceneAnalyzer, Signals57, Keystone, and origAuditProxy
-        // NEVER repeatedly traverse full 12.5 MP buffers! (HorizonLeveler uses parallel area-averaged luma pyramid.)
+        // Stage 0A: Build ONE shared parallel 384px proxy of the full uncropped frame for geometry detection
+        // (Horizon, keystone, and composition crop need full-frame context before discarding borders.)
         val sharedProxy384 = downscaleProxyParallel(image, 384)
-        val stats = SceneAnalyzer.analyze(sharedProxy384)
+        val rawStats = SceneAnalyzer.analyze(sharedProxy384)
         val origAuditProxy = if (enable57) downscaleProxyParallel(sharedProxy384, 160) else null
 
-        // Detect horizon & architectural vertical keystone BEFORE any in-place mutation
+        // Detect horizon & architectural vertical keystone BEFORE any mutation
         var detectedHorizonDeg = 0f
         var shouldAutoLevelHorizon = false
         var horizonEst: HorizonLeveler.HorizonEstimate? = null
@@ -245,19 +245,127 @@ internal object DaylightPipeline {
             shouldAutoLevelHorizon = allowHorizon && est.shouldAutoLevel
         }
 
-        val signals57 = if (enable57) RulesCatalog57.extract57RuleSignals(sharedProxy384, stats, horizonEst) else null
+        val rawSignals57 = if (enable57) RulesCatalog57.extract57RuleSignals(sharedProxy384, rawStats, horizonEst) else null
         val detectedKeystone = if (enable57 && isOn57("C2")) {
             HumanDarkroom.detectVerticalKeystone(sharedProxy384)
         } else {
             KeystoneEstimate()
         }
 
-        // Fast sampled true monochrome (B&W) check so B&W photos never pick up color casts
-        val isMonochrome = detectMonochrome(image)
+        val aiControlsScaled = if (enable57 && aiRecipe != null && aiStrength >= 0.02f) {
+            aiRecipe.controls.scaledForStrength(aiStrength, includePerspective = config.applyAiPerspective)
+        } else {
+            GooglePhotosControls.ZERO
+        }
+
+        // === STAGE 1: GEOMETRY FIRST (Level + Keystone + Crop BEFORE metering/color/vignette/sharpening) ===
+        var workImage = image
+        var appliedHorizonDeg = 0f
+        var totalKeystoneV = 0
+        var totalKeystoneH = 0
+        var appliedCropMeta: CropRect? = null
+        var suggestedCropMeta: CropRect? = null
+        var didPreGeometry = false
+        var didPreAiStraighten = false
+        var didPreAiPerspective = false
+
+        if (config.autoLevelHorizon && isOn57("C1") && horizonStage.isEnabled) {
+            if (horizonStage === HorizonLeveler) {
+                if (shouldAutoLevelHorizon) {
+                    workImage = HorizonLeveler.rotateAndInscribedCrop(workImage, detectedHorizonDeg)
+                    appliedHorizonDeg = -detectedHorizonDeg
+                    didPreGeometry = true
+                }
+            } else {
+                val hRes = horizonStage.autoLevel(workImage)
+                workImage = hRes.image
+                detectedHorizonDeg = hRes.detectedAngleDeg
+                appliedHorizonDeg = hRes.appliedAngleDeg
+                didPreGeometry = workImage !== image
+            }
+        }
+
+        if (enable57 && isOn57("C2") && detectedKeystone.verticalKeystone != 0 && aiControlsScaled.verticalKeystone == 0) {
+            val allowAutoKeystone = aiRecipe == null || config.applyAiPerspective
+            if (allowAutoKeystone) {
+                workImage = HumanDarkroom.applyPerspective(workImage, detectedKeystone.verticalKeystone, 0)
+                totalKeystoneV += detectedKeystone.verticalKeystone
+                didPreGeometry = true
+            }
+        }
+
+        if (enable57 && aiRecipe != null && config.applyAiPerspective && aiStrength >= 0.02f) {
+            if (aiControlsScaled.straightenDeg != 0f || aiControlsScaled.verticalKeystone != 0 || aiControlsScaled.horizontalKeystone != 0) {
+                if (aiControlsScaled.straightenDeg != 0f) {
+                    workImage = HorizonLeveler.rotateAndInscribedCrop(workImage, -aiControlsScaled.straightenDeg)
+                    appliedHorizonDeg += aiControlsScaled.straightenDeg
+                    didPreAiStraighten = true
+                    didPreGeometry = true
+                }
+                if (aiControlsScaled.verticalKeystone != 0 || aiControlsScaled.horizontalKeystone != 0) {
+                    workImage = HumanDarkroom.applyPerspective(workImage, aiControlsScaled.verticalKeystone, aiControlsScaled.horizontalKeystone)
+                    totalKeystoneV += aiControlsScaled.verticalKeystone
+                    totalKeystoneH += aiControlsScaled.horizontalKeystone
+                    didPreAiPerspective = true
+                    didPreGeometry = true
+                }
+            }
+        }
+
+        val retainedAfterGeo = (workImage.width.toFloat() * workImage.height.toFloat()) /
+            maxOf(1f, image.width.toFloat() * image.height.toFloat())
+
+        if (enable57) {
+            if (aiRecipe != null && aiRecipe.crop.enabled && config.applyAiCrop) {
+                val safeCrop = RulesCatalog57.applyC8SafetyGuard(aiRecipe.crop, rawSignals57, rule57)
+                val (croppedImg, appliedRect) = HumanDarkroom.cropRgbImage(workImage, safeCrop)
+                if (appliedRect.enabled) {
+                    workImage = croppedImg
+                    appliedCropMeta = appliedRect
+                    didPreGeometry = true
+                }
+            } else if (aiRecipe == null && rawSignals57 != null) {
+                val autoCrop = RulesCatalog57.computeAutoCompositionCrop(
+                    stats = rawStats,
+                    horizonEst = horizonEst,
+                    width = workImage.width,
+                    height = workImage.height,
+                    signals = rawSignals57,
+                    rule57 = rule57,
+                    priorRetainedAreaFrac = retainedAfterGeo,
+                )
+                if (autoCrop.enabled) {
+                    suggestedCropMeta = autoCrop.copy(source = "suggested")
+                    if (config.applyAutoCompositionCrop) {
+                        val (croppedImg, appliedRect) = HumanDarkroom.cropRgbImage(workImage, autoCrop)
+                        if (appliedRect.enabled) {
+                            workImage = croppedImg
+                            appliedCropMeta = appliedRect
+                            didPreGeometry = true
+                        }
+                    }
+                }
+            }
+        }
+
+        // === STAGE 2: POST-CROP ROI METERING ===
+        // Re-meter strictly inside the leveled & cropped frame when a crop, AI geometry transform, or major trim
+        // occurred, so discarded borders/lamps/black rotation corners NEVER bias WB, tone, fog, or vignette center.
+        val shouldRemeterRoi = appliedCropMeta != null || didPreAiStraighten || didPreAiPerspective || retainedAfterGeo < 0.78f
+        val roiProxy384 = if (shouldRemeterRoi) downscaleProxyParallel(workImage, 384) else sharedProxy384
+        val stats = if (shouldRemeterRoi) SceneAnalyzer.analyze(roiProxy384) else rawStats
+        val signals57 = if (enable57) {
+            if (shouldRemeterRoi) RulesCatalog57.extract57RuleSignals(roiProxy384, stats, null) else rawSignals57
+        } else {
+            null
+        }
+
+        // Fast sampled true monochrome (B&W) check on retained ROI so B&W photos never pick up color casts
+        val isMonochrome = detectMonochrome(workImage)
         val lumaSpan = stats.p99L - stats.p1L
         val isFogLike = !isMonochrome && stats.nightWeight < 0.35f && stats.p50L > 0.36f && lumaSpan < 0.44f && stats.meanC < 0.045f
 
-        // Stage 1 (M3): Atmospheric Partial Chromatic Adaptation (White Balance)
+        // Stage 3 (M3): Atmospheric Partial Chromatic Adaptation (White Balance)
         val wbActive = !isMonochrome && (isOn57("W1") || isOn57("W2"))
         val wb = if (wbActive) {
             AtmosphericWhiteBalance.computeGains(stats, lookParams)
@@ -265,7 +373,7 @@ internal object DaylightPipeline {
             WbGains(1f, 1f, 1f, 1f, 1f, 0f)
         }
 
-        // Stage 3 params (M2 + M1-L): Slope-bounded C1 spline shadow anchor + midtone brilliance + highlight shoulder
+        // Stage 4 params (M2 + M1-L): Slope-bounded C1 spline shadow anchor + midtone brilliance + highlight shoulder
         val toneActive = isOn57("L2") || isOn57("T1") || isOn57("L3")
         val toneParams = ToneCurve.computeParams(
             stats = stats,
@@ -274,33 +382,29 @@ internal object DaylightPipeline {
             fogWeight = if (isFogLike) 1f else 0f,
         )
 
+        // Subject-separation vignette is now ALWAYS centered on the final cropped composition!
         val vigStrength = if (separationStage.isEnabled && isOn57("D2") && !isFogLike) {
             SubjectSeparation.vignetteStrengthForScene(stats.subjectConfidence, stats.nightWeight)
         } else {
             0f
         }
 
-        val width = image.width
-        val height = image.height
+        val width = workImage.width
+        val height = workImage.height
         val n = width * height
-        val srcArgb = image.argb
+        val srcArgb = workImage.argb
         val lut = ColorSpace.SRGB8_TO_LINEAR
 
         val wbR = wb.r
         val wbG = wb.g
         val wbB = wb.b
 
-        val aiControlsScaled = if (enable57 && aiRecipe != null && aiStrength >= 0.02f) {
-            aiRecipe.controls.scaledForStrength(aiStrength, includePerspective = config.applyAiPerspective)
-        } else {
-            GooglePhotosControls.ZERO
-        }
         val aiPopFoldedIntoPass1 = aiControlsScaled.pop > 0 && clarityStage.isEnabled && isOn57("T5") && width >= 4 && height >= 4
         val effectiveClarityStrength = lookParams.clarityStrength +
             if (aiPopFoldedIntoPass1) (aiControlsScaled.pop / 100f) * 0.42f else 0f
 
         val useClarity = clarityStage.isEnabled && isOn57("T5") && effectiveClarityStrength > 1e-4f && width >= 4 && height >= 4
-        val dstArgb = if (inPlace) srcArgb else IntArray(n)
+        val dstArgb = if (inPlace || workImage !== image) srcArgb else IntArray(n)
 
         var appliedSpotlight: SpotlightSpec? = null
         var compiledSpotlight: HumanDarkroom.CompiledSpotlight? = null
@@ -309,11 +413,6 @@ internal object DaylightPipeline {
         var applied57Ops = Applied57Ops()
         var compiled57Optical: RulesCatalog57.CompiledRules57Optical? = null
         var appliedDof: DepthOfFieldSpec? = null
-        var appliedHorizonDeg = 0f
-        var totalKeystoneV = 0
-        var totalKeystoneH = 0
-        var appliedCropMeta: CropRect? = null
-        var suggestedCropMeta: CropRect? = null
 
         if (enable57) {
             if (aiRecipe != null && aiRecipe.spotlight.enabled && config.applyAiSpotlight && aiStrength >= 0.02f) {
@@ -541,71 +640,18 @@ internal object DaylightPipeline {
             }
         }
 
-        // Stage 8 (M6 / C1): Micro-Horizon Auto-Level (preserving aspect ratio)
-        if (config.autoLevelHorizon && isOn57("C1") && horizonStage.isEnabled) {
-            if (horizonStage === HorizonLeveler) {
-                if (shouldAutoLevelHorizon) {
-                    outImage = HorizonLeveler.rotateAndInscribedCrop(outImage, detectedHorizonDeg)
-                    appliedHorizonDeg = -detectedHorizonDeg
-                }
-            } else {
-                val hRes = horizonStage.autoLevel(outImage)
-                outImage = hRes.image
-                detectedHorizonDeg = hRes.detectedAngleDeg
-                appliedHorizonDeg = hRes.appliedAngleDeg
-            }
-        }
-
-        // Stage 9 (C2) & AI Controls Delta
-        if (enable57 && isOn57("C2") && detectedKeystone.verticalKeystone != 0 && aiControlsScaled.verticalKeystone == 0) {
-            val allowAutoKeystone = aiRecipe == null || config.applyAiPerspective
-            if (allowAutoKeystone) {
-                outImage = HumanDarkroom.applyPerspective(outImage, detectedKeystone.verticalKeystone, 0)
-                totalKeystoneV += detectedKeystone.verticalKeystone
-            }
-        }
-
-        val remainingAiControls = if (aiPopFoldedIntoPass1) aiControlsScaled.copy(pop = 0) else aiControlsScaled
+        // Apply remaining non-geometry AI creative controls delta (straighten/perspective/crop already committed in Stage 1)
+        val remainingAiControls = aiControlsScaled.copy(
+            pop = if (aiPopFoldedIntoPass1) 0 else aiControlsScaled.pop,
+            straightenDeg = if (didPreAiStraighten) 0f else aiControlsScaled.straightenDeg,
+            verticalKeystone = if (didPreAiPerspective) 0 else aiControlsScaled.verticalKeystone,
+            horizontalKeystone = if (didPreAiPerspective) 0 else aiControlsScaled.horizontalKeystone,
+        )
         if (!remainingAiControls.isZero()) {
             outImage = GooglePhotosAdjuster.applyDelta(outImage, remainingAiControls, inPlace = true)
             totalKeystoneV += remainingAiControls.verticalKeystone
             totalKeystoneH += remainingAiControls.horizontalKeystone
             appliedHorizonDeg += remainingAiControls.straightenDeg
-        }
-
-        val retainedAfterGeo = (outImage.width.toFloat() * outImage.height.toFloat()) / maxOf(1f, n.toFloat())
-
-        // Stage 12 (C3/C4/C5/C8/C12): Non-Generative Framing Crop
-        // Never crop silently without consent in offline mode — always emit optional suggestedCrop!
-        if (enable57) {
-            if (aiRecipe != null && aiRecipe.crop.enabled && config.applyAiCrop) {
-                val safeCrop = RulesCatalog57.applyC8SafetyGuard(aiRecipe.crop, signals57, rule57)
-                val (croppedImg, appliedRect) = HumanDarkroom.cropRgbImage(outImage, safeCrop)
-                if (appliedRect.enabled) {
-                    outImage = croppedImg
-                    appliedCropMeta = appliedRect
-                }
-            } else if (aiRecipe == null && signals57 != null) {
-                val autoCrop = RulesCatalog57.computeAutoCompositionCrop(
-                    stats = stats,
-                    horizonEst = horizonEst,
-                    width = outImage.width,
-                    height = outImage.height,
-                    signals = signals57,
-                    rule57 = rule57,
-                    priorRetainedAreaFrac = retainedAfterGeo,
-                )
-                if (autoCrop.enabled) {
-                    suggestedCropMeta = autoCrop.copy(source = "suggested")
-                    if (config.applyAutoCompositionCrop) {
-                        val (croppedImg, appliedRect) = HumanDarkroom.cropRgbImage(outImage, autoCrop)
-                        if (appliedRect.enabled) {
-                            outImage = croppedImg
-                            appliedCropMeta = appliedRect
-                        }
-                    }
-                }
-            }
         }
 
         val uniforms = DaylightEngine.buildUniforms(

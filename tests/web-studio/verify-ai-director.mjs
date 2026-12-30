@@ -506,7 +506,7 @@ import {
         imageHeight: 64,
         fetchImpl: mock401,
       }),
-    /up to 1 minute to activate/
+    /wait ~1 minute/i
   );
   console.log("PASS 9: 401 error appends 1-minute AI Studio auth-key activation tip");
 }
