@@ -122,6 +122,7 @@
     <string name="review_edit_in_photos">Edit in Photos</string>
     <string name="review_view_in_photos">Open in Photos</string>
     <string name="cd_compare_divider">Compare before and after</string>
+    <string name="cd_compare_toggle">Toggle before and after slider</string>
     <string name="cd_back">Back to camera</string>
     <string name="cd_share">Share photo</string>
     <string name="cd_delete">Delete photo</string>

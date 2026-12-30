@@ -274,43 +274,7 @@ fun Rules57Sheet(
 
             // 2. State-driven AI control row (NO "AI key", NO duplicate re-run button once applied!)
             val isAiActive = report?.usedAiDarkroom == true
-            if (isAiActive) {
-                item(key = "ai_strength_card") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(DaylightPalette.DarkroomElevated)
-                            .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(14.dp))
-                            .padding(horizontal = 14.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.review_ai_strength),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = DaylightPalette.MutedWhite,
-                        )
-                        Slider(
-                            value = aiStrength,
-                            onValueChange = onAiStrengthChange,
-                            valueRange = 0f..1f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = DaylightPalette.WarmGold,
-                                activeTrackColor = DaylightPalette.WarmGold,
-                                inactiveTrackColor = DaylightPalette.HairlineWhite,
-                            ),
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = "${(aiStrength * 100f).roundToInt()}%",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = DaylightPalette.WarmGold,
-                        )
-                    }
-                }
-            } else if (hasCachedAi) {
+            if (!isAiActive && hasCachedAi) {
                 item(key = "ai_view_cached") {
                     Box(
                         modifier = Modifier

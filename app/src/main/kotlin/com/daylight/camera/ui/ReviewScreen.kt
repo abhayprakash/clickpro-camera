@@ -213,6 +213,11 @@ fun ReviewScreen(
     var reviewBannerRes by remember { mutableStateOf<Int?>(null) }
 
     var isPeekingOriginal by remember { mutableStateOf(false) }
+    var compareWipeActive by remember(photoUri) { mutableStateOf(false) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    var wipeFraction by remember(photoUri) { mutableFloatStateOf(BeforeAfterWipeMath.CENTER_FRACTION) }
+    var rawDragFraction by remember(photoUri) { mutableFloatStateOf(BeforeAfterWipeMath.CENTER_FRACTION) }
+    var isDraggingWipe by remember { mutableStateOf(false) }
 
     LaunchedEffect(reviewBannerRes) {
         if (reviewBannerRes != null) {
@@ -263,8 +268,14 @@ fun ReviewScreen(
 
     val isBusy = isReprocessing || isImportingPhoto || isCreatingShareCard
 
+    val effectiveFraction by animateFloatAsState(
+        targetValue = if (isPeekingOriginal) 1f else wipeFraction,
+        animationSpec = tween(durationMillis = if (isDraggingWipe) 0 else 110),
+        label = "wipeFraction",
+    )
+
     val originalPeekAlpha by animateFloatAsState(
-        targetValue = if (isPeekingOriginal && canCompare) 1f else 0f,
+        targetValue = if (isPeekingOriginal && canCompare && !compareWipeActive) 1f else 0f,
         animationSpec = tween(durationMillis = 80),
         label = "originalPeekAlpha",
     )
@@ -278,12 +289,14 @@ fun ReviewScreen(
     val compareCd = stringResource(R.string.cd_compare_divider)
     val showOrigLabel = stringResource(R.string.a11y_show_original)
     val showClickProLabel = stringResource(R.string.a11y_show_clickpro)
+    val centerSplitLabel = stringResource(R.string.a11y_center_split)
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(DaylightPalette.PureBlack)
-            .semantics { isTraversalGroup = true },
+            .semantics { isTraversalGroup = true }
+            .onSizeChanged { containerSize = it },
     ) {
         Box(
             modifier = Modifier
@@ -295,24 +308,42 @@ fun ReviewScreen(
                         role = Role.Button
                         customActions = listOf(
                             CustomAccessibilityAction(showOrigLabel) {
-                                isPeekingOriginal = true
+                                if (compareWipeActive) {
+                                    wipeFraction = BeforeAfterWipeMath.MAX_FRACTION
+                                    rawDragFraction = wipeFraction
+                                } else {
+                                    isPeekingOriginal = true
+                                }
                                 true
                             },
                             CustomAccessibilityAction(showClickProLabel) {
-                                isPeekingOriginal = false
+                                if (compareWipeActive) {
+                                    wipeFraction = BeforeAfterWipeMath.MIN_FRACTION
+                                    rawDragFraction = wipeFraction
+                                } else {
+                                    isPeekingOriginal = false
+                                }
+                                true
+                            },
+                            CustomAccessibilityAction(centerSplitLabel) {
+                                compareWipeActive = true
+                                wipeFraction = BeforeAfterWipeMath.CENTER_FRACTION
+                                rawDragFraction = wipeFraction
                                 true
                             },
                         )
                     }
                 }
-                .pointerInput(canCompare) {
+                .pointerInput(canCompare, compareWipeActive) {
                     if (!canCompare) return@pointerInput
                     detectTapGestures(
                         onPress = {
                             val holdJob = coroutineScope.launch {
-                                delay(120L)
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                isPeekingOriginal = true
+                                delay(if (compareWipeActive) BeforeAfterWipeMath.HOLD_TO_PEEK_DELAY_MS else 120L)
+                                if (!isDraggingWipe) {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    isPeekingOriginal = true
+                                }
                             }
                             tryAwaitRelease()
                             holdJob.cancel()
@@ -320,6 +351,33 @@ fun ReviewScreen(
                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                             }
                             isPeekingOriginal = false
+                        },
+                    )
+                }
+                .pointerInput(canCompare, compareWipeActive, containerSize.width) {
+                    if (!canCompare || !compareWipeActive || containerSize.width <= 0) return@pointerInput
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            isDraggingWipe = true
+                            isPeekingOriginal = false
+                            rawDragFraction = wipeFraction
+                        },
+                        onDragEnd = { isDraggingWipe = false },
+                        onDragCancel = { isDraggingWipe = false },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            val prevSnapped = BeforeAfterWipeMath.applyCenterSnap(rawDragFraction)
+                            val updatedRaw = BeforeAfterWipeMath.applyDrag(
+                                currentFraction = rawDragFraction,
+                                deltaPx = dragAmount,
+                                containerWidthPx = containerSize.width.toFloat(),
+                            )
+                            val nextSnapped = BeforeAfterWipeMath.applyCenterSnap(updatedRaw)
+                            if (BeforeAfterWipeMath.crossedCenter(prevSnapped, nextSnapped)) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            }
+                            rawDragFraction = updatedRaw
+                            wipeFraction = nextSnapped
                         },
                     )
                 },
@@ -335,36 +393,125 @@ fun ReviewScreen(
 
             if (canCompare) {
                 val orig = originalBitmap!!
-                Image(
-                    bitmap = orig.asImageBitmap(),
-                    contentDescription = stringResource(R.string.review_original),
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .alpha(originalPeekAlpha),
-                )
-
-                // Quiet floating "Original" pill visible ONLY while press-and-holding to peek
-                AnimatedVisibility(
-                    visible = isPeekingOriginal,
-                    enter = fadeIn(tween(80)),
-                    exit = fadeOut(tween(120)),
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .statusBarsPadding()
-                        .padding(top = 72.dp),
-                ) {
-                    Box(
+                if (compareWipeActive) {
+                    Image(
+                        bitmap = orig.asImageBitmap(),
+                        contentDescription = stringResource(R.string.review_original),
+                        contentScale = ContentScale.Fit,
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .background(DaylightPalette.PureBlack.copy(alpha = 0.60f))
-                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                            .fillMaxSize()
+                            .drawWithContent {
+                                val splitX = size.width * effectiveFraction
+                                clipRect(left = 0f, top = 0f, right = splitX, bottom = size.height) {
+                                    this@drawWithContent.drawContent()
+                                }
+                            },
+                    )
+
+                    if (!isPeekingOriginal && containerSize.width > 0 && containerSize.height > 0) {
+                        val splitX = containerSize.width * effectiveFraction
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val lineX = size.width * effectiveFraction
+                            val lineTop = 108.dp.toPx().coerceAtMost(size.height * 0.25f)
+                            val lineBottom = (size.height - 140.dp.toPx()).coerceAtLeast(size.height * 0.72f)
+                            drawLine(
+                                color = DaylightPalette.PureBlack.copy(alpha = 0.40f),
+                                start = Offset(lineX, lineTop),
+                                end = Offset(lineX, lineBottom),
+                                strokeWidth = 3.5.dp.toPx(),
+                            )
+                            drawLine(
+                                color = DaylightPalette.PureWhite.copy(alpha = 0.85f),
+                                start = Offset(lineX, lineTop),
+                                end = Offset(lineX, lineBottom),
+                                strokeWidth = 1.5.dp.toPx(),
+                            )
+                        }
+
+                        val handleSizePx = with(density) {
+                            DaylightLayoutSpec.REVIEW_WIPE_HANDLE_DP.dp.toPx()
+                        }
+                        Box(
+                            modifier = Modifier
+                                .offset {
+                                    IntOffset(
+                                        x = (splitX - handleSizePx / 2f).roundToInt(),
+                                        y = ((containerSize.height - handleSizePx) / 2f).roundToInt(),
+                                    )
+                                }
+                                .size(DaylightLayoutSpec.REVIEW_WIPE_HANDLE_DP.dp)
+                                .clip(CircleShape)
+                                .background(DaylightPalette.ScrimDark)
+                                .border(
+                                    width = if (isDraggingWipe) 1.5.dp else 1.dp,
+                                    color = if (isDraggingWipe) DaylightPalette.WarmGold else DaylightPalette.PureWhite.copy(alpha = 0.78f),
+                                    shape = CircleShape,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            WipeChevronsGlyph(
+                                tint = if (isDraggingWipe) DaylightPalette.WarmGold else DaylightPalette.PureWhite,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(top = 72.dp, start = 20.dp, end = 20.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
+                        WipeSideTag(
                             text = stringResource(R.string.review_original),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = DaylightPalette.PureWhite,
+                            highlighted = isPeekingOriginal,
+                            modifier = Modifier.alpha(if (isPeekingOriginal || effectiveFraction > 0.18f) 0.92f else 0f),
                         )
+                        WipeSideTag(
+                            text = if (report?.usedAiDarkroom == true) {
+                                "${stringResource(R.string.review_clickpro)} · ${stringResource(R.string.mode_ai)}"
+                            } else {
+                                stringResource(R.string.review_clickpro)
+                            },
+                            highlighted = true,
+                            modifier = Modifier.alpha(if (!isPeekingOriginal && effectiveFraction < 0.82f) 0.92f else 0f),
+                        )
+                    }
+                } else {
+                    Image(
+                        bitmap = orig.asImageBitmap(),
+                        contentDescription = stringResource(R.string.review_original),
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .alpha(originalPeekAlpha),
+                    )
+
+                    // Quiet floating "Original" pill visible ONLY while press-and-holding to peek
+                    AnimatedVisibility(
+                        visible = isPeekingOriginal,
+                        enter = fadeIn(tween(80)),
+                        exit = fadeOut(tween(120)),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .statusBarsPadding()
+                            .padding(top = 72.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(DaylightPalette.PureBlack.copy(alpha = 0.60f))
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.review_original),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = DaylightPalette.PureWhite,
+                            )
+                        }
                     }
                 }
             }
@@ -441,6 +588,43 @@ fun ReviewScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (originalBitmap != null && originalBitmap?.isRecycled == false) {
+                    val compareToggleCd = stringResource(R.string.cd_compare_toggle)
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (compareWipeActive) DaylightPalette.RichGlassScrim
+                                else DaylightPalette.ScrimDark.copy(alpha = 0.72f),
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = if (compareWipeActive) DaylightPalette.WarmGold else DaylightPalette.HairlineWhite,
+                                shape = CircleShape,
+                            )
+                            .clickable(role = Role.Button, onClickLabel = compareToggleCd) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                compareWipeActive = !compareWipeActive
+                                isPeekingOriginal = false
+                                if (compareWipeActive) {
+                                    wipeFraction = BeforeAfterWipeMath.CENTER_FRACTION
+                                    rawDragFraction = BeforeAfterWipeMath.CENTER_FRACTION
+                                }
+                            }
+                            .semantics {
+                                contentDescription = compareToggleCd
+                                this.selected = compareWipeActive
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        WipeChevronsGlyph(
+                            tint = if (compareWipeActive) DaylightPalette.WarmGold else DaylightPalette.LookUnselectedWhite,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+
                 ReviewActionPill(
                     label = stringResource(R.string.review_top_import),
                     contentDescription = stringResource(R.string.review_import_photo),
@@ -771,6 +955,8 @@ fun ReviewScreen(
                             text = stringResource(R.string.review_share),
                             style = MaterialTheme.typography.labelLarge,
                             color = DaylightPalette.PureBlack,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
