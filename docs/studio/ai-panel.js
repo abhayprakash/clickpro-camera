@@ -1,5 +1,5 @@
 /**
- * ClickPro Optional AI Second Opinion Panel (Dynamically loaded ONLY in studio-ai/)
+ * ClickPro Optional AI Enhance Panel (Dynamically loaded ONLY in studio-ai/)
  * - Tab-scoped sessionStorage by default + opt-in "Remember on this device" (localStorage)
  * - Auto-reads pasted key on Run AI + Enter submits + Show/Hide eye toggle
  * - AbortController with 25s timeout + Cancel button + cross-photo race protection
@@ -374,7 +374,7 @@ export function initAiPanel(ctx) {
       };
     }
     state.aiRecipe = recipe;
-    state.aiMetaBaseLabel = metaLabel || "AI Second Opinion";
+    state.aiMetaBaseLabel = metaLabel || "AI Enhance";
     state.aiStrength = 1.0;
 
     state.look = recipe.look;
@@ -473,7 +473,7 @@ export function initAiPanel(ctx) {
       if (signal.aborted || state.activeItemId !== requestPhotoId) return;
 
       applyAiRecipeToState(recipe, `${recipe.model} · ${(recipe.aiElapsedMs / 1000).toFixed(1)}s`);
-      ctx.showToast("AI Second Opinion applied — 100% real optical pixels.");
+      ctx.showToast("AI Enhance applied — 100% real optical pixels.");
     } catch (err) {
       if (err?.name === "AbortError") {
         ctx.showToast("AI request canceled.");
@@ -489,7 +489,7 @@ export function initAiPanel(ctx) {
       state.aiBusy = false;
       runAiBtn.disabled = false;
       if (topAiDirectBtn) topAiDirectBtn.disabled = false;
-      runAiBtn.textContent = "✦ Ask AI Second Opinion (Gemini)";
+      runAiBtn.textContent = "✦ Enhance with AI";
       if (!ctx.isPreviewRendering()) {
         ctx.setProcessing(false);
       }
@@ -985,7 +985,7 @@ export function initAiPanel(ctx) {
     ctx.saveActiveItemState();
     ctx.renderFilmstrip();
     ctx.scheduleRender(0);
-    ctx.showToast("Reverted AI Second Opinion.");
+    ctx.showToast("Reverted AI Enhance.");
   });
 
   loadSavedSettings();
@@ -996,7 +996,7 @@ export function initAiPanel(ctx) {
     syncAiControlsFromState,
     updateMetaBadge(summary57) {
       if (state.aiRecipe && summary57) {
-        const base = state.aiMetaBaseLabel || "AI Second Opinion";
+        const base = state.aiMetaBaseLabel || "AI Enhance";
         aiMetaBadge.textContent = `${base} · ${summary57.appliedCount}/57 Rules · Polish ${summary57.gaspScore}`;
       }
     },

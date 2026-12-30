@@ -200,7 +200,7 @@ const server = http.createServer(async (req, res) => {
 
     if (spentUsd + PREFLIGHT_RESERVE_USD > MAX_SPEND_USD) {
       sendJson(res, 429, {
-        error: "Monthly AI budget reached. ClickPro continues to work offline with all 57 rules.",
+        error: "Monthly AI budget reached. ClickPro continues to work offline in True Color.",
         budgetExceeded: true,
       });
       return;
@@ -361,7 +361,7 @@ const server = http.createServer(async (req, res) => {
         }
         if (upstream.status === 402) {
           sendJson(res, 402, {
-            error: "AI Second Opinion is temporarily unavailable. ClickPro continues to work offline with all 57 rules.",
+            error: "AI Enhance needs billing credits to run right now. ClickPro continues to work offline in True Color.",
             creditsDepleted: true,
           });
           return;
@@ -419,7 +419,7 @@ const server = http.createServer(async (req, res) => {
 
     if (spentUsd + PREFLIGHT_RESERVE_USD > MAX_SPEND_USD) {
       sendJson(res, 429, {
-        error: "Monthly AI budget reached. ClickPro continues to work offline with all 57 rules.",
+        error: "Monthly AI budget reached. ClickPro continues to work offline in True Color.",
         budgetExceeded: true,
       });
       return;

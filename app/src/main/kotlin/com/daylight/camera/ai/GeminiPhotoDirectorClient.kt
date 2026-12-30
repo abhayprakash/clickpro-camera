@@ -118,7 +118,7 @@ class GeminiPhotoDirectorClient(
         } catch (e: AiDirectorException) {
             throw e
         } catch (e: Exception) {
-            throw AiDirectorException("AI connection unavailable. Saved with all 57 rules.", cause = e)
+            throw AiDirectorException("AI connection unavailable. Saved in True Color.", cause = e)
         } finally {
             conn.disconnect()
         }
@@ -139,14 +139,14 @@ class GeminiPhotoDirectorClient(
             if (statusCode == 400 && (responseBody.contains("API_KEY_INVALID", ignoreCase = true) ||
                     responseBody.contains("API key not valid", ignoreCase = true))
             ) {
-                return "Invalid Gemini API key$detailSuffix. Create a new key in AI Studio — saved with all 57 rules."
+                return "Invalid Gemini API key$detailSuffix. Create a new key in AI Studio — saved in True Color."
             }
             return when (statusCode) {
                 401, 403 -> "Gemini key rejected ($statusCode)$detailSuffix. Create a fresh Authorization key in AI Studio (older unrestricted keys are blocked) and wait ~1 minute."
-                402 -> "AI Second Opinion is temporarily unavailable. Your photo is safely saved with all 57 rules."
-                429 -> "AI is taking a short break. Try again shortly — your photo is safely saved with all 57 rules."
+                402 -> "AI Enhance needs billing credits to run right now. Your photo is safely saved in True Color."
+                429 -> "AI Enhance is taking a short break. Try again shortly — your photo is safely saved in True Color."
                 404 -> "Selected Gemini model unavailable on this key$detailSuffix. Try Gemini Helium."
-                else -> "AI Second Opinion couldn't run ($statusCode). Your photo is safely saved with all 57 rules."
+                else -> "AI Enhance couldn't run ($statusCode). Your photo is safely saved in True Color."
             }
         }
     }

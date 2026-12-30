@@ -98,8 +98,10 @@ class Rules57AndAiToggleTest {
     @Test
     fun `Gemini client HTTP error mapper surfaces helpful 1-minute key activation and fallback advice`() {
         assertTrue(GeminiPhotoDirectorClient.mapHttpError(401, "").contains("1 minute"))
-        assertTrue(GeminiPhotoDirectorClient.mapHttpError(429, "").contains("57 rules"))
-        assertTrue(GeminiPhotoDirectorClient.mapHttpError(500, "").contains("57 rules"))
+        assertTrue(GeminiPhotoDirectorClient.mapHttpError(402, "").contains("billing credits"))
+        assertTrue(GeminiPhotoDirectorClient.mapHttpError(402, "").contains("True Color"))
+        assertTrue(GeminiPhotoDirectorClient.mapHttpError(429, "").contains("True Color"))
+        assertTrue(GeminiPhotoDirectorClient.mapHttpError(500, "").contains("True Color"))
     }
 
     @Test

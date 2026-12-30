@@ -2,7 +2,7 @@
  * ClickPro Unified Web Algorithm Studio Controller (v1.5.0)
  * Powers BOTH:
  *   - /studio-rules/ (data-studio-mode="rules"): 100% offline zero-AI tester (zero AI imports, zero storage, zero network)
- *   - /studio-ai/    (data-studio-mode="ai"):    offline True Color + optional ✦ AI Second Opinion (dynamically imported)
+ *   - /studio-ai/    (data-studio-mode="ai"):    offline True Color + optional ✦ AI Enhance (dynamically imported)
  */
 import {
   DEFAULT_RULE_57_MAP,
@@ -1803,7 +1803,7 @@ exportCompareBtn.addEventListener("click", async () => {
     ctx.fillText("Original", pad, pad + 20);
     ctx.fillStyle = "#e9c46a";
     const label = state.aiRecipe
-      ? `ClickPro AI Second Opinion (${state.look.replace("_", " ")})`
+      ? `ClickPro AI Enhance (${state.look.replace("_", " ")})`
       : `ClickPro True Color (${state.look.replace("_", " ")})`;
     ctx.fillText(label, pad + oDrawW + gap, pad + 20);
 

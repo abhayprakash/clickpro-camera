@@ -43,12 +43,12 @@
     <string name="workflow_auto">Auto</string>
     <string name="workflow_photos">Photos</string>
 
-    <!-- Quiet Optional AI Second Opinion (strictly in Review, never on viewfinder) -->
+    <!-- Quiet Optional AI Enhance (strictly in Review, never on viewfinder) -->
     <string name="mode_rules_57">True Color</string>
     <string name="mode_ai">AI</string>
-    <string name="cd_mode_toggle">Switch between True Color and optional AI</string>
-    <string name="ai_setup_title">AI Second Opinion</string>
-    <string name="ai_setup_subtitle">Add your own free Google AI Studio key for an optional Gemini second opinion. ClickPro always enhances every photo offline with zero key.</string>
+    <string name="cd_mode_toggle">Switch between True Color and AI Enhance</string>
+    <string name="ai_setup_title">AI Enhance</string>
+    <string name="ai_setup_subtitle">Enhance photos with optional AI — ClickPro always saves every photo sharp and bright in True Color offline.</string>
     <string name="ai_free_note">Free in Google AI Studio · No credit card</string>
     <string name="ai_byok_title">Your free Gemini key (optional)</string>
     <string name="ai_key_label">Gemini key (stored encrypted on this phone)</string>
@@ -60,7 +60,7 @@
     <string name="ai_save_key">Save &amp; enable AI</string>
     <string name="ai_clear_key">Clear key</string>
     <string name="ai_use_rules_offline">Stay offline</string>
-    <string name="review_ai_second_opinion">Second Opinion</string>
+    <string name="review_ai_second_opinion">Enhance</string>
     <string name="review_what_we_did">What we did</string>
     <string name="review_on_device_caption">On this phone · nothing uploaded</string>
     <string name="review_already_saved_caption">Already saved to Photos · On this phone</string>
@@ -70,15 +70,15 @@
     <string name="review_top_photos">Photos</string>
     <string name="review_all_57_checks">All 57 checks</string>
     <string name="review_57_rules_title">What we did</string>
-    <string name="review_ai_plan_title">Second opinion plan</string>
+    <string name="review_ai_plan_title">AI Enhance plan</string>
     <string name="review_ai_strength">Strength</string>
-    <string name="review_ai_run_live">Run AI Second Opinion</string>
+    <string name="review_ai_run_live">Enhance with AI</string>
     <string name="review_ai_add_key">Add free Gemini key</string>
     <string name="review_ai_setup_btn">AI key</string>
     <string name="review_mode_true_color">True Color</string>
-    <string name="review_ai_cached_caption">AI applied · cached</string>
-    <string name="review_ai_view_cached">View AI Edit</string>
-    <string name="review_ai_apply_once">Apply AI Edit</string>
+    <string name="review_ai_cached_caption">Enhanced with AI</string>
+    <string name="review_ai_view_cached">View Enhance</string>
+    <string name="review_ai_apply_once">Enhance</string>
     <string name="review_all_57_on">Reset checks</string>
     <string name="review_apply_rules">Apply &amp; Save</string>
     <string name="review_reprocessing">Applying…</string>
@@ -88,8 +88,8 @@
     <string name="review_save_original">Save original</string>
     <string name="review_saving_original">Saving original…</string>
     <string name="cd_recent_shot">Recent photo</string>
-    <string name="status_ai_key_saved">AI Second Opinion ready on this phone</string>
-    <string name="status_ai_applied">Saved with AI</string>
+    <string name="status_ai_key_saved">AI Enhance ready on this phone</string>
+    <string name="status_ai_applied">Enhanced &amp; saved with AI</string>
     <string name="status_rules_applied">Saved in True Color</string>
     <string name="status_original_saved">Original saved to ClickPro Originals</string>
 
