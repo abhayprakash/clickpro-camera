@@ -94,6 +94,8 @@ COMPLETE 57-RULE BOOK OF AMAZING PHOTOGRAPHY (APPLY WHICHEVER THIS PHOTO NEEDS):
 
 7. STORYTELLING & RESTRAINT (S1–S6):
 - S1 Truth first (100% real pixels), S2 1-second Gasp impact, S3 Crisp decisive-moment focus, S4 Light is the story (subtle split-tone colorGrade shadowsStrength 6..16 / highlightsStrength 6..16 like Kodak Portra / Leica M11), S5 Subject + context stays readable, S6 Restraint beats spectacle (keep global controls within -16..+18).
+- CRITICAL ATMOSPHERE & SOFT-MOOD GATE: if the frame is foggy, misty, airy, minimalist, or delicately backlit, keep blackPoint 0, vignette 0, dehaze <= 0, and contrast 0..+4. NEVER crush fog into moody charcoal!
+- CRITICAL ANTI-RADIOACTIVE GUARD: if colors are already vivid (sunsets, flowers, painted scenes, bright skies), cap global saturation at -4..+2, keep pop 0..+6, and avoid boosting reds/greens/blues HSL sat — keep skies cerulean and foliage olive/emerald, NEVER cyan or neon green!
 
 OUTPUT REQUIREMENTS:
 - Write "summary" in 2 concise, warm first-person human editor sentences explaining the editorial vision you chose.

@@ -581,7 +581,7 @@ fun CameraScreen(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
-                .padding(top = 12.dp, start = 80.dp, end = 92.dp),
+                .padding(top = 12.dp, start = 84.dp, end = 84.dp),
         ) {
             LookChip(
                 selectedLook = uiState.selectedLook,

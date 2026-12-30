@@ -226,7 +226,11 @@ const server = http.createServer(async (req, res) => {
       generationConfig: {
         ...(payload.generationConfig || {}),
         responseMimeType: "application/json",
-        maxOutputTokens: Math.min(Math.max(Number(payload?.generationConfig?.maxOutputTokens || 3072), 2048), 4096),
+        maxOutputTokens: (() => {
+          const reqMax = Number(payload?.generationConfig?.maxOutputTokens);
+          const safe = Number.isFinite(reqMax) ? reqMax : 3072;
+          return Math.min(Math.max(safe, 2048), 4096);
+        })(),
         thinkingConfig: { thinkingLevel: "MINIMAL" },
       },
     };

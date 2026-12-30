@@ -294,15 +294,8 @@ fun GooglePhotosAdjustSheet(
                 val displayVal = state.displayedValue(control)
                 val autoVal = state.autoValue(control)
                 val isModified = abs(state.deltaValue(control)) > 0.5f
-                val humanLabel = when (control) {
-                    AdjustControlId.BRIGHTNESS -> "Light"
-                    AdjustControlId.WARMTH -> "Warmth"
-                    AdjustControlId.POP -> "Pop"
-                    else -> stringResource(control.labelRes)
-                }
-
                 AdjustSliderRow(
-                    label = humanLabel,
+                    label = stringResource(control.labelRes),
                     value = displayVal,
                     autoValue = autoVal,
                     minValue = control.minValue,

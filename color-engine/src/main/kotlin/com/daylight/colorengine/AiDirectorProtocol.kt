@@ -91,6 +91,12 @@ CRITICAL ANTI-STACKING RULE:
 Global brightness + spotlight subjectLift + radial face exposure ALL STACK on a portrait face!
 On well-lit portraits, keep global brightness 0..+4, spotlight subjectLift 0..+6, face radial exposure +4..+8 with highlights -10..-16 so sunlit cheeks NEVER blow out.
 
+CRITICAL ATMOSPHERE & SOFT-MOOD GATE (FOG / MIST / MINIMAL / OVERCAST):
+If the frame is intentionally foggy, misty, airy, minimalist, or delicately backlit, preserve its softness — keep blackPoint 0, vignette 0, dehaze <= 0, and contrast 0..+4. NEVER crush blacks into moody charcoal or slap a dark vignette onto serene fog or negative space.
+
+CRITICAL ANTI-RADIOACTIVE / ALREADY-VIVID GUARD:
+If colors are already rich or vivid (e.g., sunsets, bright flowers, painted walls, neon, Golden Gate skies), cap global saturation at -4..+2, keep pop 0..+6, and avoid boosting reds/greens/blues HSL sat so skies stay cerulean and foliage stays olive/emerald — NEVER cyan or neon green.
+
 Return ONLY valid JSON matching this exact structure (no markdown fences):
 {
   "look": "TRUE_BRIGHT" | "GOLDEN" | "CRISP",

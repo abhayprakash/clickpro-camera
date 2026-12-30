@@ -131,7 +131,7 @@
     <string name="adjust_tab_lighting">Lighting</string>
     <string name="adjust_tab_color">Color</string>
     <string name="adjust_tab_detail">Detail</string>
-    <string name="adjust_brightness">Brightness</string>
+    <string name="adjust_brightness">Light</string>
     <string name="adjust_contrast">Contrast</string>
     <string name="adjust_black_point">Black point</string>
     <string name="adjust_white_point">White point</string>
