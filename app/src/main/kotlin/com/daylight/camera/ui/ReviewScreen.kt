@@ -673,7 +673,7 @@ fun ReviewScreen(
                     )
                     Box(
                         modifier = Modifier
-                            .heightIn(min = 44.dp)
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .background(DaylightPalette.WarmGold)
                             .clickable(role = Role.Button) {

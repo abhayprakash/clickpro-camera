@@ -3001,10 +3001,10 @@ export function applyRules57OpticalPassRgba(
   const deepSkinFace = signals.faceMedianL < 0.56;
   const eyeY = signals.eyeLineY > 0 ? signals.eyeLineY : subCy;
 
-  const edgeTopOn = doC7Edge && blobs.top > 0.04;
-  const edgeBotOn = doC7Edge && blobs.bottom > 0.04;
-  const edgeLeftOn = doC7Edge && blobs.left > 0.04;
-  const edgeRightOn = doC7Edge && blobs.right > 0.04;
+  const edgeTopOn = doC7Edge && blobs.top > 0.10;
+  const edgeBotOn = doC7Edge && blobs.bottom > 0.10;
+  const edgeLeftOn = doC7Edge && blobs.left > 0.10;
+  const edgeRightOn = doC7Edge && blobs.right > 0.10;
 
   const dst = inPlace ? rgba : new Uint8ClampedArray(rgba.length);
   const invW = 1.0 / width;
@@ -4136,7 +4136,7 @@ export function processRgba(rgba, width, height, options = {}) {
       id: "C7",
       category: "Composition",
       label: "Edge patrol bright-blob burn",
-      detail: `−0.18 EV outer edge`,
+      detail: `Gentle edge balance`,
       strength: 0.58,
     });
   }

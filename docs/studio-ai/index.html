@@ -212,20 +212,20 @@
         <div class="ai-banner">
           <div class="ai-banner-title">Optional AI Second Opinion · 100% Real Pixels</div>
           <p class="ai-banner-copy">
-            Only when you click below, ClickPro sends a compressed EXIF-stripped preview JPEG (~45 KB) directly to Google Gemini to propose local light masks, 8-band HSL, split-tone, and framing — executed mathematically on your real optical pixels.
+            Only when you click below, ClickPro sends a small preview without location data directly to Google Gemini to suggest lighting, color, and framing edits on your real photo.
           </p>
         </div>
 
         <div class="panel-group ai-card">
           <div class="group-head-row">
-            <span class="group-title">Gemini API Key (BYOK)</span>
+            <span class="group-title">Your Free Gemini Key</span>
             <span id="keyStatusBadge" class="key-badge">No key</span>
           </div>
 
           <div id="apiKeyEditor" class="key-editor">
-            <label class="field-label" for="geminiKeyInput">Google AI Studio API Key</label>
+            <label class="field-label" for="geminiKeyInput">Google AI Studio Key</label>
             <div class="key-row">
-              <input id="geminiKeyInput" type="password" class="text-input" placeholder="Paste AIza… key" autocomplete="off" spellcheck="false" />
+              <input id="geminiKeyInput" type="password" class="text-input" placeholder="Paste your Gemini key" autocomplete="off" spellcheck="false" />
               <button id="toggleKeyVisBtn" class="icon-btn" type="button" aria-pressed="false" aria-label="Show API key" title="Show API key">
                 <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
@@ -239,7 +239,7 @@
               <input id="rememberKeyChk" type="checkbox" />
               <span>Remember key on this device</span>
             </label>
-            <p class="storage-hint">Unchecked by default: kept only in this browser tab (sessionStorage). New keys in Google AI Studio use Authorization keys and can take ~1 min to activate; older unrestricted keys are rejected.</p>
+            <p class="storage-hint">Stays only in this browser tab until you close it. New Google AI Studio keys can take ~1 minute to activate.</p>
 
             <label class="field-label" for="geminiModelSelect">Vision Model</label>
             <select id="geminiModelSelect" class="select-input"></select>

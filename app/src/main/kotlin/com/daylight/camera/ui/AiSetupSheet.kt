@@ -56,11 +56,7 @@ import com.daylight.colorengine.AiDirectorProtocol
 import com.daylight.colorengine.ProcessingMode
 
 /**
- * Calm, welcoming optional AI Second Opinion sheet:
- * - Zero brick wall: prominently offers 1-tap "Try Offline Preview" with zero key needed.
- * - Optional free Google AI Studio BYOK with 1-tap Paste from clipboard, Show/Hide eye toggle,
- *   plain "Free in Google AI Studio · No credit card" reassurance, and paid models tucked behind
- *   a collapsed "Advanced model" drawer.
+ * Calm, optional AI Second Opinion setup sheet (free Google AI Studio key).
  */
 @Composable
 fun AiSetupSheet(
@@ -70,7 +66,6 @@ fun AiSetupSheet(
     onClearKey: () -> Unit,
     onUseRulesOffline: () -> Unit,
     onDismiss: () -> Unit,
-    onTryOfflinePreview: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -301,7 +296,7 @@ fun AiSetupSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 44.dp)
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(role = Role.Button) { showAdvancedModels = !showAdvancedModels }
                     .padding(horizontal = 4.dp),
@@ -368,7 +363,7 @@ fun AiSetupSheet(
                         .weight(1f)
                         .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(999.dp))
-                        .background(if (onTryOfflinePreview == null) DaylightPalette.WarmGold else DaylightPalette.PureWhite)
+                        .background(DaylightPalette.WarmGold)
                         .clickable(role = Role.Button) {
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                             val trimmed = apiKeyText.trim()

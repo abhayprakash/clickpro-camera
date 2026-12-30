@@ -425,7 +425,10 @@ fun CameraScreen(
 
         GuidanceOverlay(
             guidance = guidanceOutput,
-            suppressCueForError = uiState.errorMessageRes != null || uiState.statusMessageRes != null || zoomPillVisible,
+            suppressCueForError = uiState.errorMessageRes != null ||
+                uiState.statusMessageRes != null ||
+                !uiState.statusMessageText.isNullOrBlank() ||
+                zoomPillVisible,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -598,16 +601,24 @@ fun CameraScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp),
             ) {
-                LastPhotoThumbnail(
-                    thumbnail = uiState.lastThumbnail,
-                    isProcessing = uiState.pendingCaptures > 0 || uiState.isImportingPhoto,
-                    onOpenReview = viewModel::onOpenReview,
-                    onPickExternalPhoto = {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        onPickExternalPhoto()
-                    },
-                    modifier = Modifier.align(Alignment.CenterStart),
-                )
+                if (uiState.lastThumbnail != null && !uiState.lastThumbnail!!.isRecycled) {
+                    LastPhotoThumbnail(
+                        thumbnail = uiState.lastThumbnail,
+                        isProcessing = uiState.pendingCaptures > 0 || uiState.isImportingPhoto,
+                        onOpenReview = viewModel::onOpenReview,
+                        onPickExternalPhoto = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            onPickExternalPhoto()
+                        },
+                        modifier = Modifier.align(Alignment.CenterStart),
+                    )
+                } else {
+                    Spacer(
+                        modifier = Modifier
+                            .size(DaylightLayoutSpec.THUMBNAIL_DP.dp)
+                            .align(Alignment.CenterStart),
+                    )
+                }
 
                 TactileShutterButton(
                     onPressChanged = { pressed -> isShutterPressed = pressed },

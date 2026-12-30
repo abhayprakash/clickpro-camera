@@ -403,7 +403,7 @@ fun Rules57Sheet(
                         if (disabledRules57.isNotEmpty()) {
                             Box(
                                 modifier = Modifier
-                                    .heightIn(min = 44.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(999.dp))
                                     .clickable(role = Role.Button) {
                                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)

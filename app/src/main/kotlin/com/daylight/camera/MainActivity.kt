@@ -309,7 +309,6 @@ class MainActivity : ComponentActivity() {
                                 cameraViewModel.onSelectProcessingMode(ProcessingMode.RULES_57)
                                 cameraViewModel.onCloseAiSetup()
                             },
-                            onTryOfflinePreview = null,
                             onDismiss = cameraViewModel::onCloseAiSetup,
                         )
                     }
