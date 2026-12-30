@@ -72,6 +72,9 @@ fun Rules57Sheet(
     onOpenAiSetup: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    hasOriginalAvailable: Boolean = false,
+    isSavingOriginal: Boolean = false,
+    onSaveOriginal: () -> Unit = {},
 ) {
     val view = LocalView.current
     var selectedCategory by remember { mutableStateOf("ALL") }
@@ -386,28 +389,58 @@ fun Rules57Sheet(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Apply & Save button to re-render full-res with toggled 57 rules / AI strength
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(999.dp))
-                .background(if (processingMode == ProcessingMode.AI_DARKROOM) DaylightPalette.WarmGold else DaylightPalette.PureWhite)
-                .clickable(enabled = !isReprocessing, role = Role.Button) {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    if (processingMode == ProcessingMode.AI_DARKROOM) {
-                        if (hasApiKey) onRunAiLive() else onOpenAiSetup()
-                    } else {
-                        onRunRules57()
-                    }
-                }
-                .padding(vertical = 11.dp),
-            contentAlignment = Alignment.Center,
+        // Bottom footer: quiet on-demand "Save original" (when available) + "Apply & Save"
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = if (isReprocessing) stringResource(R.string.review_reprocessing) else stringResource(R.string.review_apply_rules),
-                style = MaterialTheme.typography.labelLarge,
-                color = DaylightPalette.PureBlack,
-            )
+            if (hasOriginalAvailable) {
+                Box(
+                    modifier = Modifier
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(DaylightPalette.DarkroomElevated)
+                        .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
+                        .clickable(enabled = !isSavingOriginal && !isReprocessing, role = Role.Button) {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            onSaveOriginal()
+                        }
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (isSavingOriginal) R.string.review_saving_original else R.string.review_save_original,
+                        ),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = DaylightPalette.SoftWhite,
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (processingMode == ProcessingMode.AI_DARKROOM) DaylightPalette.WarmGold else DaylightPalette.PureWhite)
+                    .clickable(enabled = !isReprocessing, role = Role.Button) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        if (processingMode == ProcessingMode.AI_DARKROOM) {
+                            if (hasApiKey) onRunAiLive() else onOpenAiSetup()
+                        } else {
+                            onRunRules57()
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (isReprocessing) stringResource(R.string.review_reprocessing) else stringResource(R.string.review_apply_rules),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = DaylightPalette.PureBlack,
+                )
+            }
         }
     }
 }

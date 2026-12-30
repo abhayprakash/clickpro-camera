@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.camera.core.CameraSelector
 import com.daylight.camera.camera.CameraControlsMath
+import com.daylight.camera.capture.RecentShotRecord
 import com.daylight.camera.data.AiPreferencesCodec
 import com.daylight.camera.data.CaptureWorkflow
 import com.daylight.camera.data.SaveFolder
@@ -47,6 +48,10 @@ data class CameraUiState(
     val saveFolder: SaveFolder = SaveFolder.DCIM_CAMERA,
     val pendingCaptures: Int = 0,
     val shutterFlashToken: Long = 0L,
+    val recentShots: List<RecentShotRecord> = emptyList(),
+    val selectedShotId: String? = null,
+    val photoRevision: Long = 0L,
+    val isSavingOriginal: Boolean = false,
     val lastPhotoUri: Uri? = null,
     val lastThumbnail: Bitmap? = null,
     val lastReport: RuleReport? = null,
@@ -60,6 +65,8 @@ data class CameraUiState(
     val statusMessageRes: Int? = null,
     val statusMessageText: String? = null,
 ) {
+    val activeShot: RecentShotRecord?
+        get() = recentShots.firstOrNull { it.id == selectedShotId } ?: recentShots.firstOrNull()
     val hasGeminiApiKey: Boolean get() = geminiApiKey.isNotBlank()
 
     fun toEngineConfig(): DaylightConfig = DaylightConfig(
@@ -300,6 +307,122 @@ object CameraStateReducer {
         return state.copy(
             isImportingPhoto = false,
             errorMessageRes = errorMessageRes,
+        )
+    }
+
+    /**
+     * Hydrates the persisted Recent filmstrip (on cold start or after silent external-delete sync).
+     * Preserves the currently selected shot if it still exists; otherwise selects the newest shot
+     * (or clears active photo & closes Review if 0 shots remain).
+     */
+    fun hydrateRecentShots(
+        state: CameraUiState,
+        shots: List<RecentShotRecord>,
+    ): CameraUiState {
+        if (shots.isEmpty()) {
+            return state.copy(
+                recentShots = emptyList(),
+                selectedShotId = null,
+                photoRevision = 0L,
+                lastPhotoUri = null,
+                lastThumbnail = null,
+                lastReport = null,
+                lastAiRecipe = null,
+                lastAutoControls = GooglePhotosControls.ZERO,
+                lastOriginalSidecarPath = null,
+                lastReportSidecarPath = null,
+                isReviewOpen = false,
+            )
+        }
+        val active = shots.firstOrNull { it.id == state.selectedShotId } ?: shots.first()
+        return state.copy(
+            recentShots = shots,
+            selectedShotId = active.id,
+            photoRevision = active.revision,
+            lastOriginalSidecarPath = active.originalSidecarPath,
+            lastReportSidecarPath = active.reportSidecarPath,
+        )
+    }
+
+    /**
+     * Inserts a new shot or updates an existing shot in-place (by `id` or `contentUri`) without
+     * creating duplicates, keeping newest-first order and bumping `photoRevision` cleanly.
+     */
+    fun upsertRecentShot(
+        state: CameraUiState,
+        record: RecentShotRecord,
+        selectRecord: Boolean = true,
+    ): CameraUiState {
+        val mutable = state.recentShots.toMutableList()
+        val existingIdx = mutable.indexOfFirst { it.id == record.id || it.contentUri == record.contentUri }
+        if (existingIdx >= 0) {
+            mutable[existingIdx] = record
+        } else {
+            mutable.add(0, record)
+        }
+        val sorted = mutable.sortedByDescending { it.capturedAtMillis }
+        return if (selectRecord) {
+            state.copy(
+                recentShots = sorted,
+                selectedShotId = record.id,
+                photoRevision = record.revision,
+                lastOriginalSidecarPath = record.originalSidecarPath,
+                lastReportSidecarPath = record.reportSidecarPath,
+            )
+        } else {
+            state.copy(recentShots = sorted)
+        }
+    }
+
+    /**
+     * Switches the active shot inside Review to [shotId] cleanly (clearing transient AI recipe & banners).
+     */
+    fun selectRecentShot(state: CameraUiState, shotId: String): CameraUiState {
+        val target = state.recentShots.firstOrNull { it.id == shotId } ?: return state
+        return state.copy(
+            selectedShotId = target.id,
+            photoRevision = target.revision,
+            lastOriginalSidecarPath = target.originalSidecarPath,
+            lastReportSidecarPath = target.reportSidecarPath,
+            lastAiRecipe = null,
+            aiStrength = 1f,
+            errorMessageRes = null,
+            statusMessageRes = null,
+            statusMessageText = null,
+        )
+    }
+
+    /**
+     * Removes [shotId] from the persisted Recent filmstrip and steps smoothly to the adjacent shot
+     * (staying inside Review if any shots remain; closing Review ONLY when 0 shots remain).
+     */
+    fun removeShotAndStepToAdjacent(state: CameraUiState, shotId: String): CameraUiState {
+        val currentList = state.recentShots
+        val removedIdx = currentList.indexOfFirst { it.id == shotId }
+        if (removedIdx < 0) {
+            return if (currentList.isEmpty()) clearLastPhoto(state) else state
+        }
+        val remaining = currentList.filterNot { it.id == shotId }
+        if (remaining.isEmpty()) {
+            return clearLastPhoto(state).copy(
+                recentShots = emptyList(),
+                selectedShotId = null,
+                photoRevision = 0L,
+            )
+        }
+        val nextIdx = removedIdx.coerceAtMost(remaining.lastIndex)
+        val nextShot = remaining[nextIdx]
+        return state.copy(
+            recentShots = remaining,
+            selectedShotId = nextShot.id,
+            photoRevision = nextShot.revision,
+            lastOriginalSidecarPath = nextShot.originalSidecarPath,
+            lastReportSidecarPath = nextShot.reportSidecarPath,
+            lastAiRecipe = null,
+            aiStrength = 1f,
+            errorMessageRes = null,
+            statusMessageRes = null,
+            statusMessageText = null,
         )
     }
 }

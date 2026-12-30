@@ -27,6 +27,8 @@ data class ProcessedCapture(
     val autoControls: GooglePhotosControls,
     val originalSidecarPath: String?,
     val reportSidecarPath: String?,
+    val thumbnailPath: String? = null,
+    val capturedAtMillis: Long = System.currentTimeMillis(),
     val aiRecipe: AiPhotoRecipe? = null,
     val aiFallbackMessage: String? = null,
 )
@@ -47,6 +49,8 @@ interface CaptureProcessor {
         config: DaylightConfig,
         delta: GooglePhotosControls,
         saveFolder: SaveFolder = SaveFolder.DCIM_CAMERA,
+        existingDisplayName: String? = null,
+        existingCapturedAtMillis: Long? = null,
     ): ProcessedCapture
 
     fun reprocessPhoto(
@@ -59,6 +63,8 @@ interface CaptureProcessor {
         existingAiRecipe: AiPhotoRecipe? = null,
         allowOfflinePreview: Boolean = false,
         saveFolder: SaveFolder = SaveFolder.DCIM_CAMERA,
+        existingDisplayName: String? = null,
+        existingCapturedAtMillis: Long? = null,
     ): ProcessedCapture {
         return saveAdjustedPhoto(
             originalSidecarPath = originalSidecarPath,
@@ -66,6 +72,8 @@ interface CaptureProcessor {
             config = config,
             delta = GooglePhotosControls.ZERO,
             saveFolder = saveFolder,
+            existingDisplayName = existingDisplayName,
+            existingCapturedAtMillis = existingCapturedAtMillis,
         )
     }
 
@@ -90,7 +98,7 @@ interface CaptureProcessor {
  * Production end-to-end capture & re-edit pipeline:
  * raw JPEG -> OOM-safe upright ARGB_8888 decode -> All 57 deterministic photography rules OR
  * Gemini Helium Human Darkroom AI + 57-rule unified in-place DaylightEngine ->
- * thumbnail + q=95 MediaStore save directly to `DCIM/Camera` (Google Photos) with EXIF & sidecars.
+ * thumbnail + q=95 MediaStore save directly to `DCIM/Camera` (in-place overwrite on re-edits).
  */
 class DaylightCaptureProcessor(
     private val appContext: Context,
@@ -160,6 +168,8 @@ class DaylightCaptureProcessor(
                     autoControls = rendered.autoControls,
                     originalSidecarPath = saved.originalSidecarPath,
                     reportSidecarPath = saved.reportSidecarPath,
+                    thumbnailPath = saved.thumbnailPath,
+                    capturedAtMillis = frame.capturedAtMillis,
                     aiRecipe = effectiveConfig.aiRecipe,
                     aiFallbackMessage = fallbackNote,
                 )
@@ -177,6 +187,8 @@ class DaylightCaptureProcessor(
         config: DaylightConfig,
         delta: GooglePhotosControls,
         saveFolder: SaveFolder,
+        existingDisplayName: String?,
+        existingCapturedAtMillis: Long?,
     ): ProcessedCapture {
         val sidecarBytes = originalSidecarPath
             ?.let { File(it) }
@@ -188,6 +200,8 @@ class DaylightCaptureProcessor(
             ?.use { it.readBytes() }
             ?: throw IOException("Could not load source photo for saving adjustments.")
 
+        val timestamp = existingCapturedAtMillis ?: System.currentTimeMillis()
+
         return executeWithOomFallback(buildRetryPixelCeilings()) { maxPixels ->
             val rendered = renderAdjustedFrame(
                 sourceBytes = sourceBytes,
@@ -198,14 +212,28 @@ class DaylightCaptureProcessor(
             )
             try {
                 val thumbnail = BitmapOrientationDecoder.createThumbnail(rendered.bitmap)
-                val saved = mediaStoreSaver.saveProcessedPhoto(
-                    processedBitmap = rendered.bitmap,
-                    originalJpegBytes = sidecarBytes,
-                    capturedAtMillis = System.currentTimeMillis(),
-                    report = rendered.report,
-                    autoControls = rendered.autoControls,
-                    saveFolder = saveFolder,
-                )
+                val saved = if (!existingDisplayName.isNullOrBlank()) {
+                    mediaStoreSaver.overwriteProcessedPhoto(
+                        existingUri = fallbackProcessedUri,
+                        displayName = existingDisplayName,
+                        processedBitmap = rendered.bitmap,
+                        originalJpegBytes = sidecarBytes,
+                        existingOriginalPath = originalSidecarPath,
+                        capturedAtMillis = timestamp,
+                        report = rendered.report,
+                        autoControls = rendered.autoControls,
+                        saveFolder = saveFolder,
+                    )
+                } else {
+                    mediaStoreSaver.saveProcessedPhoto(
+                        processedBitmap = rendered.bitmap,
+                        originalJpegBytes = sidecarBytes,
+                        capturedAtMillis = timestamp,
+                        report = rendered.report,
+                        autoControls = rendered.autoControls,
+                        saveFolder = saveFolder,
+                    )
+                }
                 ProcessedCapture(
                     contentUri = saved.contentUri,
                     displayName = saved.displayName,
@@ -214,6 +242,8 @@ class DaylightCaptureProcessor(
                     autoControls = rendered.autoControls,
                     originalSidecarPath = saved.originalSidecarPath ?: originalSidecarPath,
                     reportSidecarPath = saved.reportSidecarPath,
+                    thumbnailPath = saved.thumbnailPath,
+                    capturedAtMillis = timestamp,
                     aiRecipe = config.aiRecipe,
                 )
             } finally {
@@ -234,6 +264,8 @@ class DaylightCaptureProcessor(
         existingAiRecipe: AiPhotoRecipe?,
         allowOfflinePreview: Boolean,
         saveFolder: SaveFolder,
+        existingDisplayName: String?,
+        existingCapturedAtMillis: Long?,
     ): ProcessedCapture {
         val sidecarBytes = originalSidecarPath
             ?.let { File(it) }
@@ -281,6 +313,7 @@ class DaylightCaptureProcessor(
             enable57Rules = true,
             aiRecipe = if (processingMode == ProcessingMode.AI_DARKROOM) resolvedRecipe else null,
         )
+        val timestamp = existingCapturedAtMillis ?: System.currentTimeMillis()
 
         return executeWithOomFallback(buildRetryPixelCeilings()) { maxPixels ->
             val rendered = renderAdjustedFrame(
@@ -292,14 +325,28 @@ class DaylightCaptureProcessor(
             )
             try {
                 val thumbnail = BitmapOrientationDecoder.createThumbnail(rendered.bitmap)
-                val saved = mediaStoreSaver.saveProcessedPhoto(
-                    processedBitmap = rendered.bitmap,
-                    originalJpegBytes = sidecarBytes,
-                    capturedAtMillis = System.currentTimeMillis(),
-                    report = rendered.report,
-                    autoControls = rendered.autoControls,
-                    saveFolder = saveFolder,
-                )
+                val saved = if (!existingDisplayName.isNullOrBlank()) {
+                    mediaStoreSaver.overwriteProcessedPhoto(
+                        existingUri = fallbackProcessedUri,
+                        displayName = existingDisplayName,
+                        processedBitmap = rendered.bitmap,
+                        originalJpegBytes = sidecarBytes,
+                        existingOriginalPath = originalSidecarPath,
+                        capturedAtMillis = timestamp,
+                        report = rendered.report,
+                        autoControls = rendered.autoControls,
+                        saveFolder = saveFolder,
+                    )
+                } else {
+                    mediaStoreSaver.saveProcessedPhoto(
+                        processedBitmap = rendered.bitmap,
+                        originalJpegBytes = sidecarBytes,
+                        capturedAtMillis = timestamp,
+                        report = rendered.report,
+                        autoControls = rendered.autoControls,
+                        saveFolder = saveFolder,
+                    )
+                }
                 ProcessedCapture(
                     contentUri = saved.contentUri,
                     displayName = saved.displayName,
@@ -308,6 +355,8 @@ class DaylightCaptureProcessor(
                     autoControls = rendered.autoControls,
                     originalSidecarPath = saved.originalSidecarPath ?: originalSidecarPath,
                     reportSidecarPath = saved.reportSidecarPath,
+                    thumbnailPath = saved.thumbnailPath,
+                    capturedAtMillis = timestamp,
                     aiRecipe = effectiveConfig.aiRecipe,
                     aiFallbackMessage = fallbackNote,
                 )
@@ -338,6 +387,7 @@ class DaylightCaptureProcessor(
             rotationDegrees = 0,
             capturedAtMillis = System.currentTimeMillis(),
         )
+        // Initial import ALWAYS creates a brand-new ClickPro copy; user's external source is never touched.
         return processAndSave(
             frame = importedFrame,
             config = config.copy(aiRecipe = null),
@@ -388,10 +438,6 @@ class DaylightCaptureProcessor(
         }
     }
 
-    /**
-     * Scopes `rgbInput` and `DaylightResult.image` inside a separate stack frame so the 30–50 MB
-     * Java pixel array is immediately eligible for GC once copied into [RenderedBitmap.bitmap].
-     */
     private fun renderCapturedFrame(
         frame: CapturedFrame,
         config: DaylightConfig,

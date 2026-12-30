@@ -3,6 +3,7 @@ package com.daylight.camera.ui
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
@@ -25,6 +26,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,6 +37,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -70,6 +75,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.daylight.camera.R
 import com.daylight.camera.capture.BitmapOrientationDecoder
+import com.daylight.camera.capture.RecentShotRecord
 import com.daylight.camera.capture.RgbImageBridge
 import com.daylight.camera.photos.GooglePhotosBridge
 import com.daylight.camera.photos.PhotosLaunchOutcome
@@ -129,6 +135,10 @@ fun ReviewScreen(
     report: RuleReport?,
     autoControls: GooglePhotosControls,
     isSavingAdjustment: Boolean,
+    photoRevision: Long = 0L,
+    recentShots: List<RecentShotRecord> = emptyList(),
+    selectedShotId: String? = null,
+    isSavingOriginal: Boolean = false,
     processingMode: com.daylight.colorengine.ProcessingMode = com.daylight.colorengine.ProcessingMode.RULES_57,
     hasApiKey: Boolean = false,
     disabledRules57: Set<String> = emptySet(),
@@ -146,6 +156,8 @@ fun ReviewScreen(
     onSwitchProcessingMode: (com.daylight.colorengine.ProcessingMode, Boolean) -> Unit = { _, _ -> },
     onOpenAiSetup: () -> Unit = {},
     onPickExternalPhoto: () -> Unit = {},
+    onSelectRecentShot: (String) -> Unit = {},
+    onSaveOriginal: () -> Unit = {},
     onSaveAdjustments: (GooglePhotosControls, () -> Unit) -> Unit,
     onBack: () -> Unit,
     onDelete: () -> Unit,
@@ -155,14 +167,14 @@ fun ReviewScreen(
     val view = LocalView.current
     val density = LocalDensity.current
 
-    var processedBitmap by remember(photoUri) { mutableStateOf<Bitmap?>(null) }
-    var previewBaseRgb by remember(photoUri) { mutableStateOf<RgbImage?>(null) }
-    var adjustedPreviewBitmap by remember(photoUri) { mutableStateOf<Bitmap?>(null) }
+    var processedBitmap by remember(photoUri, photoRevision) { mutableStateOf<Bitmap?>(null) }
+    var previewBaseRgb by remember(photoUri, photoRevision) { mutableStateOf<RgbImage?>(null) }
+    var adjustedPreviewBitmap by remember(photoUri, photoRevision) { mutableStateOf<Bitmap?>(null) }
     var originalBitmap by remember(photoUri, originalSidecarPath) { mutableStateOf<Bitmap?>(null) }
 
     var rulesSheetOpen by remember(photoUri) { mutableStateOf(false) }
     var adjustSheetOpen by remember(photoUri) { mutableStateOf(false) }
-    var adjustState by remember(photoUri, autoControls) {
+    var adjustState by remember(photoUri, photoRevision, autoControls) {
         mutableStateOf(AdjustSessionState(autoControls = autoControls))
     }
     var reviewBannerRes by remember { mutableStateOf<Int?>(null) }
@@ -184,7 +196,7 @@ fun ReviewScreen(
         }
     }
 
-    LaunchedEffect(photoUri, originalSidecarPath) {
+    LaunchedEffect(photoUri, photoRevision, originalSidecarPath) {
         val loadedProcessed = withContext(Dispatchers.IO) {
             loadReviewBitmap(context, photoUri, maxPixels = 1_400_000L)
         }
@@ -219,7 +231,7 @@ fun ReviewScreen(
         }
     }
 
-    DisposableEffect(photoUri, originalSidecarPath) {
+    DisposableEffect(photoUri, photoRevision, originalSidecarPath) {
         onDispose {
             adjustedPreviewBitmap?.recycle()
             adjustedPreviewBitmap = null
@@ -630,6 +642,18 @@ fun ReviewScreen(
                         )
                     }
                 }
+
+                // Slim whisper-quiet Recent filmstrip (~48dp thumbnails) — shown ONLY when > 1 shot exists.
+                if (recentShots.size > 1) {
+                    RecentShotsFilmstrip(
+                        shots = recentShots,
+                        selectedShotId = selectedShotId,
+                        onSelectShot = { shotId ->
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            onSelectRecentShot(shotId)
+                        },
+                    )
+                }
             }
         }
 
@@ -646,6 +670,9 @@ fun ReviewScreen(
                 disabledRules57 = disabledRules57,
                 aiStrength = aiStrength,
                 isReprocessing = isReprocessing,
+                hasOriginalAvailable = !originalSidecarPath.isNullOrBlank(),
+                isSavingOriginal = isSavingOriginal,
+                onSaveOriginal = onSaveOriginal,
                 onToggleRule = onToggleRule57,
                 onAll57On = onAllRules57On,
                 onAiStrengthChange = onAiStrengthChange,
@@ -865,5 +892,127 @@ private fun loadOriginalSidecarBitmap(sidecarPath: String?): Bitmap? {
             jpegBytes = file.readBytes(),
             maxPixels = 1_400_000L,
         )
+    }.getOrNull()
+}
+
+@Composable
+private fun RecentShotsFilmstrip(
+    shots: List<RecentShotRecord>,
+    selectedShotId: String?,
+    onSelectShot: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(selectedShotId, shots.size) {
+        val idx = shots.indexOfFirst { it.id == selectedShotId }
+        if (idx >= 0) {
+            listState.animateScrollToItem(idx)
+        }
+    }
+
+    LazyRow(
+        state = listState,
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        contentPadding = PaddingValues(horizontal = 4.dp),
+    ) {
+        items(shots, key = { it.id }) { record ->
+            RecentShotThumb(
+                record = record,
+                isSelected = record.id == selectedShotId,
+                onClick = { onSelectShot(record.id) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun RecentShotThumb(
+    record: RecentShotRecord,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+) {
+    val context = LocalContext.current
+    val cd = stringResource(R.string.cd_recent_shot)
+    var thumbBitmap by remember(record.id, record.revision, record.thumbnailPath) {
+        mutableStateOf<Bitmap?>(null)
+    }
+
+    LaunchedEffect(record.id, record.revision, record.thumbnailPath, record.contentUri) {
+        thumbBitmap = withContext(Dispatchers.IO) {
+            loadFilmstripThumbBitmap(context, record)
+        }
+    }
+
+    DisposableEffect(record.id, record.revision, record.thumbnailPath) {
+        onDispose {
+            thumbBitmap?.recycle()
+            thumbBitmap = null
+        }
+    }
+
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(shape)
+            .background(DaylightPalette.DarkroomElevated)
+            .border(
+                width = if (isSelected) 2.dp else 1.dp,
+                color = if (isSelected) DaylightPalette.WarmGold else DaylightPalette.HairlineWhite,
+                shape = shape,
+            )
+            .clickable(
+                role = Role.Button,
+                onClickLabel = cd,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        val bmp = thumbBitmap
+        if (bmp != null && !bmp.isRecycled) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = cd,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        // Microscopic warm-gold corner dot when AI Darkroom or manual sliders were applied.
+        if (record.hasDistinctStyleDot) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(DaylightPalette.WarmGold),
+            )
+        }
+    }
+}
+
+private fun loadFilmstripThumbBitmap(context: Context, record: RecentShotRecord): Bitmap? {
+    record.thumbnailPath?.let { path ->
+        val file = File(path)
+        if (file.isFile) {
+            val decoded = runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
+            if (decoded != null) return decoded
+        }
+    }
+    val uri = runCatching { Uri.parse(record.contentUri) }.getOrNull() ?: return null
+    return runCatching {
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            val bmp = BitmapOrientationDecoder.decodeUprightArgb8888(
+                jpegBytes = stream.readBytes(),
+                maxPixels = 160_000L,
+            )
+            try {
+                BitmapOrientationDecoder.createThumbnail(bmp, maxEdgePx = 160)
+            } finally {
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+        }
     }.getOrNull()
 }

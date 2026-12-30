@@ -188,6 +188,10 @@ class MainActivity : ComponentActivity() {
                                 report = uiState.lastReport,
                                 autoControls = uiState.lastAutoControls,
                                 isSavingAdjustment = uiState.isSavingAdjustment,
+                                photoRevision = uiState.photoRevision,
+                                recentShots = uiState.recentShots,
+                                selectedShotId = uiState.selectedShotId,
+                                isSavingOriginal = uiState.isSavingOriginal,
                                 processingMode = uiState.processingMode,
                                 hasApiKey = uiState.hasGeminiApiKey,
                                 disabledRules57 = uiState.disabledRules57,
@@ -214,6 +218,8 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onOpenAiSetup = cameraViewModel::onOpenAiSetup,
                                 onPickExternalPhoto = launchPhotoPicker,
+                                onSelectRecentShot = cameraViewModel::onSelectRecentShot,
+                                onSaveOriginal = cameraViewModel::onSaveOriginalToGallery,
                                 onSaveAdjustments = { delta, onSaved ->
                                     cameraViewModel.onSaveAdjustedPhoto(delta, onSaved)
                                 },

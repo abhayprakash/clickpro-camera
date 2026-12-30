@@ -51,9 +51,13 @@
     <string name="review_asking_gemini">Asking Gemini AI…</string>
     <string name="review_importing_photo">Opening photo…</string>
     <string name="review_import_photo">Edit another photo</string>
+    <string name="review_save_original">Save original</string>
+    <string name="review_saving_original">Saving original…</string>
+    <string name="cd_recent_shot">Recent photo</string>
     <string name="status_ai_key_saved">Gemini AI ready on device</string>
     <string name="status_ai_applied">Saved with AI Darkroom + 57 rules</string>
     <string name="status_rules_applied">Saved with all 57 rules</string>
+    <string name="status_original_saved">Original saved to ClickPro Originals</string>
 
     <!-- Whisper-Quiet Live Coaching Cues (closed vocabulary, strictly <= 2 words) -->
     <string name="cue_level">Level</string>
@@ -115,6 +119,7 @@
     <string name="error_memory_low">Device memory is low. Try taking the photo again.</string>
     <string name="error_capture_failed">Could not take that photo. Try again.</string>
     <string name="error_save_failed">Could not save photo to your library.</string>
+    <string name="error_save_original_failed">Could not save original photo.</string>
     <string name="error_import_failed">Could not open that photo. Try another.</string>
     <string name="error_delete_failed">Could not delete photo.</string>
 </resources>
