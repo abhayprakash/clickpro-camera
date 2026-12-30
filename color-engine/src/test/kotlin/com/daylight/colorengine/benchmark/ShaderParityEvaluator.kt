@@ -308,7 +308,8 @@ object ShaderParityEvaluator {
 
                 val cDecayScale = glslMix(0.058f, 0.042f, nightW)
                 val cRatio = (cIn / cDecayScale).pow(1.60f)
-                val vBoost = (vibranceStr * 1.62f) * wChroma * hiVibranceTaper * exp(-cRatio)
+                val vividTaper = 1.0f - 0.55f * glslSmoothstep(0.09f, 0.18f, cIn)
+                val vBoost = (vibranceStr * 1.62f) * wChroma * hiVibranceTaper * vividTaper * exp(-cRatio)
                 var sC = 1f + vBoost + 0.22f * wCeruleanMid * glslSmoothstep(0.005f, 0.014f, cIn)
 
                 val wDarkCoolCast = glslSmoothstep(0.60f, 0.42f, lIn) *

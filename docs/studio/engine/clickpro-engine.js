@@ -987,7 +987,7 @@ function computeToneCurveParams(stats, lookParams, userBrilliance, fogWeight = 0
   const k5 = 1.0;
 
   const rawY1Des = p1 <= targetL1 ? p1 : Math.max(targetL1, p1 - 0.198);
-  const fogRestraint = 1.0 - 0.65 * wFog;
+  const fogRestraint = 1.0 - 0.88 * wFog;
   const y1Des = lerp(p1, rawY1Des, hasShadowDynamicRange * fogRestraint);
   const tP1 = clamp((p1 - k1) / (k2 - k1), 0.0, 1.0);
   const coeffSToe = k1 + (p1 - k1) * (1.0 - 0.5 * tP1);
@@ -1576,7 +1576,8 @@ function applyPerceptualColorInto(
 
     const cDecayScale = lerp(0.058, 0.042, nightWeight);
     const cRatio = Math.pow(cIn / cDecayScale, 1.60);
-    const vBoost = lookParams.vibranceStrength * 1.62 * wChroma * hiVibranceTaper * Math.exp(-cRatio);
+    const vividTaper = 1.0 - 0.55 * smoothstep(0.09, 0.18, cIn);
+    const vBoost = lookParams.vibranceStrength * 1.62 * wChroma * hiVibranceTaper * vividTaper * Math.exp(-cRatio);
     sC = 1.0 + vBoost + 0.22 * wCeruleanMid * smoothstep(0.005, 0.014, cIn);
 
     const wDarkCoolCast =
@@ -3765,7 +3766,7 @@ export function processRgba(rgba, width, height, options = {}) {
     toggles.m7SubjectLifted && (!rule57 || rule57.D2 !== false)
       ? vignetteStrengthForScene(stats.subjectConfidence, stats.nightWeight)
       : 0.0;
-  const vigStrength = isFogLike ? baseVigStrength * 0.15 : baseVigStrength;
+  const vigStrength = isFogLike ? 0.0 : baseVigStrength;
 
   const n = width * height;
   const wbR = wb.r;

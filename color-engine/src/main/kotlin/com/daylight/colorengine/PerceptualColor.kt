@@ -177,7 +177,9 @@ object PerceptualColor {
 
         // Tighter vibrance decay at night so muted pavement gains richness without blowing out neon signs
         val cDecayScale = ColorSpace.lerp(0.058f, 0.042f, nightWeight)
-        val vBoost = (lookParams.vibranceStrength * 1.62f) * wChroma * hiVibranceTaper * fastExpPow160(cIn / cDecayScale)
+        // Anti-radioactive vividness cap: keep rich reds, greens, and skies natural (never neon/cyan)
+        val vividTaper = 1.0f - 0.55f * ColorSpace.smoothstep(0.09f, 0.18f, cIn)
+        val vBoost = (lookParams.vibranceStrength * 1.62f) * wChroma * hiVibranceTaper * vividTaper * fastExpPow160(cIn / cDecayScale)
         var sC = 1.0f + vBoost + 0.22f * wCeruleanMid * ColorSpace.smoothstep(0.005f, 0.014f, cIn)
 
         val wDarkCoolCast = ColorSpace.smoothstep(0.60f, 0.42f, lIn) *

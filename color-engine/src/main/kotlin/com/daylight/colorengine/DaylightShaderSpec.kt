@@ -369,7 +369,9 @@ void main() {
 
     float cDecayScale = mix(0.058, 0.042, $UNIFORM_NIGHT_WEIGHT);
     float cRatio = pow(cIn / cDecayScale, 1.60);
-    float vBoost = ($UNIFORM_VIBRANCE_STRENGTH * 1.62) * wChroma * hiVibranceTaper * exp(-cRatio);
+    // Anti-radioactive vividness cap: keep rich reds, greens, and skies natural (never neon/cyan)
+    float vividTaper = 1.0 - 0.55 * smoothstep(0.09, 0.18, cIn);
+    float vBoost = ($UNIFORM_VIBRANCE_STRENGTH * 1.62) * wChroma * hiVibranceTaper * vividTaper * exp(-cRatio);
     float sC = 1.0 + vBoost + 0.22 * wCeruleanMid * smoothstep(0.005, 0.014, cIn);
 
     float wDarkCoolCast = smoothstep(0.60, 0.42, lIn) *

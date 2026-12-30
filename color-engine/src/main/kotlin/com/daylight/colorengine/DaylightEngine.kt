@@ -274,9 +274,8 @@ internal object DaylightPipeline {
             fogWeight = if (isFogLike) 1f else 0f,
         )
 
-        val vigStrength = if (separationStage.isEnabled && isOn57("D2")) {
-            val baseVig = SubjectSeparation.vignetteStrengthForScene(stats.subjectConfidence, stats.nightWeight)
-            if (isFogLike) baseVig * 0.15f else baseVig
+        val vigStrength = if (separationStage.isEnabled && isOn57("D2") && !isFogLike) {
+            SubjectSeparation.vignetteStrengthForScene(stats.subjectConfidence, stats.nightWeight)
         } else {
             0f
         }
