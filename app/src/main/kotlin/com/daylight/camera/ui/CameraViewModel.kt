@@ -103,7 +103,6 @@ class CameraViewModel(
         val aiRecipe: com.daylight.colorengine.AiPhotoRecipe?,
     )
     private val modeResultCache = java.util.concurrent.ConcurrentHashMap<String, CachedModeResult>()
-    private val autoAiAttemptedShots = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
     private val captureQueue = CaptureQueue<QueuedCapture>(
         scope = viewModelScope,
@@ -117,6 +116,11 @@ class CameraViewModel(
                 saveFolder = job.saveFolder,
                 processingMode = ProcessingMode.RULES_57,
                 geminiApiKey = "",
+                onPreviewThumbnail = { previewThumb ->
+                    _uiState.update { current ->
+                        current.copy(lastThumbnail = previewThumb)
+                    }
+                },
             )
             val record = buildNewShotRecord(
                 saved = saved,
@@ -717,18 +721,10 @@ class CameraViewModel(
 
     fun onOpenReview() {
         _uiState.update { CameraStateReducer.openReview(it) }
-        hydrateRecentShotsVault(syncExternalDeletes = true)
-        val snap = _uiState.value
-        val activeShot = snap.activeShot
-        val shotKey = activeShot?.id ?: snap.lastPhotoUri?.toString()
-        if (shotKey != null &&
-            !snap.isReprocessing &&
-            !snap.isImportingPhoto &&
-            snap.lastReport?.usedAiDarkroom != true &&
-            autoAiAttemptedShots.putIfAbsent(shotKey, true) == null
-        ) {
-            if (autoAiAttemptedShots.size > 100) autoAiAttemptedShots.clear()
-            onReprocessLastPhoto(ProcessingMode.AI_DARKROOM)
+        // Only hydrate from disk when vault is empty; external delete pruning runs once on cold start
+        // so opening Review stays instant with zero MediaStore stalls.
+        if (_uiState.value.recentShots.isEmpty()) {
+            hydrateRecentShotsVault(syncExternalDeletes = false)
         }
     }
 

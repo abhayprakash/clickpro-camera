@@ -72,6 +72,7 @@ interface CaptureProcessor {
         processingMode: ProcessingMode = ProcessingMode.RULES_57,
         geminiApiKey: String = "",
         geminiModel: String = AiDirectorProtocol.DEFAULT_MODEL,
+        onPreviewThumbnail: ((Bitmap) -> Unit)? = null,
     ): ProcessedCapture
 
     fun saveAdjustedPhoto(
@@ -136,6 +137,11 @@ class DaylightCaptureProcessor(
     private val aiPhotoDirector: AiPhotoDirector = GeminiPhotoDirectorClient(),
 ) : CaptureProcessor {
 
+    // Bounded 1-shot in-memory cache of the most recent captured original JPEG bytes so
+    // tapping AI Enhance skips re-reading the multi-MB sidecar file from disk.
+    @Volatile
+    private var lastCachedOriginal: Pair<String, ByteArray>? = null
+
     private data class RenderedBitmap(
         val bitmap: Bitmap,
         val report: RuleReport,
@@ -149,7 +155,28 @@ class DaylightCaptureProcessor(
         processingMode: ProcessingMode,
         geminiApiKey: String,
         geminiModel: String,
+        onPreviewThumbnail: ((Bitmap) -> Unit)?,
     ): ProcessedCapture {
+        // 1. Emit a tiny upright preview thumbnail immediately (<150ms) so the bottom-left
+        // square shows the real captured photo while full-res True Color + MediaStore run.
+        if (onPreviewThumbnail != null) {
+            runCatching {
+                val quickDecoded = BitmapOrientationDecoder.decodeUprightArgb8888(
+                    jpegBytes = frame.jpegBytes,
+                    fallbackRotationDegrees = frame.rotationDegrees,
+                    maxPixels = INSTANT_THUMB_DECODE_MAX_PIXELS,
+                )
+                try {
+                    val quickThumb = BitmapOrientationDecoder.createThumbnail(quickDecoded)
+                    onPreviewThumbnail(quickThumb)
+                } finally {
+                    if (!quickDecoded.isRecycled) {
+                        quickDecoded.recycle()
+                    }
+                }
+            }
+        }
+
         var resolvedRecipe: AiPhotoRecipe? = config.aiRecipe
         var fallbackNote: String? = null
 
@@ -178,17 +205,16 @@ class DaylightCaptureProcessor(
             aiRecipe = if (processingMode == ProcessingMode.AI_DARKROOM) resolvedRecipe else null,
         )
 
-        // Ensure the stored private original has valid EXIF orientation when camera HAL reports
-        // `frame.rotationDegrees != 0` with absent/normal EXIF orientation tag.
-        val sidecarOriginalBytes = ensureOriginalExifOrientation(
-            jpegBytes = frame.jpegBytes,
-            rotationDegrees = frame.rotationDegrees,
-        )
-
         return executeWithOomFallback(buildRetryPixelCeilings()) { maxPixels ->
+            // Render directly from in-memory frame bytes first (no temp-file EXIF round-trip blocking render).
             val rendered = renderCapturedFrame(frame, effectiveConfig, maxPixels)
             try {
                 val thumbnail = BitmapOrientationDecoder.createThumbnail(rendered.bitmap)
+                // Patch EXIF orientation only for the persisted sidecar copy right at save time.
+                val sidecarOriginalBytes = ensureOriginalExifOrientation(
+                    jpegBytes = frame.jpegBytes,
+                    rotationDegrees = frame.rotationDegrees,
+                )
                 val saved = mediaStoreSaver.saveProcessedPhoto(
                     processedBitmap = rendered.bitmap,
                     originalJpegBytes = sidecarOriginalBytes,
@@ -197,6 +223,9 @@ class DaylightCaptureProcessor(
                     autoControls = rendered.autoControls,
                     saveFolder = saveFolder,
                 )
+                if (!saved.originalSidecarPath.isNullOrBlank()) {
+                    lastCachedOriginal = saved.originalSidecarPath to sidecarOriginalBytes
+                }
                 ProcessedCapture(
                     contentUri = saved.contentUri,
                     displayName = saved.displayName,
@@ -449,7 +478,13 @@ class DaylightCaptureProcessor(
         val file = File(path)
         if (!RecentShotsStore.isContainedInDirectory(file, mediaStoreSaver.originalsDirectory)) return null
         if (!file.exists() || !file.isFile) return null
-        return runCatching { file.readBytes() }.getOrNull()
+        val cached = lastCachedOriginal
+        if (cached != null && cached.first == path) {
+            return cached.second
+        }
+        return runCatching { file.readBytes() }.getOrNull()?.also { bytes ->
+            lastCachedOriginal = path to bytes
+        }
     }
 
     private fun readBoundedUriBytes(uri: Uri): ByteArray {
@@ -610,6 +645,7 @@ class DaylightCaptureProcessor(
     }
 
     companion object {
+        private const val INSTANT_THUMB_DECODE_MAX_PIXELS: Long = 160_000L
         private const val MAX_IMPORT_BYTES: Long = 50L * 1024L * 1024L
         private const val FALLBACK_TIER_1_PIXELS: Long = 6_000_000L
         private const val FALLBACK_TIER_2_PIXELS: Long = 3_200_000L
