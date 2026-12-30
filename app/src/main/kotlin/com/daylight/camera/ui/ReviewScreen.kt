@@ -587,17 +587,19 @@ fun ReviewScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ReviewIconButton(
+                ReviewActionPill(
+                    label = stringResource(R.string.review_top_import),
                     contentDescription = stringResource(R.string.review_import_photo),
                     onClick = {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         onPickExternalPhoto()
                     },
                 ) {
-                    ImportPhotoGlyph(modifier = Modifier.size(20.dp))
+                    PlusGlyph(modifier = Modifier.size(14.dp))
                 }
 
-                ReviewIconButton(
+                ReviewActionPill(
+                    label = stringResource(R.string.review_top_photos),
                     contentDescription = stringResource(R.string.review_view_in_photos),
                     onClick = {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -610,7 +612,7 @@ fun ReviewScreen(
                         }
                     },
                 ) {
-                    GalleryFrameGlyph(modifier = Modifier.size(20.dp))
+                    ExternalOpenGlyph(modifier = Modifier.size(15.dp))
                 }
 
                 ReviewIconButton(
@@ -1143,6 +1145,46 @@ private fun ReviewIconButton(
             contentAlignment = Alignment.Center,
         ) {
             content()
+        }
+    }
+}
+
+@Composable
+private fun ReviewActionPill(
+    label: String,
+    contentDescription: String,
+    onClick: () -> Unit,
+    icon: @Composable () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(
+                role = Role.Button,
+                onClickLabel = contentDescription,
+                onClick = onClick,
+            )
+            .semantics { this.contentDescription = contentDescription },
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            modifier = Modifier
+                .height(42.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(DaylightPalette.ScrimDark)
+                .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            icon()
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = DaylightPalette.PureWhite,
+                maxLines = 1,
+            )
         }
     }
 }

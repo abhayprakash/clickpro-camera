@@ -58,6 +58,11 @@
     <string name="review_ai_second_opinion">Second Opinion</string>
     <string name="review_what_we_did">What we did</string>
     <string name="review_on_device_caption">On this phone · nothing uploaded</string>
+    <string name="review_already_saved_caption">Already saved to Photos · On this phone</string>
+    <string name="review_done">Done</string>
+    <string name="review_update_photo">Update photo</string>
+    <string name="review_top_import">Import</string>
+    <string name="review_top_photos">Photos</string>
     <string name="review_all_57_checks">All 57 checks</string>
     <string name="review_57_rules_title">What we did</string>
     <string name="review_ai_plan_title">Second opinion plan</string>

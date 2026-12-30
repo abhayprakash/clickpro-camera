@@ -125,6 +125,11 @@ fun Rules57Sheet(
         if (selectedCategory == "ALL") allEvals else allEvals.filter { it.category == selectedCategory }
     }
 
+    val initialDisabledRules = remember(report) { disabledRules57 }
+    val initialAiStrength = remember(report) { aiStrength }
+    val hasPendingChanges = (disabledRules57 != initialDisabledRules) ||
+        (kotlin.math.abs(aiStrength - initialAiStrength) > 0.01f)
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -167,7 +172,7 @@ fun Rules57Sheet(
             )
         }
 
-        // Header: "What we did" + "On this phone · nothing uploaded" + 48dp CloseGlyph
+        // Header: "What we did" + "Already saved to Photos · On this phone" + 48dp CloseGlyph
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -180,7 +185,7 @@ fun Rules57Sheet(
                     color = DaylightPalette.PureWhite,
                 )
                 Text(
-                    text = stringResource(R.string.review_on_device_caption),
+                    text = stringResource(R.string.review_already_saved_caption),
                     style = MaterialTheme.typography.labelSmall,
                     color = DaylightPalette.MutedWhite,
                 )
@@ -494,10 +499,12 @@ fun Rules57Sheet(
                     .weight(1f)
                     .height(48.dp)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(if (processingMode == ProcessingMode.AI_DARKROOM) DaylightPalette.WarmGold else DaylightPalette.PureWhite)
+                    .background(if (hasPendingChanges || isReprocessing) DaylightPalette.WarmGold else DaylightPalette.PureWhite)
                     .clickable(enabled = !isReprocessing, role = Role.Button) {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        if (processingMode == ProcessingMode.AI_DARKROOM) {
+                        if (!hasPendingChanges) {
+                            onClose()
+                        } else if (processingMode == ProcessingMode.AI_DARKROOM) {
                             if (hasApiKey) onRunAiLive() else onOpenAiSetup()
                         } else {
                             onRunRules57()
@@ -506,7 +513,11 @@ fun Rules57Sheet(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = if (isReprocessing) stringResource(R.string.review_reprocessing) else stringResource(R.string.review_apply_rules),
+                    text = when {
+                        isReprocessing -> stringResource(R.string.review_reprocessing)
+                        hasPendingChanges -> stringResource(R.string.review_update_photo)
+                        else -> stringResource(R.string.review_done)
+                    },
                     style = MaterialTheme.typography.labelLarge,
                     color = DaylightPalette.PureBlack,
                 )

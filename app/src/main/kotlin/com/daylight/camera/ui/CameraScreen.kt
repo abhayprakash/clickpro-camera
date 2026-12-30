@@ -1,6 +1,7 @@
 package com.daylight.camera.ui
 
 import android.graphics.Bitmap
+import android.media.MediaActionSound
 import android.opengl.GLSurfaceView
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
@@ -138,6 +139,12 @@ fun CameraScreen(
     val cameraController = remember(context) { CameraController(context.applicationContext) }
     val sensorTracker = remember(context) { HorizonSensorTracker(context.applicationContext) }
     val guidanceEngine = remember { GuidanceEngine() }
+    val shutterSound = remember {
+        runCatching { MediaActionSound().apply { load(MediaActionSound.SHUTTER_CLICK) } }.getOrNull()
+    }
+    DisposableEffect(shutterSound) {
+        onDispose { runCatching { shutterSound?.release() } }
+    }
 
     val orientation by sensorTracker.reading.collectAsStateWithLifecycle()
     var latestAnalysis by remember { mutableStateOf<PreviewAnalysis?>(null) }
@@ -183,6 +190,7 @@ fun CameraScreen(
     LaunchedEffect(volumeShutterToken) {
         if (volumeShutterToken > 0L && !uiState.isReviewOpen) {
             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            runCatching { shutterSound?.play(MediaActionSound.SHUTTER_CLICK) }
             viewModel.onShutterPressed { cameraController.captureJpeg() }
         }
     }
@@ -591,6 +599,7 @@ fun CameraScreen(
                     onPressChanged = { pressed -> isShutterPressed = pressed },
                     onCapture = {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        runCatching { shutterSound?.play(MediaActionSound.SHUTTER_CLICK) }
                         viewModel.onShutterPressed { cameraController.captureJpeg() }
                     },
                 )

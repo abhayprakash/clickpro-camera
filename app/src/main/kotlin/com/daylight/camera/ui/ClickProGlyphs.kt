@@ -339,3 +339,45 @@ fun EyeGlyph(
         }
     }
 }
+
+@Composable
+fun ExternalOpenGlyph(
+    tint: Color = DaylightPalette.PureWhite,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val sw = 1.75.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val box = Path().apply {
+            moveTo(w * 0.54f, h * 0.22f)
+            lineTo(w * 0.24f, h * 0.22f)
+            quadraticTo(w * 0.16f, h * 0.22f, w * 0.16f, h * 0.30f)
+            lineTo(w * 0.16f, h * 0.76f)
+            quadraticTo(w * 0.16f, h * 0.84f, w * 0.24f, h * 0.84f)
+            lineTo(w * 0.70f, h * 0.84f)
+            quadraticTo(w * 0.78f, h * 0.84f, w * 0.78f, h * 0.76f)
+            lineTo(w * 0.78f, h * 0.48f)
+        }
+        drawPath(box, color = tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawLine(tint, Offset(w * 0.46f, h * 0.54f), Offset(w * 0.84f, h * 0.16f), sw, StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.62f, h * 0.16f), Offset(w * 0.84f, h * 0.16f), sw, StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.84f, h * 0.16f), Offset(w * 0.84f, h * 0.38f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+fun PlusGlyph(
+    tint: Color = DaylightPalette.PureWhite,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val sw = 1.9.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val inset = size.minDimension * 0.20f
+        drawLine(tint, Offset(inset, h * 0.50f), Offset(w - inset, h * 0.50f), sw, StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.50f, inset), Offset(w * 0.50f, h - inset), sw, StrokeCap.Round)
+    }
+}
+
