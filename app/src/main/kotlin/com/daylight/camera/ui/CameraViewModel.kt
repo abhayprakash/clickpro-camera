@@ -91,6 +91,19 @@ class CameraViewModel(
     // or revisiting a recent photo never re-calls Gemini or burns extra credits.
     private val aiRecipeCache = java.util.concurrent.ConcurrentHashMap<String, com.daylight.colorengine.AiPhotoRecipe>()
 
+    // Instant in-memory mode cache (shotId:mode -> metadata) so toggling True Color <-> AI
+    // never retriggers processing or shows a spinner once a mode has already been computed.
+    private data class CachedModeResult(
+        val contentUri: Uri,
+        val thumbnail: Bitmap?,
+        val report: com.daylight.colorengine.RuleReport,
+        val autoControls: GooglePhotosControls,
+        val originalSidecarPath: String?,
+        val reportSidecarPath: String?,
+        val aiRecipe: com.daylight.colorengine.AiPhotoRecipe?,
+    )
+    private val modeResultCache = java.util.concurrent.ConcurrentHashMap<String, CachedModeResult>()
+
     private val captureQueue = CaptureQueue<QueuedCapture>(
         scope = viewModelScope,
         workerDispatcher = workerDispatcher,
@@ -438,6 +451,53 @@ class CameraViewModel(
             (forceRefreshAi || snapshot.lastAiRecipe == null || snapshot.lastAiRecipe.isPreviewFallback)
 
         val activeShot = snapshot.activeShot
+        val shotCacheKeyBase = activeShot?.id ?: fallbackUri.toString()
+        val currentMode = if (snapshot.lastReport?.usedAiDarkroom == true) {
+            ProcessingMode.AI_DARKROOM
+        } else {
+            ProcessingMode.RULES_57
+        }
+        snapshot.lastReport?.let { curReport ->
+            modeResultCache.putIfAbsent(
+                "$shotCacheKeyBase:${currentMode.name}",
+                CachedModeResult(
+                    contentUri = fallbackUri,
+                    thumbnail = snapshot.lastThumbnail,
+                    report = curReport,
+                    autoControls = snapshot.lastAutoControls,
+                    originalSidecarPath = snapshot.lastOriginalSidecarPath,
+                    reportSidecarPath = snapshot.lastReportSidecarPath,
+                    aiRecipe = snapshot.lastAiRecipe,
+                ),
+            )
+        }
+
+        // Fast instant swap: once both modes are processed, NEVER retrigger processing or Gemini!
+        if (!allowOfflinePreview && !forceRefreshAi) {
+            val cached = modeResultCache["$shotCacheKeyBase:${targetMode.name}"]
+            if (cached != null) {
+                _uiState.update { current ->
+                    current.copy(
+                        processingMode = targetMode,
+                        isReprocessing = false,
+                        reprocessingMessageRes = null,
+                        lastPhotoUri = cached.contentUri,
+                        lastThumbnail = cached.thumbnail ?: current.lastThumbnail,
+                        lastReport = cached.report,
+                        lastAutoControls = cached.autoControls,
+                        lastOriginalSidecarPath = cached.originalSidecarPath,
+                        lastReportSidecarPath = cached.reportSidecarPath,
+                        lastAiRecipe = cached.aiRecipe ?: current.lastAiRecipe,
+                        errorMessageRes = null,
+                        statusMessageText = null,
+                        statusMessageRes = null,
+                    )
+                }
+                onDone()
+                return
+            }
+        }
+
         _uiState.update {
             it.copy(
                 processingMode = targetMode,
@@ -486,6 +546,23 @@ class CameraViewModel(
                 if (cachedOrNewRecipe != null) {
                     aiRecipeCache[updatedRecord.id] = cachedOrNewRecipe
                 }
+                val resultMode = if (saved.report.usedAiDarkroom) {
+                    ProcessingMode.AI_DARKROOM
+                } else {
+                    ProcessingMode.RULES_57
+                }
+                if (modeResultCache.size > 40) {
+                    modeResultCache.clear()
+                }
+                modeResultCache["${updatedRecord.id}:${resultMode.name}"] = CachedModeResult(
+                    contentUri = saved.contentUri,
+                    thumbnail = saved.thumbnail,
+                    report = saved.report,
+                    autoControls = saved.autoControls,
+                    originalSidecarPath = saved.originalSidecarPath,
+                    reportSidecarPath = saved.reportSidecarPath,
+                    aiRecipe = saved.aiRecipe ?: snapshot.lastAiRecipe,
+                )
                 val isNewestShot = persistedList.firstOrNull()?.id == updatedRecord.id
                 _uiState.update { current ->
                     val withShot = CameraStateReducer.upsertRecentShot(

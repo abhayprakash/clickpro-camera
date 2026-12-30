@@ -197,31 +197,22 @@ fun ReviewScreen(
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
 
-    // NOTE: Never call Bitmap.recycle() synchronously on UI bitmaps exposed to Compose Image!
+    val activeDisplayMode = if (report?.usedAiDarkroom == true) {
+        ProcessingMode.AI_DARKROOM
+    } else {
+        ProcessingMode.RULES_57
+    }
+    val shotCacheKey = selectedShotId ?: photoUri.toString()
+    val modeBitmaps = remember(shotCacheKey) { androidx.compose.runtime.mutableStateMapOf<ProcessingMode, Bitmap>() }
     var processedBitmap by remember(photoUri, photoRevision) { mutableStateOf<Bitmap?>(null) }
-    var previewBaseRgb by remember(photoUri, photoRevision) { mutableStateOf<RgbImage?>(null) }
-    var adjustedPreviewBitmap by remember(photoUri, photoRevision) { mutableStateOf<Bitmap?>(null) }
     var originalBitmap by remember(photoUri, originalSidecarPath) { mutableStateOf<Bitmap?>(null) }
 
     var rulesSheetOpen by remember(photoUri) { mutableStateOf(false) }
-    var adjustSheetOpen by remember(photoUri) { mutableStateOf(false) }
     var shareSheetOpen by remember(photoUri) { mutableStateOf(false) }
     var isCreatingShareCard by remember { mutableStateOf(false) }
-    var adjustState by remember(photoUri, photoRevision, autoControls) {
-        mutableStateOf(AdjustSessionState(autoControls = autoControls))
-    }
     var reviewBannerRes by remember { mutableStateOf<Int?>(null) }
 
-    var containerSize by remember { mutableStateOf(IntSize.Zero) }
-    var wipeFraction by remember(photoUri) { mutableFloatStateOf(BeforeAfterWipeMath.CENTER_FRACTION) }
-    var rawDragFraction by remember(photoUri) { mutableFloatStateOf(BeforeAfterWipeMath.CENTER_FRACTION) }
-    var isDraggingWipe by remember { mutableStateOf(false) }
     var isPeekingOriginal by remember { mutableStateOf(false) }
-    var revealPlayedForUri by remember(photoUri) { mutableStateOf(false) }
-
-    LaunchedEffect(isSavingAdjustment) {
-        adjustState = adjustState.copy(isSaving = isSavingAdjustment)
-    }
 
     LaunchedEffect(reviewBannerRes) {
         if (reviewBannerRes != null) {
@@ -231,67 +222,39 @@ fun ReviewScreen(
     }
 
     // Parallel load: processed photo displays IMMEDIATELY while original loads concurrently.
-    LaunchedEffect(photoUri, photoRevision, originalSidecarPath) {
+    // If this shot+mode already has a cached bitmap in memory, reuse it without reloading!
+    LaunchedEffect(photoUri, photoRevision, originalSidecarPath, activeDisplayMode) {
         coroutineScope {
-            val processedDeferred = async(Dispatchers.IO) {
-                loadReviewBitmap(context, photoUri, maxPixels = 1_400_000L)
-            }
-            val originalDeferred = async(Dispatchers.IO) {
-                loadOriginalSidecarBitmap(originalSidecarPath)
-            }
-            processedBitmap = processedDeferred.await()
-            originalBitmap = originalDeferred.await()
-        }
-    }
-
-    // Lazy previewBaseRgb: build ONLY when user opens Adjust (saves RAM & speeds Review open!).
-    LaunchedEffect(adjustSheetOpen, processedBitmap) {
-        val bmp = processedBitmap ?: return@LaunchedEffect
-        if (adjustSheetOpen && previewBaseRgb == null && !bmp.isRecycled) {
-            previewBaseRgb = withContext(Dispatchers.Default) {
-                RgbImageBridge.toRgbImage(bmp)
-            }
-        }
-    }
-
-    // "The Reveal" one-shot smooth 600ms auto-wipe (0.24 -> 0.50) honoring animator duration scale.
-    LaunchedEffect(photoUri, originalBitmap != null) {
-        if (originalBitmap != null && !revealPlayedForUri && !isDraggingWipe) {
-            revealPlayedForUri = true
-            val animScale = runCatching {
-                Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
-            }.getOrDefault(1f)
-            if (animScale > 0f) {
-                val revealAnim = Animatable(BeforeAfterWipeMath.REVEAL_START_FRACTION)
-                wipeFraction = BeforeAfterWipeMath.REVEAL_START_FRACTION
-                revealAnim.animateTo(
-                    targetValue = BeforeAfterWipeMath.CENTER_FRACTION,
-                    animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
-                ) {
-                    if (!isDraggingWipe) {
-                        wipeFraction = value
-                        rawDragFraction = value
-                    }
+            val cachedModeBmp = modeBitmaps[activeDisplayMode]?.takeIf { !it.isRecycled }
+            val processedDeferred = if (cachedModeBmp == null) {
+                async(Dispatchers.IO) {
+                    loadReviewBitmap(context, photoUri, maxPixels = 1_400_000L)
                 }
+            } else {
+                null
+            }
+            val originalDeferred = if (originalBitmap == null || originalBitmap?.isRecycled == true) {
+                async(Dispatchers.IO) {
+                    loadOriginalSidecarBitmap(originalSidecarPath)
+                }
+            } else {
+                null
+            }
+            val loadedProcessed = cachedModeBmp ?: processedDeferred?.await()
+            if (loadedProcessed != null && !loadedProcessed.isRecycled) {
+                processedBitmap = loadedProcessed
+                modeBitmaps[activeDisplayMode] = loadedProcessed
+            }
+            if (originalDeferred != null) {
+                originalBitmap = originalDeferred.await()
             }
         }
     }
 
-    LaunchedEffect(adjustState.userDelta, previewBaseRgb) {
-        val base = previewBaseRgb ?: return@LaunchedEffect
-        val delta = adjustState.userDelta
-        if (delta.isZero()) {
-            adjustedPreviewBitmap = null
-            return@LaunchedEffect
-        }
-        adjustedPreviewBitmap = withContext(Dispatchers.Default) {
-            val adjustedRgb = DaylightEngine.applyControlDelta(base, delta)
-            RgbImageBridge.toBitmap(adjustedRgb)
-        }
-    }
-
-    val displayProcessed = adjustedPreviewBitmap ?: processedBitmap ?: fallbackThumbnail
-    val anySheetOpen = adjustSheetOpen || rulesSheetOpen || shareSheetOpen
+    val displayProcessed = modeBitmaps[activeDisplayMode]?.takeIf { !it.isRecycled }
+        ?: processedBitmap
+        ?: fallbackThumbnail
+    val anySheetOpen = rulesSheetOpen || shareSheetOpen
     val canCompare = displayProcessed != null &&
         !displayProcessed.isRecycled &&
         originalBitmap != null &&
@@ -300,21 +263,10 @@ fun ReviewScreen(
 
     val isBusy = isReprocessing || isImportingPhoto || isCreatingShareCard
 
-    val effectiveFraction by animateFloatAsState(
-        targetValue = if (isPeekingOriginal) 1f else wipeFraction,
-        animationSpec = tween(durationMillis = if (isDraggingWipe) 0 else 110),
-        label = "wipeFraction",
-    )
-
-    val leftTagAlpha by animateFloatAsState(
-        targetValue = if (isPeekingOriginal || effectiveFraction > 0.18f) 0.92f else 0f,
-        animationSpec = tween(durationMillis = 160),
-        label = "leftTagAlpha",
-    )
-    val rightTagAlpha by animateFloatAsState(
-        targetValue = if (!isPeekingOriginal && effectiveFraction < 0.82f) 0.92f else 0f,
-        animationSpec = tween(durationMillis = 160),
-        label = "rightTagAlpha",
+    val originalPeekAlpha by animateFloatAsState(
+        targetValue = if (isPeekingOriginal && canCompare) 1f else 0f,
+        animationSpec = tween(durationMillis = 80),
+        label = "originalPeekAlpha",
     )
 
     val photoDimAlpha by animateFloatAsState(
@@ -326,14 +278,12 @@ fun ReviewScreen(
     val compareCd = stringResource(R.string.cd_compare_divider)
     val showOrigLabel = stringResource(R.string.a11y_show_original)
     val showClickProLabel = stringResource(R.string.a11y_show_clickpro)
-    val centerSplitLabel = stringResource(R.string.a11y_center_split)
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(DaylightPalette.PureBlack)
-            .semantics { isTraversalGroup = true }
-            .onSizeChanged { containerSize = it },
+            .semantics { isTraversalGroup = true },
     ) {
         Box(
             modifier = Modifier
@@ -345,18 +295,11 @@ fun ReviewScreen(
                         role = Role.Button
                         customActions = listOf(
                             CustomAccessibilityAction(showOrigLabel) {
-                                wipeFraction = BeforeAfterWipeMath.MAX_FRACTION
-                                rawDragFraction = wipeFraction
+                                isPeekingOriginal = true
                                 true
                             },
                             CustomAccessibilityAction(showClickProLabel) {
-                                wipeFraction = BeforeAfterWipeMath.MIN_FRACTION
-                                rawDragFraction = wipeFraction
-                                true
-                            },
-                            CustomAccessibilityAction(centerSplitLabel) {
-                                wipeFraction = BeforeAfterWipeMath.CENTER_FRACTION
-                                rawDragFraction = wipeFraction
+                                isPeekingOriginal = false
                                 true
                             },
                         )
@@ -366,43 +309,17 @@ fun ReviewScreen(
                     if (!canCompare) return@pointerInput
                     detectTapGestures(
                         onPress = {
-                            // 180ms hold delay prevents accidental Original flash when starting a horizontal wipe drag!
                             val holdJob = coroutineScope.launch {
-                                delay(BeforeAfterWipeMath.HOLD_TO_PEEK_DELAY_MS)
-                                if (!isDraggingWipe) {
-                                    isPeekingOriginal = true
-                                }
+                                delay(120L)
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                isPeekingOriginal = true
                             }
                             tryAwaitRelease()
                             holdJob.cancel()
-                            isPeekingOriginal = false
-                        },
-                    )
-                }
-                .pointerInput(canCompare, containerSize.width) {
-                    if (!canCompare || containerSize.width <= 0) return@pointerInput
-                    detectHorizontalDragGestures(
-                        onDragStart = {
-                            isDraggingWipe = true
-                            isPeekingOriginal = false
-                            rawDragFraction = wipeFraction
-                        },
-                        onDragEnd = { isDraggingWipe = false },
-                        onDragCancel = { isDraggingWipe = false },
-                        onHorizontalDrag = { change, dragAmount ->
-                            change.consume()
-                            val prevSnapped = BeforeAfterWipeMath.applyCenterSnap(rawDragFraction)
-                            val updatedRaw = BeforeAfterWipeMath.applyDrag(
-                                currentFraction = rawDragFraction,
-                                deltaPx = dragAmount,
-                                containerWidthPx = containerSize.width.toFloat(),
-                            )
-                            val nextSnapped = BeforeAfterWipeMath.applyCenterSnap(updatedRaw)
-                            if (BeforeAfterWipeMath.crossedCenter(prevSnapped, nextSnapped)) {
+                            if (isPeekingOriginal) {
                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                             }
-                            rawDragFraction = updatedRaw
-                            wipeFraction = nextSnapped
+                            isPeekingOriginal = false
                         },
                     )
                 },
@@ -424,99 +341,31 @@ fun ReviewScreen(
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
-                        .drawWithContent {
-                            val splitX = size.width * effectiveFraction
-                            clipRect(left = 0f, top = 0f, right = splitX, bottom = size.height) {
-                                this@drawWithContent.drawContent()
-                            }
-                        },
+                        .alpha(originalPeekAlpha),
                 )
 
-                if (!isPeekingOriginal && containerSize.width > 0 && containerSize.height > 0) {
-                    val splitX = containerSize.width * effectiveFraction
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val lineX = size.width * effectiveFraction
-                        val lineTop = 108.dp.toPx().coerceAtMost(size.height * 0.25f)
-                        val lineBottom = (size.height - 140.dp.toPx()).coerceAtLeast(size.height * 0.72f)
-                        drawLine(
-                            color = DaylightPalette.PureBlack.copy(alpha = 0.40f),
-                            start = Offset(lineX, lineTop),
-                            end = Offset(lineX, lineBottom),
-                            strokeWidth = 3.5.dp.toPx(),
-                        )
-                        drawLine(
-                            color = DaylightPalette.PureWhite.copy(alpha = 0.85f),
-                            start = Offset(lineX, lineTop),
-                            end = Offset(lineX, lineBottom),
-                            strokeWidth = 1.5.dp.toPx(),
-                        )
-                    }
-
-                    val handleSizePx = with(density) {
-                        DaylightLayoutSpec.REVIEW_WIPE_HANDLE_DP.dp.toPx()
-                    }
-                    Box(
-                        modifier = Modifier
-                            .offset {
-                                IntOffset(
-                                    x = (splitX - handleSizePx / 2f).roundToInt(),
-                                    y = ((containerSize.height - handleSizePx) / 2f).roundToInt(),
-                                )
-                            }
-                            .size(DaylightLayoutSpec.REVIEW_WIPE_HANDLE_DP.dp)
-                            .clip(CircleShape)
-                            .background(DaylightPalette.ScrimDark)
-                            .border(
-                                width = if (isDraggingWipe) 1.5.dp else 1.dp,
-                                color = if (isDraggingWipe) DaylightPalette.WarmGold else DaylightPalette.PureWhite.copy(alpha = 0.78f),
-                                shape = CircleShape,
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        WipeChevronsGlyph(
-                            tint = if (isDraggingWipe) DaylightPalette.WarmGold else DaylightPalette.PureWhite,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-
-                val photoTopPx = if (containerSize.width > 0 && containerSize.height > 0) {
-                    val scale = minOf(
-                        containerSize.width.toFloat() / displayProcessed.width.coerceAtLeast(1),
-                        containerSize.height.toFloat() / displayProcessed.height.coerceAtLeast(1),
-                    )
-                    ((containerSize.height - displayProcessed.height * scale) * 0.5f).coerceAtLeast(0f)
-                } else {
-                    0f
-                }
-                val minSafeTopPx = with(density) { 104.dp.toPx() }
-                val tagAnchorTopDp = with(density) {
-                    val idealAbovePhoto = photoTopPx - 38.dp.toPx()
-                    idealAbovePhoto.coerceAtLeast(minSafeTopPx).toDp()
-                }
-
-                Row(
+                // Quiet floating "Original" pill visible ONLY while press-and-holding to peek
+                AnimatedVisibility(
+                    visible = isPeekingOriginal,
+                    enter = fadeIn(tween(80)),
+                    exit = fadeOut(tween(120)),
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .padding(top = tagAnchorTopDp, start = 20.dp, end = 20.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                        .statusBarsPadding()
+                        .padding(top = 72.dp),
                 ) {
-                    WipeSideTag(
-                        text = stringResource(R.string.review_original),
-                        highlighted = isPeekingOriginal,
-                        modifier = Modifier.alpha(leftTagAlpha),
-                    )
-                    WipeSideTag(
-                        text = if (report?.usedAiDarkroom == true) {
-                            "${stringResource(R.string.review_clickpro)} · ${stringResource(R.string.mode_ai)}"
-                        } else {
-                            stringResource(R.string.review_clickpro)
-                        },
-                        highlighted = true,
-                        modifier = Modifier.alpha(rightTagAlpha),
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(DaylightPalette.PureBlack.copy(alpha = 0.60f))
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.review_original),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = DaylightPalette.PureWhite,
+                        )
+                    }
                 }
             }
         }
@@ -579,7 +428,6 @@ fun ReviewScreen(
                 contentDescription = stringResource(R.string.cd_back),
                 onClick = {
                     when {
-                        adjustSheetOpen -> adjustSheetOpen = false
                         rulesSheetOpen -> rulesSheetOpen = false
                         shareSheetOpen -> shareSheetOpen = false
                         else -> onBack()
@@ -879,20 +727,28 @@ fun ReviewScreen(
                             .clip(RoundedCornerShape(999.dp))
                             .background(DaylightPalette.DarkroomSurface.copy(alpha = 0.92f))
                             .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
-                            .clickable(role = Role.Button) {
+                            .clickable(enabled = !isBusy, role = Role.Button) {
                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                 rulesSheetOpen = false
-                                adjustSheetOpen = true
+                                when (GooglePhotosBridge.launchEditInGooglePhotos(context, photoUri)) {
+                                    PhotosLaunchOutcome.OPENED_GOOGLE_PHOTOS -> Unit
+                                    PhotosLaunchOutcome.OPENED_FALLBACK_APP ->
+                                        reviewBannerRes = R.string.info_photos_fallback
+                                    PhotosLaunchOutcome.NO_APP_AVAILABLE ->
+                                        reviewBannerRes = R.string.error_no_editor
+                                }
                             }
                             .padding(horizontal = 20.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        SlidersTuneGlyph(modifier = Modifier.size(16.dp))
+                        ExternalOpenGlyph(tint = DaylightPalette.PureWhite, modifier = Modifier.size(16.dp))
                         Text(
-                            text = stringResource(R.string.review_adjust),
+                            text = stringResource(R.string.review_edit_in_photos),
                             style = MaterialTheme.typography.labelLarge,
                             color = DaylightPalette.PureWhite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
 
@@ -944,7 +800,6 @@ fun ReviewScreen(
                     .fillMaxSize()
                     .background(DaylightPalette.PureBlack.copy(alpha = 0.56f))
                     .clickable(role = Role.Button, onClickLabel = stringResource(R.string.cd_close)) {
-                        adjustSheetOpen = false
                         rulesSheetOpen = false
                         shareSheetOpen = false
                     },
@@ -982,32 +837,6 @@ fun ReviewScreen(
             )
         }
 
-        AnimatedVisibility(
-            visible = adjustSheetOpen,
-            enter = slideInVertically(tween(220)) { it } + fadeIn(tween(180)),
-            exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(150)),
-            modifier = Modifier.align(Alignment.BottomCenter),
-        ) {
-            GooglePhotosAdjustSheet(
-                state = adjustState,
-                onSelectTab = { tab ->
-                    adjustState = AdjustSessionReducer.selectTab(adjustState, tab)
-                },
-                onChangeControl = { id, displayed ->
-                    adjustState = AdjustSessionReducer.updateDisplayedValue(adjustState, id, displayed)
-                },
-                onReset = {
-                    adjustState = AdjustSessionReducer.resetToAuto(adjustState)
-                },
-                onSave = {
-                    onSaveAdjustments(adjustState.userDelta) {
-                        adjustSheetOpen = false
-                        adjustState = AdjustSessionReducer.resetToAuto(adjustState)
-                    }
-                },
-                onClose = { adjustSheetOpen = false },
-            )
-        }
 
         // Clean Share / Export choice sheet: Share Photo, Share Before/After 4:5 Card, Edit in Google Photos.
         AnimatedVisibility(
