@@ -130,8 +130,8 @@ class ClickProEssentialsTest {
         assertTrue(gradle.contains("applicationId = \"com.abhayprakash.clickpro\""))
         assertTrue(gradle.contains("compileSdk = 36"))
         assertTrue(gradle.contains("targetSdk = 36"))
-        assertTrue(gradle.contains("versionCode = 27"))
-        assertTrue(gradle.contains("versionName = \"2.10.0\""))
+        assertTrue(gradle.contains("versionCode = 28"))
+        assertTrue(gradle.contains("versionName = \"2.11.0\""))
         assertTrue(gradle.contains("isMinifyEnabled = true"))
         assertTrue(gradle.contains("isShrinkResources = true"))
         assertFalse(

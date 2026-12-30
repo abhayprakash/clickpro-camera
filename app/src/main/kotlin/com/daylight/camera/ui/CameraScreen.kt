@@ -568,8 +568,8 @@ fun CameraScreen(
             else -> null
         }
 
-        LaunchedEffect(uiState.isRecordingVideo, uiState.isReviewOpen, bannerText, zoomPillVisible) {
-            if (uiState.isRecordingVideo || uiState.isReviewOpen || bannerText != null || zoomPillVisible) {
+        LaunchedEffect(uiState.isRecordingVideo, uiState.isReviewOpen, zoomPillVisible) {
+            if (uiState.isRecordingVideo || uiState.isReviewOpen || zoomPillVisible) {
                 isLookPickerOpen = false
             }
         }
@@ -585,9 +585,13 @@ fun CameraScreen(
         ) {
             LookChip(
                 selectedLook = uiState.selectedLook,
-                expanded = isLookPickerOpen && bannerText == null && !zoomPillVisible,
+                expanded = isLookPickerOpen,
                 onClick = {
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    if (!isLookPickerOpen && bannerText != null) {
+                        viewModel.onDismissStatusMessage()
+                        viewModel.onDismissError()
+                    }
                     isLookPickerOpen = !isLookPickerOpen
                 },
             )
@@ -595,7 +599,7 @@ fun CameraScreen(
 
         // Expandable 3-Look bar shown strictly on demand below the top bar.
         AnimatedVisibility(
-            visible = isLookPickerOpen && !uiState.isRecordingVideo && bannerText == null && !zoomPillVisible,
+            visible = isLookPickerOpen && !uiState.isRecordingVideo && !zoomPillVisible,
             enter = fadeIn(tween(150)),
             exit = fadeOut(tween(120)),
             modifier = Modifier
@@ -746,10 +750,12 @@ fun CameraScreen(
                     .padding(horizontal = DaylightLayoutSpec.DOCK_HORIZONTAL_PADDING_DP.dp),
             ) {
                 val lastThumb = uiState.lastThumbnail
-                if (!uiState.isRecordingVideo && lastThumb != null && !lastThumb.isRecycled) {
+                val isProcessingShot = uiState.pendingCaptures > 0 || uiState.isImportingPhoto
+                val hasValidThumb = lastThumb != null && !lastThumb.isRecycled
+                if (!uiState.isRecordingVideo && (hasValidThumb || isProcessingShot)) {
                     LastPhotoThumbnail(
-                        thumbnail = lastThumb,
-                        isProcessing = uiState.pendingCaptures > 0 || uiState.isImportingPhoto,
+                        thumbnail = if (hasValidThumb) lastThumb else null,
+                        isProcessing = isProcessingShot,
                         onOpenReview = viewModel::onOpenReview,
                         onPickExternalPhoto = {
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)

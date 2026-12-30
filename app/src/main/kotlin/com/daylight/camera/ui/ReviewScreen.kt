@@ -588,43 +588,6 @@ fun ReviewScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (originalBitmap != null && originalBitmap?.isRecycled == false) {
-                    val compareToggleCd = stringResource(R.string.cd_compare_toggle)
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (compareWipeActive) DaylightPalette.RichGlassScrim
-                                else DaylightPalette.ScrimDark.copy(alpha = 0.72f),
-                            )
-                            .border(
-                                width = 1.dp,
-                                color = if (compareWipeActive) DaylightPalette.WarmGold else DaylightPalette.HairlineWhite,
-                                shape = CircleShape,
-                            )
-                            .clickable(role = Role.Button, onClickLabel = compareToggleCd) {
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                compareWipeActive = !compareWipeActive
-                                isPeekingOriginal = false
-                                if (compareWipeActive) {
-                                    wipeFraction = BeforeAfterWipeMath.CENTER_FRACTION
-                                    rawDragFraction = BeforeAfterWipeMath.CENTER_FRACTION
-                                }
-                            }
-                            .semantics {
-                                contentDescription = compareToggleCd
-                                this.selected = compareWipeActive
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        WipeChevronsGlyph(
-                            tint = if (compareWipeActive) DaylightPalette.WarmGold else DaylightPalette.LookUnselectedWhite,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-
                 ReviewActionPill(
                     label = stringResource(R.string.review_top_import),
                     contentDescription = stringResource(R.string.review_import_photo),
@@ -768,6 +731,43 @@ fun ReviewScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                if (originalBitmap != null && originalBitmap?.isRecycled == false) {
+                    val compareToggleCd = stringResource(R.string.cd_compare_toggle)
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(DaylightPalette.RichGlassScrim)
+                                .border(
+                                    width = 1.dp,
+                                    color = if (compareWipeActive) DaylightPalette.WarmGold else DaylightPalette.HairlineWhite,
+                                    shape = CircleShape,
+                                )
+                                .clickable(role = Role.Button, onClickLabel = compareToggleCd) {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    compareWipeActive = !compareWipeActive
+                                    isPeekingOriginal = false
+                                    if (compareWipeActive) {
+                                        wipeFraction = BeforeAfterWipeMath.CENTER_FRACTION
+                                        rawDragFraction = BeforeAfterWipeMath.CENTER_FRACTION
+                                    }
+                                }
+                                .semantics {
+                                    contentDescription = compareToggleCd
+                                    this.selected = compareWipeActive
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            WipeChevronsGlyph(
+                                tint = if (compareWipeActive) DaylightPalette.WarmGold else DaylightPalette.LookUnselectedWhite,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,

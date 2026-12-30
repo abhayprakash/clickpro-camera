@@ -103,6 +103,7 @@ class CameraViewModel(
         val aiRecipe: com.daylight.colorengine.AiPhotoRecipe?,
     )
     private val modeResultCache = java.util.concurrent.ConcurrentHashMap<String, CachedModeResult>()
+    private val autoAiAttemptedShots = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
     private val captureQueue = CaptureQueue<QueuedCapture>(
         scope = viewModelScope,
@@ -717,6 +718,18 @@ class CameraViewModel(
     fun onOpenReview() {
         _uiState.update { CameraStateReducer.openReview(it) }
         hydrateRecentShotsVault(syncExternalDeletes = true)
+        val snap = _uiState.value
+        val activeShot = snap.activeShot
+        val shotKey = activeShot?.id ?: snap.lastPhotoUri?.toString()
+        if (shotKey != null &&
+            !snap.isReprocessing &&
+            !snap.isImportingPhoto &&
+            snap.lastReport?.usedAiDarkroom != true &&
+            autoAiAttemptedShots.putIfAbsent(shotKey, true) == null
+        ) {
+            if (autoAiAttemptedShots.size > 100) autoAiAttemptedShots.clear()
+            onReprocessLastPhoto(ProcessingMode.AI_DARKROOM)
+        }
     }
 
     fun onCloseReview() {

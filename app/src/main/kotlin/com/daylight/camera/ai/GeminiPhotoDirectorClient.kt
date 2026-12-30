@@ -125,8 +125,8 @@ class GeminiPhotoDirectorClient(
     }
 
     companion object {
-        // ~640x480 ~= 307k-380k pixels -> fast ~45 KB JPEG upload and < 1.5 MB RAM during AI analysis
-        private const val AI_PREVIEW_MAX_PIXELS: Long = 380_000L
+        // ~512px max edge ~= 220k pixels -> faster JPEG upload & fewer vision tokens during AI analysis
+        private const val AI_PREVIEW_MAX_PIXELS: Long = 220_000L
         const val MANAGED_PROXY_URL: String = "https://clickpro-ai-proxy-1081902975782.us-east1.run.app/api/direct"
 
         internal fun mapHttpError(statusCode: Int, responseBody: String): String {
