@@ -798,8 +798,8 @@ export async function requestAiPhotoRecipe({
   let parsed;
   try {
     parsed = JSON.parse(cleaned);
-  } catch (err) {
-    throw new Error(`Could not parse AI recipe JSON: ${err.message}`);
+  } catch {
+    throw new Error("AI couldn't finish this edit right now. Please try again — your photo is safe in True Color.");
   }
 
   const sanitized = sanitizeAiRecipe(parsed);

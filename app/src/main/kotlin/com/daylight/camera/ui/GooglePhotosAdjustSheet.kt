@@ -176,8 +176,13 @@ fun GooglePhotosAdjustSheet(
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
-    val controlsForTab = remember(state.activeTab) {
-        AdjustControlId.entries.filter { it.tab == state.activeTab }
+    // Steve Jobs brutal simplification: 3 human controls, zero tabs.
+    val simpleControls = remember {
+        listOf(
+            AdjustControlId.BRIGHTNESS,
+            AdjustControlId.WARMTH,
+            AdjustControlId.POP,
+        )
     }
 
     val closeCd = stringResource(R.string.cd_close)
@@ -198,7 +203,7 @@ fun GooglePhotosAdjustSheet(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(24.dp)
+                .heightIn(min = 48.dp)
                 .pointerInput(onClose) {
                     var dragY = 0f
                     detectVerticalDragGestures(
@@ -223,7 +228,7 @@ fun GooglePhotosAdjustSheet(
 
         Spacer(modifier = Modifier.height(6.dp))
 
-        // Header: Reset | Tab selector (Lighting · Color · Detail) | Save (all >=48dp touch height)
+        // Header: Reset | Adjust | Save (all >=48dp touch height, zero tabs)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -247,41 +252,11 @@ fun GooglePhotosAdjustSheet(
                 )
             }
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                AdjustTab.entries.forEach { tab ->
-                    val selected = tab == state.activeTab
-                    val tabLabel = stringResource(tab.labelRes)
-                    Box(
-                        modifier = Modifier
-                            .heightIn(min = 44.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(
-                                if (selected) DaylightPalette.PureWhite.copy(alpha = 0.14f)
-                                else DaylightPalette.PureBlack.copy(alpha = 0f),
-                            )
-                            .clickable(role = Role.Tab, onClickLabel = tabLabel) {
-                                if (!selected) {
-                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                    onSelectTab(tab)
-                                }
-                            }
-                            .semantics { stateDescription = if (selected) tabLabel else "" }
-                            .padding(horizontal = 11.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = tabLabel,
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            ),
-                            color = if (selected) DaylightPalette.PureWhite else DaylightPalette.LookUnselectedWhite,
-                        )
-                    }
-                }
-            }
+            Text(
+                text = stringResource(R.string.review_adjust),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = DaylightPalette.PureWhite,
+            )
 
             Box(
                 modifier = Modifier
@@ -306,33 +281,39 @@ fun GooglePhotosAdjustSheet(
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
-        // Responsive scrollable sliders list for active tab (safe at 2x font & landscape)
+        // Only 3 human sliders: Light, Warmth, Pop
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 260.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            controlsForTab.forEach { control ->
+            simpleControls.forEach { control ->
                 val displayVal = state.displayedValue(control)
                 val autoVal = state.autoValue(control)
-                val isModified = abs(state.deltaValue(control)) > if (control.isDegrees) 0.05f else 0.5f
+                val isModified = abs(state.deltaValue(control)) > 0.5f
+                val humanLabel = when (control) {
+                    AdjustControlId.BRIGHTNESS -> "Light"
+                    AdjustControlId.WARMTH -> "Warmth"
+                    AdjustControlId.POP -> "Pop"
+                    else -> stringResource(control.labelRes)
+                }
 
                 AdjustSliderRow(
-                    label = stringResource(control.labelRes),
+                    label = humanLabel,
                     value = displayVal,
                     autoValue = autoVal,
                     minValue = control.minValue,
                     maxValue = control.maxValue,
-                    isDegrees = control.isDegrees,
+                    isDegrees = false,
                     isModified = isModified,
                     onValueChange = { updated -> onChangeControl(control, updated) },
                 )
             }
         }
+        Spacer(modifier = Modifier.height(8.dp))
     }
 }
 
@@ -404,7 +385,7 @@ private fun AdjustSliderRow(
                 activeTrackColor = DaylightPalette.WarmGold,
                 inactiveTrackColor = DaylightPalette.HairlineWhite,
             ),
-            modifier = Modifier.height(28.dp),
+            modifier = Modifier.heightIn(min = 48.dp),
         )
     }
 }
