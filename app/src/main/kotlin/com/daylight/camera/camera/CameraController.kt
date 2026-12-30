@@ -14,6 +14,7 @@ import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
+import androidx.camera.core.CameraEffect
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
@@ -23,6 +24,7 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.core.SurfaceOrientedMeteringPointFactory
 import androidx.camera.core.UseCase
+import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -127,6 +129,7 @@ class CameraController(private val appContext: Context) {
         analyzer: ImageAnalysis.Analyzer? = null,
         targetRotation: Int = Surface.ROTATION_0,
         captureMode: CaptureMode = CaptureMode.PHOTO,
+        videoEffect: CameraEffect? = null,
     ): BindInfo {
         stopVideoRecording()
         val provider = getCameraProvider()
@@ -171,12 +174,37 @@ class CameraController(private val appContext: Context) {
                 .build()
             val videoCap = VideoCapture.withOutput(recorder)
             camera = try {
-                val list = mutableListOf<UseCase>(preview, videoCap)
-                if (imageAnalysis != null) list += imageAnalysis
-                provider.bindToLifecycle(lifecycleOwner, selector, *list.toTypedArray())
+                if (videoEffect != null) {
+                    val group = UseCaseGroup.Builder()
+                        .addUseCase(preview)
+                        .addUseCase(videoCap)
+                        .apply { if (imageAnalysis != null) addUseCase(imageAnalysis) }
+                        .addEffect(videoEffect)
+                        .build()
+                    provider.bindToLifecycle(lifecycleOwner, selector, group)
+                } else {
+                    val list = mutableListOf<UseCase>(preview, videoCap)
+                    if (imageAnalysis != null) list += imageAnalysis
+                    provider.bindToLifecycle(lifecycleOwner, selector, *list.toTypedArray())
+                }
             } catch (_: IllegalArgumentException) {
                 provider.unbindAll()
-                provider.bindToLifecycle(lifecycleOwner, selector, preview, videoCap)
+                // Fallback 1: Try UseCaseGroup without ImageAnalysis
+                try {
+                    if (videoEffect != null) {
+                        val group = UseCaseGroup.Builder()
+                            .addUseCase(preview)
+                            .addUseCase(videoCap)
+                            .addEffect(videoEffect)
+                            .build()
+                        provider.bindToLifecycle(lifecycleOwner, selector, group)
+                    } else {
+                        provider.bindToLifecycle(lifecycleOwner, selector, preview, videoCap)
+                    }
+                } catch (_: IllegalArgumentException) {
+                    provider.unbindAll()
+                    provider.bindToLifecycle(lifecycleOwner, selector, preview, videoCap)
+                }
             }
             imageCapture = null
             videoCapture = videoCap

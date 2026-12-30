@@ -164,6 +164,10 @@ fun CameraScreen(
 
     var glRenderer by remember { mutableStateOf<DaylightGlRenderer?>(null) }
     var glSurfaceView by remember { mutableStateOf<GLSurfaceView?>(null) }
+    val videoEffect = remember { com.daylight.camera.gl.DaylightVideoEffect(com.daylight.camera.gl.UniformSmoother()) }
+    DisposableEffect(videoEffect) {
+        onDispose { videoEffect.release() }
+    }
 
     val previewAnalyzer = remember {
         PreviewAnalyzer(
@@ -172,6 +176,12 @@ fun CameraScreen(
                 latestAnalysis = analysis
                 glRenderer?.updateTargetUniforms(analysis.uniforms)
                 glRenderer?.updateSkinField(
+                    bytes = analysis.skinField,
+                    width = analysis.skinFieldWidth,
+                    height = analysis.skinFieldHeight,
+                )
+                videoEffect.updateTargetUniforms(analysis.uniforms)
+                videoEffect.updateSkinField(
                     bytes = analysis.skinField,
                     width = analysis.skinFieldWidth,
                     height = analysis.skinFieldHeight,
@@ -284,6 +294,7 @@ fun CameraScreen(
                 analyzer = previewAnalyzer,
                 targetRotation = rotation,
                 captureMode = uiState.captureMode,
+                videoEffect = videoEffect.cameraEffect,
             )
         }.onSuccess { info ->
             viewModel.onCameraBound(
@@ -304,6 +315,7 @@ fun CameraScreen(
 
     LaunchedEffect(uiState.brilliance, glRenderer) {
         glRenderer?.updateBrillianceImmediate(uiState.brilliance)
+        videoEffect.updateBrillianceImmediate(uiState.brilliance)
         cameraController.applyBrillianceExposureHint(uiState.brilliance)
     }
 
@@ -655,7 +667,7 @@ fun CameraScreen(
                 Spacer(modifier = Modifier.height(10.dp))
             }
 
-            if (uiState.captureMode == CaptureMode.PHOTO) {
+            if (!uiState.isRecordingVideo) {
                 LookStrip(
                     selectedLook = uiState.selectedLook,
                     onSelectLook = viewModel::onSelectLook,
