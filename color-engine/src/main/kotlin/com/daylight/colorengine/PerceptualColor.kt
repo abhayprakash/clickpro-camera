@@ -53,6 +53,32 @@ object PerceptualColor {
         r.pow(0.12).toFloat().coerceIn(0.90f, 1.06f)
     }
 
+    // Precomputed 2048-entry sin LUT for hue rotations (eliminates native Math.sin/cos in foliage/sky pixels!)
+    private const val TRIG_LUT_SIZE: Int = 2048
+    private const val TRIG_LUT_MASK: Int = TRIG_LUT_SIZE - 1
+    private const val DEG_TO_TRIG_IDX: Float = TRIG_LUT_SIZE / 360.0f
+    private val SIN_DEG_LUT: FloatArray = FloatArray(TRIG_LUT_SIZE + 1) { i ->
+        sin(i.toDouble() * (2.0 * PI / TRIG_LUT_SIZE)).toFloat()
+    }
+
+    private fun fastSinDeg(deg: Float): Float {
+        val scaled = deg * DEG_TO_TRIG_IDX
+        val base = scaled.toInt()
+        val frac = scaled - base
+        val i0 = base and TRIG_LUT_MASK
+        val v0 = SIN_DEG_LUT[i0]
+        return v0 + frac * (SIN_DEG_LUT[i0 + 1] - v0)
+    }
+
+    private fun fastCosDeg(deg: Float): Float {
+        val scaled = deg * DEG_TO_TRIG_IDX + (TRIG_LUT_SIZE / 4)
+        val base = scaled.toInt()
+        val frac = scaled - base
+        val i0 = base and TRIG_LUT_MASK
+        val v0 = SIN_DEG_LUT[i0]
+        return v0 + frac * (SIN_DEG_LUT[i0 + 1] - v0)
+    }
+
     private fun fastExpPow160(u: Float): Float {
         if (u <= 0f) return 1f
         if (u >= DECAY_LUT_MAX) return 0f
@@ -116,8 +142,11 @@ object PerceptualColor {
         vignetteWeight: Float = 0f,
         vignetteStrength: Float = 0.065f,
         skinStage: SkinProtectionStage = SkinProtection,
+        precomputedC: Float = -1f,
+        precomputedH: Float = 0f,
     ) {
-        val cIn = sqrt(aIn * aIn + bIn * bIn)
+        val hasPre = precomputedC >= 0f
+        val cIn = if (hasPre) precomputedC else sqrt(aIn * aIn + bIn * bIn)
         if (cIn < 1e-6f) {
             val hw = lookParams.highlightWarmth
             var aW = 0f
@@ -144,7 +173,7 @@ object PerceptualColor {
             return
         }
 
-        val hIn = ColorSpace.fastAtan2Deg(bIn, aIn)
+        val hIn = if (hasPre) precomputedH else ColorSpace.fastAtan2Deg(bIn, aIn)
         var hDeg = hIn
 
         // 1. Achromatic Neutral Guard
@@ -285,9 +314,15 @@ object PerceptualColor {
         }
 
         // 6. Shadow-floor chroma taper + night anti-neon cap (0.22 at night) + M7 -6% bg taper
-        val tShadowDay = 0.24f + 0.76f * ColorSpace.smoothstep(0.11f, 0.25f, lOut)
-        val tShadowNight = 0.38f + 0.62f * ColorSpace.smoothstep(0.025f, 0.12f, lOut)
-        val tShadow = ColorSpace.lerp(tShadowDay, tShadowNight, nightWeight)
+        val tShadow = when {
+            nightWeight <= 1e-4f -> 0.24f + 0.76f * ColorSpace.smoothstep(0.11f, 0.25f, lOut)
+            nightWeight >= 0.9999f -> 0.38f + 0.62f * ColorSpace.smoothstep(0.025f, 0.12f, lOut)
+            else -> ColorSpace.lerp(
+                0.24f + 0.76f * ColorSpace.smoothstep(0.11f, 0.25f, lOut),
+                0.38f + 0.62f * ColorSpace.smoothstep(0.025f, 0.12f, lOut),
+                nightWeight,
+            )
+        }
         val effectiveCap = min(lookParams.chromaCap, ColorSpace.lerp(0.26f, 0.22f, nightWeight))
         val bgChromaFactor = 1.0f - (0.06f * (vignetteStrength / 0.065f).coerceIn(0f, 1.15f)) * vignetteWeight
         val taper = tShadow * bgChromaFactor
@@ -307,9 +342,8 @@ object PerceptualColor {
             finalB = bIn * ratio
         } else {
             val cOut = min(effectiveCap, cIn * sC * taper).coerceAtLeast(0f)
-            val rad = hDeg.toDouble() * (PI / 180.0)
-            finalA = (cOut * cos(rad)).toFloat()
-            finalB = (cOut * sin(rad)).toFloat()
+            finalA = cOut * fastCosDeg(hDeg)
+            finalB = cOut * fastSinDeg(hDeg)
         }
 
         // Editorial GOLDEN print warmth: warm sunlit midtones/skin/sunset while protecting neutral white plates, teeth & tees!

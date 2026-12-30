@@ -82,33 +82,71 @@ object HorizonLeveler : HorizonLevelStage {
         } else {
             val scaleX = srcW.toFloat() / w.toFloat()
             val scaleY = srcH.toFloat() / h.toFloat()
+            // Precompute column bounds once instead of calling floor()/min()/max() 13.5M times
+            val colIx0 = IntArray(w)
+            val colIx1 = IntArray(w)
+            val colFx0 = FloatArray(w)
+            val colFx1 = FloatArray(w)
+            for (px in 0 until w) {
+                val fx0 = px * scaleX
+                val fx1 = min(srcW.toFloat(), (px + 1) * scaleX)
+                val ix0 = floor(fx0).toInt().coerceIn(0, srcW - 1)
+                val ix1 = floor(fx1 - 1e-4f).toInt().coerceIn(ix0, srcW - 1)
+                colIx0[px] = ix0
+                colIx1[px] = ix1
+                colFx0[px] = fx0
+                colFx1[px] = fx1
+            }
+            val lastSrcH = srcH - 1
             ParallelRows.forRowStripes(w, h) { _, yStart, yEnd ->
                 for (py in yStart until yEnd) {
                     val fy0 = py * scaleY
                     val fy1 = min(srcH.toFloat(), (py + 1) * scaleY)
-                    val iy0 = floor(fy0).toInt().coerceIn(0, srcH - 1)
-                    val iy1 = floor(fy1 - 1e-4f).toInt().coerceIn(iy0, srcH - 1)
+                    val iy0 = floor(fy0).toInt().coerceIn(0, lastSrcH)
+                    val iy1 = floor(fy1 - 1e-4f).toInt().coerceIn(iy0, lastSrcH)
                     val pRow = py * w
                     for (px in 0 until w) {
-                        val fx0 = px * scaleX
-                        val fx1 = min(srcW.toFloat(), (px + 1) * scaleX)
-                        val ix0 = floor(fx0).toInt().coerceIn(0, srcW - 1)
-                        val ix1 = floor(fx1 - 1e-4f).toInt().coerceIn(ix0, srcW - 1)
+                        val fx0 = colFx0[px]
+                        val fx1 = colFx1[px]
+                        val ix0 = colIx0[px]
+                        val ix1 = colIx1[px]
+                        val wxLeft = min(fx1, (ix0 + 1).toFloat()) - max(fx0, ix0.toFloat())
+                        val wxRight = if (ix1 > ix0) min(fx1, (ix1 + 1).toFloat()) - max(fx0, ix1.toFloat()) else 0f
                         var sumY = 0f
                         var sumW = 0f
                         for (sy in iy0..iy1) {
-                            val wy = min(fy1, (sy + 1).toFloat()) - max(fy0, sy.toFloat())
+                            val wy = if (sy == iy0) {
+                                min(fy1, (sy + 1).toFloat()) - max(fy0, sy.toFloat())
+                            } else if (sy == iy1) {
+                                min(fy1, (sy + 1).toFloat()) - sy.toFloat()
+                            } else {
+                                1f
+                            }
                             if (wy <= 0f) continue
                             val row = sy * srcW
-                            for (sx in ix0..ix1) {
-                                val wx = min(fx1, (sx + 1).toFloat()) - max(fx0, sx.toFloat())
-                                if (wx <= 0f) continue
-                                val weight = wx * wy
-                                val p = argb[row + sx]
-                                val yVal = 0.2126f * ((p ushr 16) and 0xFF) + 0.7152f * ((p ushr 8) and 0xFF) + 0.0722f * (p and 0xFF)
-                                sumY += weight * yVal
-                                sumW += weight
+                            // Exact area-weighted sum with interior unit-weight fast path
+                            var rowY = 0f
+                            var rowW = 0f
+                            if (wxLeft > 0f) {
+                                val p = argb[row + ix0]
+                                rowY += wxLeft * (0.2126f * ((p ushr 16) and 0xFF) + 0.7152f * ((p ushr 8) and 0xFF) + 0.0722f * (p and 0xFF))
+                                rowW += wxLeft
                             }
+                            var sx = ix0 + 1
+                            val midEnd = ix1
+                            while (sx < midEnd) {
+                                val p = argb[row + sx]
+                                rowY += 0.2126f * ((p ushr 16) and 0xFF) + 0.7152f * ((p ushr 8) and 0xFF) + 0.0722f * (p and 0xFF)
+                                rowW += 1f
+                                sx++
+                            }
+                            if (ix1 > ix0 && wxRight > 0f) {
+                                val p = argb[row + ix1]
+                                rowY += wxRight * (0.2126f * ((p ushr 16) and 0xFF) + 0.7152f * ((p ushr 8) and 0xFF) + 0.0722f * (p and 0xFF))
+                                rowW += wxRight
+                            }
+                            sumY += wy * rowY
+                            sumW += wy * rowW
                         }
                         luma[pRow + px] = if (sumW > 1e-6f) sumY / sumW else 0f
                     }

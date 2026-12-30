@@ -239,6 +239,8 @@ internal object DaylightPipeline {
         var horizonEst: HorizonLeveler.HorizonEstimate? = null
         val allowHorizon = config.autoLevelHorizon && isOn57("C1") && horizonStage.isEnabled && horizonStage === HorizonLeveler
         if (allowHorizon || enable57) {
+            // Keep full-res input so HorizonLeveler computes its exact area-averaged luma pyramid
+            // (nearest-neighbor sharedProxy384 causes subpixel moire loss on tilted horizons).
             val est = HorizonLeveler.detectHorizon(image)
             horizonEst = est
             detectedHorizonDeg = est.detectedAngleDeg
@@ -547,9 +549,13 @@ internal object DaylightPipeline {
                         val lTm = if (toneActive) ToneCurve.evaluate(lIn, toneParams) else lIn
 
                         val spW = skinField.sample(normX, normY)
+                        var preC = -1f
+                        var preH = 0f
                         val approxSkin = if (spW > 0.08f) {
                             val c = sqrt(aIn * aIn + bIn * bIn)
                             val hDeg = if (c < 1e-7f) 0f else ColorSpace.fastAtan2Deg(bIn, aIn)
+                            preC = c
+                            preH = hDeg
                             minOf(spW, SceneAnalyzer.skinLikelihood(lIn, c, hDeg))
                         } else {
                             0f
@@ -581,6 +587,8 @@ internal object DaylightPipeline {
                             vignetteWeight = wVig,
                             vignetteStrength = vigStrength,
                             skinStage = skinStage,
+                            precomputedC = preC,
+                            precomputedH = preH,
                         )
                         if (scratch.skinWeight >= 0.28f && spW >= 0.20f) {
                             localSkinCount++
