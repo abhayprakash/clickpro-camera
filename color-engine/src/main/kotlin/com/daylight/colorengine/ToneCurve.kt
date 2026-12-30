@@ -104,7 +104,7 @@ object ToneCurve {
         val k4 = max(k3 + 0.09f, if (wFlatHighKey > 0.5f) 0.84f else 0.855f).coerceAtMost(0.91f)
         val k5 = 1.0f
 
-        val rawY1Des = if (p1 <= targetL1) p1 else max(targetL1, p1 - 0.198f)
+        val rawY1Des = if (p1 <= targetL1) p1 else max(targetL1, p1 - 0.162f)
         // Soften black-point pull on fog/mist so atmospheric haze stays airy instead of muddy
         val fogRestraint = 1f - 0.88f * wFog
         val y1Des = ColorSpace.lerp(p1, rawY1Des, hasShadowDynamicRange * fogRestraint)

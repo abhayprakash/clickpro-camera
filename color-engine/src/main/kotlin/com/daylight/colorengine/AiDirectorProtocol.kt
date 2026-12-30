@@ -393,7 +393,7 @@ Return ONLY valid JSON matching this exact structure (no markdown fences):
             highlights = clampI(cObj?.num("highlights"), -45, 25),
             shadows = clampI(cObj?.num("shadows"), -20, 40),
             vignette = clampI(cObj?.num("vignette"), 0, 25),
-            saturation = clampI(cObj?.num("saturation"), -25, 30),
+            saturation = clampI(cObj?.num("saturation"), -25, 16),
             warmth = clampI(cObj?.num("warmth"), -30, 30),
             tint = clampI(cObj?.num("tint"), -20, 20),
             skinTone = clampI(cObj?.num("skinTone"), -20, 25),

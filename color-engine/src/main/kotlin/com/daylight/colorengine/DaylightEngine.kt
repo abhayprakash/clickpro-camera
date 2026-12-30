@@ -447,8 +447,8 @@ internal object DaylightPipeline {
                 val drSpec = HumanDarkroomRecipe(
                     linearMasks = if (config.applyAiMasks) aiRecipe.darkroom.linearMasks else emptyList(),
                     radialMasks = if (config.applyAiMasks) aiRecipe.darkroom.radialMasks else emptyList(),
-                    hsl = if (config.applyAiGrade) aiRecipe.darkroom.hsl else Hsl8Bands(),
-                    colorGrade = if (config.applyAiGrade) aiRecipe.darkroom.colorGrade else SplitToneGrade(enabled = false),
+                    hsl = if (config.applyAiGrade && !isMonochrome) aiRecipe.darkroom.hsl else Hsl8Bands(),
+                    colorGrade = if (config.applyAiGrade && !isMonochrome) aiRecipe.darkroom.colorGrade else SplitToneGrade(enabled = false),
                     strength = aiStrength,
                 )
                 compiledDarkroom = HumanDarkroom.compileDarkroom(drSpec)
@@ -641,8 +641,19 @@ internal object DaylightPipeline {
         }
 
         // Apply remaining non-geometry AI creative controls delta (straighten/perspective/crop already committed in Stage 1)
+        val safeAiSat = when {
+            isMonochrome -> 0
+            stats.meanC > 0.080f && aiControlsScaled.saturation > 4 -> 4
+            else -> aiControlsScaled.saturation
+        }
         val remainingAiControls = aiControlsScaled.copy(
             pop = if (aiPopFoldedIntoPass1) 0 else aiControlsScaled.pop,
+            saturation = safeAiSat,
+            warmth = if (isMonochrome) 0 else aiControlsScaled.warmth,
+            tint = if (isMonochrome) 0 else aiControlsScaled.tint,
+            skinTone = if (isMonochrome) 0 else aiControlsScaled.skinTone,
+            blueTone = if (isMonochrome) 0 else aiControlsScaled.blueTone,
+            hueShiftDeg = if (isMonochrome) 0f else aiControlsScaled.hueShiftDeg,
             straightenDeg = if (didPreAiStraighten) 0f else aiControlsScaled.straightenDeg,
             verticalKeystone = if (didPreAiPerspective) 0 else aiControlsScaled.verticalKeystone,
             horizontalKeystone = if (didPreAiPerspective) 0 else aiControlsScaled.horizontalKeystone,

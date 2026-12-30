@@ -986,7 +986,7 @@ function computeToneCurveParams(stats, lookParams, userBrilliance, fogWeight = 0
   const k4 = Math.min(0.91, Math.max(k3 + 0.09, wFlatHighKey > 0.5 ? 0.84 : 0.855));
   const k5 = 1.0;
 
-  const rawY1Des = p1 <= targetL1 ? p1 : Math.max(targetL1, p1 - 0.198);
+  const rawY1Des = p1 <= targetL1 ? p1 : Math.max(targetL1, p1 - 0.162);
   const fogRestraint = 1.0 - 0.88 * wFog;
   const y1Des = lerp(p1, rawY1Des, hasShadowDynamicRange * fogRestraint);
   const tP1 = clamp((p1 - k1) / (k2 - k1), 0.0, 1.0);

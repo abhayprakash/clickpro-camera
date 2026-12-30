@@ -9,6 +9,7 @@
  *    server-side spend cap (default $95 safety buffer below your $100 GCP Spend Cap)
  *  - Never logs or echoes API keys or image bytes
  */
+import crypto from "node:crypto";
 import http from "node:http";
 
 const PORT = Number(process.env.PORT || 8080);
@@ -20,10 +21,24 @@ const MAX_SPEND_USD = Number(process.env.MAX_SPEND_USD || 95);
 
 // Official Gemini pricing ($/1M tokens) — Dec 2026
 const INPUT_USD_PER_M = 1.50;
+const CACHED_INPUT_USD_PER_M = 0.15; // 90% discount on explicit context-cached input tokens
 const OUTPUT_USD_PER_M = 7.50;
 const DECISION_INPUT_USD_PER_M = 0.10;
 // Conservative pre-flight estimate deducted before calling Gemini to prevent race overshoot
 const PREFLIGHT_RESERVE_USD = 0.01;
+
+// Explicit Gemini context caching for SYSTEM_INSTRUCTION (bounded LRU-ish map)
+const CONTEXT_CACHE_ENABLED = process.env.CONTEXT_CACHE_ENABLED !== "false";
+const CONTEXT_CACHE_TTL_SEC = Number(process.env.CONTEXT_CACHE_TTL_SEC || 3600);
+const MAX_CONTEXT_CACHE_ENTRIES = 8;
+/** @type {Map<string, { name: string, expiresAtMs: number }>} */
+const contextCacheMap = new Map();
+/** @type {Map<string, Promise<string | null>>} */
+const contextCacheInFlight = new Map();
+/** @type {Map<string, number>} */
+const contextCacheBackoffUntil = new Map();
+let cacheHits = 0;
+let cacheMisses = 0;
 
 const RATE_PER_MIN = Number(process.env.RATE_PER_MIN || 12);
 const RATE_PER_DAY = Number(process.env.RATE_PER_DAY || 120);
@@ -161,6 +176,12 @@ const server = http.createServer(async (req, res) => {
       requests: totalRequests,
       capReached: spentUsd >= MAX_SPEND_USD,
       remainingBudgetPct: Math.max(0, Math.round(((MAX_SPEND_USD - spentUsd) / MAX_SPEND_USD) * 100)),
+      contextCache: {
+        enabled: CONTEXT_CACHE_ENABLED,
+        entries: contextCacheMap.size,
+        hits: cacheHits,
+        misses: cacheMisses,
+      },
     });
     return;
   }
@@ -220,40 +241,119 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    const forwardBody = {
-      systemInstruction: payload.systemInstruction,
-      contents,
-      generationConfig: {
-        ...(payload.generationConfig || {}),
-        responseMimeType: "application/json",
-        maxOutputTokens: (() => {
-          const reqMax = Number(payload?.generationConfig?.maxOutputTokens);
-          const safe = Number.isFinite(reqMax) ? reqMax : 3072;
-          return Math.min(Math.max(safe, 2048), 4096);
-        })(),
-        thinkingConfig: { thinkingLevel: "MINIMAL" },
-      },
+    const safeMaxOut = (() => {
+      const reqMax = Number(payload?.generationConfig?.maxOutputTokens);
+      const safe = Number.isFinite(reqMax) ? reqMax : 3072;
+      return Math.min(Math.max(safe, 2048), 4096);
+    })();
+
+    const generationConfig = {
+      ...(payload.generationConfig || {}),
+      responseMimeType: "application/json",
+      maxOutputTokens: safeMaxOut,
+      thinkingConfig: { thinkingLevel: "MINIMAL" },
     };
 
     // Reserve budget before upstream call to stay safely under cap under concurrency
     spentUsd += PREFLIGHT_RESERVE_USD;
     totalRequests += 1;
 
+    const sysHash = payload.systemInstruction
+      ? crypto.createHash("sha256").update(JSON.stringify(payload.systemInstruction)).digest("hex")
+      : null;
+
+    let cachedName = null;
+    if (CONTEXT_CACHE_ENABLED && sysHash) {
+      const now = Date.now();
+      const existing = contextCacheMap.get(sysHash);
+      if (existing && now < existing.expiresAtMs - 60_000) {
+        cachedName = existing.name;
+        cacheHits += 1;
+      } else if (now >= (contextCacheBackoffUntil.get(sysHash) || 0)) {
+        cacheMisses += 1;
+        let pending = contextCacheInFlight.get(sysHash);
+        if (!pending) {
+          pending = (async () => {
+            try {
+              const cacheRes = await fetch("https://generativelanguage.googleapis.com/v1beta/cachedContents", {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  "x-goog-api-key": GEMINI_API_KEY,
+                },
+                body: JSON.stringify({
+                  model: `models/${ALLOWED_MODEL}`,
+                  displayName: `clickpro-sys-${sysHash.slice(0, 12)}`,
+                  systemInstruction: payload.systemInstruction,
+                  ttl: `${CONTEXT_CACHE_TTL_SEC}s`,
+                }),
+                signal: AbortSignal.timeout(8_000),
+              });
+              if (!cacheRes.ok) {
+                contextCacheBackoffUntil.set(sysHash, Date.now() + 300_000);
+                return null;
+              }
+              const cacheJson = await cacheRes.json();
+              if (typeof cacheJson?.name !== "string") {
+                contextCacheBackoffUntil.set(sysHash, Date.now() + 300_000);
+                return null;
+              }
+              const expireTime = cacheJson.expireTime ? Date.parse(cacheJson.expireTime) : Date.now() + CONTEXT_CACHE_TTL_SEC * 1000;
+              if (contextCacheMap.size >= MAX_CONTEXT_CACHE_ENTRIES) {
+                const oldestKey = contextCacheMap.keys().next().value;
+                if (oldestKey !== undefined) contextCacheMap.delete(oldestKey);
+              }
+              contextCacheMap.set(sysHash, { name: cacheJson.name, expiresAtMs: Number.isFinite(expireTime) ? expireTime : Date.now() + CONTEXT_CACHE_TTL_SEC * 1000 });
+              return cacheJson.name;
+            } catch {
+              contextCacheBackoffUntil.set(sysHash, Date.now() + 300_000);
+              return null;
+            } finally {
+              contextCacheInFlight.delete(sysHash);
+            }
+          })();
+          contextCacheInFlight.set(sysHash, pending);
+        }
+        cachedName = await pending;
+      }
+    }
+
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${ALLOWED_MODEL}:generateContent`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 24_000);
 
+    const buildForwardBody = (useCacheName) =>
+      useCacheName
+        ? { cachedContent: useCacheName, contents, generationConfig }
+        : { systemInstruction: payload.systemInstruction, contents, generationConfig };
+
     try {
-      const upstream = await fetch(endpoint, {
+      let upstream = await fetch(endpoint, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "x-goog-api-key": GEMINI_API_KEY,
         },
-        body: JSON.stringify(forwardBody),
+        body: JSON.stringify(buildForwardBody(cachedName)),
         signal: controller.signal,
       });
-      const text = await upstream.text();
+      let text = await upstream.text();
+
+      // If cached content expired or was invalidated upstream, evict and retry inline once seamlessly
+      if (!upstream.ok && cachedName && (upstream.status === 404 || upstream.status === 400 || upstream.status === 403)) {
+        if (sysHash) contextCacheMap.delete(sysHash);
+        upstream = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": GEMINI_API_KEY,
+          },
+          body: JSON.stringify(buildForwardBody(null)),
+          signal: controller.signal,
+        });
+        text = await upstream.text();
+      }
+
       if (!upstream.ok) {
         // Refund unused reserve on non-billed 4xx/5xx errors
         if (upstream.status >= 400) {
@@ -272,14 +372,17 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
-      // Reconcile reserve against exact Gemini usageMetadata token counts
+      // Reconcile reserve against exact Gemini usageMetadata token counts (with 90% discount on cached tokens)
       try {
         const parsed = JSON.parse(text);
         const usage = parsed?.usageMetadata;
         if (usage) {
           const inTok = Number(usage.promptTokenCount || 0);
+          const cachedTok = Number(usage.cachedContentTokenCount || 0);
+          const uncachedInTok = Math.max(0, inTok - cachedTok);
           const outTok = Number(usage.candidatesTokenCount || 0) + Number(usage.thoughtsTokenCount || 0);
-          const actualUsd = (inTok * INPUT_USD_PER_M + outTok * OUTPUT_USD_PER_M) / 1_000_000;
+          const actualUsd =
+            (uncachedInTok * INPUT_USD_PER_M + cachedTok * CACHED_INPUT_USD_PER_M + outTok * OUTPUT_USD_PER_M) / 1_000_000;
           spentUsd = Math.max(0, spentUsd - PREFLIGHT_RESERVE_USD + actualUsd);
         }
       } catch {
