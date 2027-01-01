@@ -449,7 +449,9 @@ class CameraViewModel(
     ) {
         val snapshot = _uiState.value
         val fallbackUri = snapshot.lastPhotoUri ?: return
-        if (snapshot.isReprocessing || snapshot.isSavingAdjustment || snapshot.isImportingPhoto) return
+        if (snapshot.isSavingAdjustment || snapshot.isImportingPhoto) return
+        // Allow instant switch BACK to True Color while async AI Enhance is still running!
+        if (snapshot.isReprocessing && targetMode == ProcessingMode.AI_DARKROOM) return
 
         val willCallGemini = targetMode == ProcessingMode.AI_DARKROOM &&
             !allowOfflinePreview &&
@@ -484,8 +486,8 @@ class CameraViewModel(
                 _uiState.update { current ->
                     current.copy(
                         processingMode = targetMode,
-                        isReprocessing = false,
-                        reprocessingMessageRes = null,
+                        isReprocessing = if (targetMode == ProcessingMode.RULES_57) false else current.isReprocessing,
+                        reprocessingMessageRes = if (targetMode == ProcessingMode.RULES_57) null else current.reprocessingMessageRes,
                         lastPhotoUri = cached.contentUri,
                         lastThumbnail = cached.thumbnail ?: current.lastThumbnail,
                         lastReport = cached.report,
@@ -496,6 +498,18 @@ class CameraViewModel(
                         errorMessageRes = null,
                         statusMessageText = null,
                         statusMessageRes = null,
+                    )
+                }
+                onDone()
+                return
+            }
+            // If user tapped True Color while async AI is running and True Color is already displayed, just drop back cleanly.
+            if (snapshot.isReprocessing && targetMode == ProcessingMode.RULES_57) {
+                _uiState.update { current ->
+                    current.copy(
+                        processingMode = ProcessingMode.RULES_57,
+                        isReprocessing = false,
+                        reprocessingMessageRes = null,
                     )
                 }
                 onDone()
@@ -573,8 +587,17 @@ class CameraViewModel(
                     val withShot = CameraStateReducer.upsertRecentShot(
                         state = current.copy(recentShots = persistedList),
                         record = updatedRecord,
-                        selectRecord = true,
+                        selectRecord = current.selectedShotId == activeShot?.id || current.selectedShotId == updatedRecord.id,
                     )
+                    val stillWantsThisResult = (current.selectedShotId == activeShot?.id || current.selectedShotId == updatedRecord.id) &&
+                        current.processingMode == targetMode
+                    if (!stillWantsThisResult) {
+                        // Result is safely cached in modeResultCache; don't hijack what the user is viewing!
+                        return@update withShot.copy(
+                            isReprocessing = false,
+                            reprocessingMessageRes = null,
+                        )
+                    }
                     withShot.copy(
                         isReprocessing = false,
                         reprocessingMessageRes = null,
@@ -597,11 +620,16 @@ class CameraViewModel(
                 onDone()
             }.onFailure { error ->
                 val msgRes = CameraErrorMapper.mapCaptureOrSaveError(error, isSaveStage = true)
-                _uiState.update {
-                    CameraStateReducer.onError(
-                        it.copy(isReprocessing = false, reprocessingMessageRes = null),
-                        msgRes,
-                    )
+                _uiState.update { current ->
+                    val stillViewingTarget = (current.selectedShotId == activeShot?.id) && current.processingMode == targetMode
+                    if (!stillViewingTarget) {
+                        current.copy(isReprocessing = false, reprocessingMessageRes = null)
+                    } else {
+                        CameraStateReducer.onError(
+                            current.copy(isReprocessing = false, reprocessingMessageRes = null),
+                            msgRes,
+                        )
+                    }
                 }
             }
         }

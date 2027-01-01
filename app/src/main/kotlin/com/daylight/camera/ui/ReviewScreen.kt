@@ -266,7 +266,8 @@ fun ReviewScreen(
         !originalBitmap!!.isRecycled &&
         !anySheetOpen
 
-    val isBusy = isReprocessing || isImportingPhoto || isCreatingShareCard
+    val isAiRunning = isReprocessing && processingMode == ProcessingMode.AI_DARKROOM
+    val isBlockingBusy = isImportingPhoto || isCreatingShareCard
 
     val effectiveFraction by animateFloatAsState(
         targetValue = if (isPeekingOriginal) 1f else wipeFraction,
@@ -280,8 +281,9 @@ fun ReviewScreen(
         label = "originalPeekAlpha",
     )
 
+    // Never dim the photo while AI Enhance runs asynchronously — user keeps playing with True Color!
     val photoDimAlpha by animateFloatAsState(
-        targetValue = if (isBusy) 0.60f else 1f,
+        targetValue = if (isBlockingBusy) 0.60f else 1f,
         animationSpec = tween(durationMillis = 200),
         label = "busyDimAlpha",
     )
@@ -517,9 +519,9 @@ fun ReviewScreen(
             }
         }
 
-        // Canvas-anchored warm-gold shimmer progress badge while AI / Apply / Share Card runs.
+        // Canvas-anchored warm-gold shimmer progress badge only for blocking Import / Share Card work.
         AnimatedVisibility(
-            visible = isBusy,
+            visible = isBlockingBusy,
             enter = fadeIn(tween(180)),
             exit = fadeOut(tween(180)),
             modifier = Modifier.align(Alignment.Center),
@@ -639,7 +641,7 @@ fun ReviewScreen(
 
         // 7-second Delete Undo banner OR calm status/error capsule.
         val activeBannerText: String? = when {
-            isBusy -> null
+            isBlockingBusy -> null
             errorMessageRes != null -> stringResource(errorMessageRes)
             !statusMessageText.isNullOrBlank() -> statusMessageText
             statusMessageRes != null -> stringResource(statusMessageRes)
@@ -791,10 +793,10 @@ fun ReviewScreen(
                                 .clip(RoundedCornerShape(999.dp))
                                 .selectable(
                                     selected = !isAiActive,
-                                    enabled = !isBusy,
+                                    enabled = !isBlockingBusy,
                                     role = Role.RadioButton,
                                     onClick = {
-                                        if (isAiActive) {
+                                        if (isAiActive || isAiRunning) {
                                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                             onSwitchProcessingMode(ProcessingMode.RULES_57, false)
                                         }
@@ -828,11 +830,11 @@ fun ReviewScreen(
                                 .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(999.dp))
                                 .selectable(
-                                    selected = isAiActive,
-                                    enabled = !isBusy,
+                                    selected = isAiActive || isAiRunning,
+                                    enabled = !isBlockingBusy && !isAiRunning,
                                     role = Role.RadioButton,
                                     onClick = {
-                                        if (!isAiActive) {
+                                        if (!isAiActive && !isAiRunning) {
                                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                             onSwitchProcessingMode(ProcessingMode.AI_DARKROOM, false)
                                         }
@@ -841,34 +843,51 @@ fun ReviewScreen(
                                 .padding(vertical = 4.dp),
                             contentAlignment = Alignment.Center,
                         ) {
+                            val aiPillPulse = if (isAiRunning) {
+                                val inf = rememberInfiniteTransition(label = "aiPillPulse")
+                                inf.animateFloat(
+                                    initialValue = 0.45f,
+                                    targetValue = 1.0f,
+                                    animationSpec = infiniteRepeatable(
+                                        animation = tween(durationMillis = 650),
+                                        repeatMode = RepeatMode.Reverse,
+                                    ),
+                                    label = "aiPillPulseAlpha",
+                                ).value
+                            } else {
+                                1f
+                            }
                             Row(
                                 modifier = Modifier
                                     .heightIn(min = 40.dp)
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(
-                                        if (isAiActive) DaylightPalette.WarmGoldSoft.copy(alpha = 0.24f)
+                                        if (isAiActive || isAiRunning) DaylightPalette.WarmGoldSoft.copy(alpha = 0.24f)
                                         else Color.Transparent,
                                     )
                                     .border(
-                                        width = if (isAiActive) 1.dp else 0.dp,
-                                        color = if (isAiActive) DaylightPalette.WarmGold else Color.Transparent,
+                                        width = if (isAiActive || isAiRunning) 1.dp else 0.dp,
+                                        color = if (isAiActive || isAiRunning) DaylightPalette.WarmGold.copy(alpha = aiPillPulse) else Color.Transparent,
                                         shape = RoundedCornerShape(999.dp),
                                     )
                                     .padding(horizontal = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                SparkleGlyph(tint = DaylightPalette.WarmGold, modifier = Modifier.size(13.dp))
+                                SparkleGlyph(
+                                    tint = DaylightPalette.WarmGold.copy(alpha = aiPillPulse),
+                                    modifier = Modifier.size(13.dp),
+                                )
                                 Text(
                                     text = stringResource(
-                                        if (isReprocessing && processingMode == ProcessingMode.AI_DARKROOM) {
+                                        if (isAiRunning) {
                                             R.string.review_asking_gemini
                                         } else {
                                             R.string.mode_ai
                                         },
                                     ),
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = if (isAiActive) DaylightPalette.WarmGold else DaylightPalette.LookUnselectedWhite,
+                                    color = if (isAiActive || isAiRunning) DaylightPalette.WarmGold else DaylightPalette.LookUnselectedWhite,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -911,7 +930,7 @@ fun ReviewScreen(
                             .clip(RoundedCornerShape(999.dp))
                             .background(DaylightPalette.DarkroomSurface.copy(alpha = 0.92f))
                             .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
-                            .clickable(enabled = !isBusy, role = Role.Button) {
+                            .clickable(enabled = !isBlockingBusy, role = Role.Button) {
                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                 rulesSheetOpen = false
                                 when (GooglePhotosBridge.launchEditInGooglePhotos(context, photoUri)) {
@@ -942,7 +961,7 @@ fun ReviewScreen(
                             .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .background(DaylightPalette.WarmGold)
-                            .clickable(enabled = !isBusy, role = Role.Button) {
+                            .clickable(enabled = !isBlockingBusy, role = Role.Button) {
                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                 shareSheetOpen = true
                             }
