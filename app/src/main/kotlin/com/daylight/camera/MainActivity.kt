@@ -231,6 +231,8 @@ class MainActivity : ComponentActivity() {
                                 onToggleRule57 = cameraViewModel::onToggleRule57,
                                 onAllRules57On = { cameraViewModel.onSetAllRules57(true) },
                                 onAiStrengthChange = cameraViewModel::onAiStrengthChanged,
+                                isShowingOriginal = uiState.isShowingOriginal,
+                                onShowOriginal = cameraViewModel::onShowOriginal,
                                 onSwitchProcessingMode = { nextMode, allowPreview ->
                                     cameraViewModel.onReprocessLastPhoto(
                                         targetMode = nextMode,

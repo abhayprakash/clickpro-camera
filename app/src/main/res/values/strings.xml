@@ -75,7 +75,13 @@
     <string name="review_ai_run_live">Enhance with AI</string>
     <string name="review_ai_add_key">Add free Gemini key</string>
     <string name="review_ai_setup_btn">AI key</string>
+    <string name="review_mode_original">Original</string>
     <string name="review_mode_true_color">True Color</string>
+    <string name="review_saved_original">Original saved in Photos</string>
+    <string name="review_saved_true_color">True Color saved in Photos</string>
+    <string name="review_saved_ai">AI photo saved in Photos</string>
+    <string name="review_updating_saved_true_color">Updating… True Color saved in Photos</string>
+    <string name="review_updating_saved_original">Updating… Original saved in Photos</string>
     <string name="review_ai_cached_caption">Enhanced with AI</string>
     <string name="review_ai_view_cached">View Enhance</string>
     <string name="review_ai_apply_once">Enhance</string>

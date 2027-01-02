@@ -50,6 +50,7 @@ data class CameraUiState(
     val aiStrength: Float = 1f,
     val lastAiRecipe: AiPhotoRecipe? = null,
     val isReprocessing: Boolean = false,
+    val isShowingOriginal: Boolean = false,
     val reprocessingMessageRes: Int? = null,
     val isImportingPhoto: Boolean = false,
     val captureWorkflow: CaptureWorkflow = CaptureWorkflow.AUTO_SAVE,

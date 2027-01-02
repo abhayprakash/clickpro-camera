@@ -112,6 +112,16 @@ interface CaptureProcessor {
         )
     }
 
+    fun hasCachedModeRender(displayName: String?, mode: ProcessingMode): Boolean = false
+
+    fun restoreOriginalToGallery(
+        originalSidecarPath: String?,
+        fallbackProcessedUri: Uri,
+        existingDisplayName: String?,
+        existingCapturedAtMillis: Long?,
+        saveFolder: SaveFolder = SaveFolder.DCIM_CAMERA,
+    ): ProcessedCapture? = null
+
     fun importAndProcess(
         sourceUri: Uri,
         config: DaylightConfig,
@@ -143,6 +153,101 @@ class DaylightCaptureProcessor(
     // tapping AI Enhance skips re-reading the multi-MB sidecar file from disk.
     @Volatile
     private var lastCachedOriginal: Pair<String, ByteArray>? = null
+
+    private val modeCacheDir: File by lazy {
+        File(appContext.cacheDir, "mode_cache").apply { mkdirs() }
+    }
+
+    private fun modeCacheFile(displayName: String, mode: ProcessingMode): File {
+        val safeName = RecentShotsStore.sanitizeDisplayName(displayName)
+        return File(modeCacheDir, "${safeName}_${mode.name}.jpg")
+    }
+
+    private fun storeCachedModeFile(displayName: String?, mode: ProcessingMode, sourceTempFile: File) {
+        if (displayName.isNullOrBlank() || !sourceTempFile.isFile || sourceTempFile.length() <= 0L) return
+        runCatching {
+            modeCacheDir.mkdirs()
+            val dest = modeCacheFile(displayName, mode)
+            sourceTempFile.copyTo(dest, overwrite = true)
+            dest.setLastModified(System.currentTimeMillis())
+            pruneModeCache()
+        }
+    }
+
+    private fun getCachedModeFile(displayName: String?, mode: ProcessingMode): File? {
+        if (displayName.isNullOrBlank()) return null
+        val file = modeCacheFile(displayName, mode)
+        if (!RecentShotsStore.isContainedInDirectory(file, modeCacheDir)) return null
+        if (!file.isFile || file.length() <= 0L) return null
+        file.setLastModified(System.currentTimeMillis())
+        return file
+    }
+
+    private fun pruneModeCache() {
+        val files = modeCacheDir.listFiles() ?: return
+        if (files.size <= MAX_CACHED_MODE_FILES) return
+        files.sortedBy { it.lastModified() }
+            .take(files.size - MAX_CACHED_MODE_FILES)
+            .forEach { runCatching { it.delete() } }
+    }
+
+    override fun hasCachedModeRender(displayName: String?, mode: ProcessingMode): Boolean {
+        return getCachedModeFile(displayName, mode) != null
+    }
+
+    override fun restoreOriginalToGallery(
+        originalSidecarPath: String?,
+        fallbackProcessedUri: Uri,
+        existingDisplayName: String?,
+        existingCapturedAtMillis: Long?,
+        saveFolder: SaveFolder,
+    ): ProcessedCapture? {
+        if (originalSidecarPath.isNullOrBlank() || existingDisplayName.isNullOrBlank()) return null
+        val origFile = File(originalSidecarPath)
+        if (!RecentShotsStore.isContainedInDirectory(origFile, mediaStoreSaver.originalsDirectory)) return null
+        if (!origFile.isFile || origFile.length() <= 0L) return null
+
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeFile(origFile.absolutePath, bounds)
+        val w = bounds.outWidth.coerceAtLeast(1)
+        val h = bounds.outHeight.coerceAtLeast(1)
+        val thumbBmp = runCatching {
+            val bytes = readContainedSidecarBytes(originalSidecarPath) ?: origFile.readBytes()
+            val quick = BitmapOrientationDecoder.decodeUprightArgb8888(bytes, maxPixels = INSTANT_THUMB_DECODE_MAX_PIXELS)
+            try {
+                BitmapOrientationDecoder.createThumbnail(quick)
+            } finally {
+                if (!quick.isRecycled) quick.recycle()
+            }
+        }.getOrNull() ?: Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+
+        val report = RuleReport(rules = emptyList(), usedAiDarkroom = false)
+        val timestamp = existingCapturedAtMillis ?: System.currentTimeMillis()
+        val saved = mediaStoreSaver.overwriteFromEncodedFile(
+            existingUri = fallbackProcessedUri,
+            displayName = existingDisplayName,
+            encodedFile = origFile,
+            width = w,
+            height = h,
+            existingOriginalPath = originalSidecarPath,
+            capturedAtMillis = timestamp,
+            report = report,
+            autoControls = GooglePhotosControls.ZERO,
+            saveFolder = saveFolder,
+        )
+        return ProcessedCapture(
+            contentUri = saved.contentUri,
+            displayName = saved.displayName,
+            thumbnail = thumbBmp,
+            report = report,
+            autoControls = GooglePhotosControls.ZERO,
+            originalSidecarPath = saved.originalSidecarPath ?: originalSidecarPath,
+            reportSidecarPath = saved.reportSidecarPath,
+            thumbnailPath = saved.thumbnailPath,
+            capturedAtMillis = timestamp,
+            aiRecipe = null,
+        )
+    }
 
     private data class RenderedBitmap(
         val bitmap: Bitmap,
@@ -217,6 +322,11 @@ class DaylightCaptureProcessor(
                     jpegBytes = frame.jpegBytes,
                     rotationDegrees = frame.rotationDegrees,
                 )
+                val cachedMode = if (rendered.report.usedAiDarkroom) {
+                    ProcessingMode.AI_DARKROOM
+                } else {
+                    ProcessingMode.RULES_57
+                }
                 val saved = mediaStoreSaver.saveProcessedPhoto(
                     processedBitmap = rendered.bitmap,
                     originalJpegBytes = sidecarOriginalBytes,
@@ -224,6 +334,9 @@ class DaylightCaptureProcessor(
                     report = rendered.report,
                     autoControls = rendered.autoControls,
                     saveFolder = saveFolder,
+                    onEncodedJpeg = { canonicalName, tmp ->
+                        storeCachedModeFile(canonicalName, cachedMode, tmp)
+                    },
                 )
                 if (!saved.originalSidecarPath.isNullOrBlank()) {
                     lastCachedOriginal = saved.originalSidecarPath to sidecarOriginalBytes
@@ -249,6 +362,14 @@ class DaylightCaptureProcessor(
         }
     }
 
+    private fun clearCachedModes(displayName: String?) {
+        if (displayName.isNullOrBlank()) return
+        val safeName = RecentShotsStore.sanitizeDisplayName(displayName)
+        for (mode in ProcessingMode.entries) {
+            runCatching { File(modeCacheDir, "${safeName}_${mode.name}.jpg").delete() }
+        }
+    }
+
     override fun saveAdjustedPhoto(
         originalSidecarPath: String?,
         fallbackProcessedUri: Uri,
@@ -260,6 +381,7 @@ class DaylightCaptureProcessor(
         existingDisplayName: String?,
         existingCapturedAtMillis: Long?,
     ): ProcessedCapture {
+        clearCachedModes(existingDisplayName)
         val sidecarBytes = readContainedSidecarBytes(originalSidecarPath)
         val sourceBytes = sidecarBytes ?: appContext.contentResolver
             .openInputStream(fallbackProcessedUri)
@@ -340,6 +462,63 @@ class DaylightCaptureProcessor(
         existingDisplayName: String?,
         existingCapturedAtMillis: Long?,
     ): ProcessedCapture {
+        val timestamp = existingCapturedAtMillis ?: System.currentTimeMillis()
+        // Instant zero-re-render swap when this shot+mode already has a cached JPEG file on disk!
+        val canUseCachedFile = !allowOfflinePreview &&
+            !existingDisplayName.isNullOrBlank() &&
+            (processingMode == ProcessingMode.RULES_57 || (existingAiRecipe != null && !existingAiRecipe.isPreviewFallback))
+        if (canUseCachedFile) {
+            val cachedFile = getCachedModeFile(existingDisplayName, processingMode)
+            if (cachedFile != null) {
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeFile(cachedFile.absolutePath, bounds)
+                val w = bounds.outWidth.coerceAtLeast(1)
+                val h = bounds.outHeight.coerceAtLeast(1)
+                val thumb = runCatching {
+                    val quick = BitmapOrientationDecoder.decodeUprightArgb8888(
+                        jpegBytes = cachedFile.readBytes(),
+                        maxPixels = INSTANT_THUMB_DECODE_MAX_PIXELS,
+                    )
+                    try {
+                        BitmapOrientationDecoder.createThumbnail(quick)
+                    } finally {
+                        if (!quick.isRecycled) quick.recycle()
+                    }
+                }.getOrNull() ?: Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+                val report = RuleReport(
+                    rules = emptyList(),
+                    usedAiDarkroom = processingMode == ProcessingMode.AI_DARKROOM,
+                    aiSummary = if (processingMode == ProcessingMode.AI_DARKROOM) existingAiRecipe?.summary else null,
+                    aiModel = if (processingMode == ProcessingMode.AI_DARKROOM) existingAiRecipe?.model else null,
+                )
+                val saved = mediaStoreSaver.overwriteFromEncodedFile(
+                    existingUri = fallbackProcessedUri,
+                    displayName = existingDisplayName!!,
+                    encodedFile = cachedFile,
+                    width = w,
+                    height = h,
+                    existingOriginalPath = originalSidecarPath,
+                    capturedAtMillis = timestamp,
+                    report = report,
+                    autoControls = GooglePhotosControls.ZERO,
+                    saveFolder = saveFolder,
+                )
+                return ProcessedCapture(
+                    contentUri = saved.contentUri,
+                    displayName = saved.displayName,
+                    thumbnail = thumb,
+                    report = report,
+                    autoControls = GooglePhotosControls.ZERO,
+                    originalSidecarPath = saved.originalSidecarPath ?: originalSidecarPath,
+                    reportSidecarPath = saved.reportSidecarPath,
+                    thumbnailPath = saved.thumbnailPath,
+                    capturedAtMillis = timestamp,
+                    aiRecipe = if (processingMode == ProcessingMode.AI_DARKROOM) existingAiRecipe else null,
+                    aiFallbackMessage = null,
+                )
+            }
+        }
+
         val sidecarBytes = readContainedSidecarBytes(originalSidecarPath)
         val hasOriginal = sidecarBytes != null
         val sourceBytes = sidecarBytes ?: appContext.contentResolver
@@ -387,7 +566,6 @@ class DaylightCaptureProcessor(
             enable57Rules = true,
             aiRecipe = if (processingMode == ProcessingMode.AI_DARKROOM) resolvedRecipe else null,
         )
-        val timestamp = existingCapturedAtMillis ?: System.currentTimeMillis()
 
         return executeWithOomFallback(buildRetryPixelCeilings()) { maxPixels ->
             // CRITICAL FIX: never double-cook an already-processed photo when its original aged out!
@@ -401,6 +579,11 @@ class DaylightCaptureProcessor(
             )
             try {
                 val thumbnail = BitmapOrientationDecoder.createThumbnail(rendered.bitmap)
+                val resultMode = if (rendered.report.usedAiDarkroom) {
+                    ProcessingMode.AI_DARKROOM
+                } else {
+                    ProcessingMode.RULES_57
+                }
                 val saved = if (!existingDisplayName.isNullOrBlank()) {
                     mediaStoreSaver.overwriteProcessedPhoto(
                         existingUri = fallbackProcessedUri,
@@ -412,6 +595,11 @@ class DaylightCaptureProcessor(
                         report = rendered.report,
                         autoControls = rendered.autoControls,
                         saveFolder = saveFolder,
+                        onEncodedJpeg = { canonicalName, tmp ->
+                            if (!allowOfflinePreview) {
+                                storeCachedModeFile(canonicalName, resultMode, tmp)
+                            }
+                        },
                     )
                 } else {
                     mediaStoreSaver.saveProcessedPhoto(
@@ -695,6 +883,7 @@ class DaylightCaptureProcessor(
     companion object {
         private const val INSTANT_THUMB_DECODE_MAX_PIXELS: Long = 160_000L
         private const val MAX_IMPORT_BYTES: Long = 50L * 1024L * 1024L
+        private const val MAX_CACHED_MODE_FILES: Int = 12
         private const val FALLBACK_TIER_1_PIXELS: Long = 6_000_000L
         private const val FALLBACK_TIER_2_PIXELS: Long = 3_200_000L
 

@@ -180,6 +180,8 @@ fun ReviewScreen(
     onToggleRule57: (String) -> Unit = {},
     onAllRules57On: () -> Unit = {},
     onAiStrengthChange: (Float) -> Unit = {},
+    isShowingOriginal: Boolean = false,
+    onShowOriginal: () -> Unit = {},
     onSwitchProcessingMode: (ProcessingMode, Boolean) -> Unit = { _, _ -> },
     onOpenAiSetup: () -> Unit = {},
     hasCachedAi: Boolean = false,
@@ -228,7 +230,15 @@ fun ReviewScreen(
 
     // Parallel load: processed photo displays IMMEDIATELY while original loads concurrently.
     // If this shot+mode already has a cached bitmap in memory, reuse it without reloading!
-    LaunchedEffect(photoUri, photoRevision, originalSidecarPath, activeDisplayMode) {
+    LaunchedEffect(photoUri, photoRevision, originalSidecarPath, activeDisplayMode, isShowingOriginal) {
+        if (isShowingOriginal) {
+            if (originalBitmap == null || originalBitmap?.isRecycled == true) {
+                originalBitmap = withContext(Dispatchers.IO) {
+                    loadOriginalSidecarBitmap(originalSidecarPath)
+                }
+            }
+            return@LaunchedEffect
+        }
         coroutineScope {
             val cachedModeBmp = modeBitmaps[activeDisplayMode]?.takeIf { !it.isRecycled }
             val processedDeferred = if (cachedModeBmp == null) {
@@ -256,11 +266,16 @@ fun ReviewScreen(
         }
     }
 
-    val displayProcessed = modeBitmaps[activeDisplayMode]?.takeIf { !it.isRecycled }
-        ?: processedBitmap
-        ?: fallbackThumbnail
+    val displayProcessed = if (isShowingOriginal && originalBitmap != null && !originalBitmap!!.isRecycled) {
+        originalBitmap
+    } else {
+        modeBitmaps[activeDisplayMode]?.takeIf { !it.isRecycled }
+            ?: processedBitmap
+            ?: fallbackThumbnail
+    }
     val anySheetOpen = rulesSheetOpen || shareSheetOpen
-    val canCompare = displayProcessed != null &&
+    val canCompare = !isShowingOriginal &&
+        displayProcessed != null &&
         !displayProcessed.isRecycled &&
         originalBitmap != null &&
         !originalBitmap!!.isRecycled &&
@@ -733,12 +748,40 @@ fun ReviewScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (originalBitmap != null && originalBitmap?.isRecycled == false) {
-                    val compareToggleCd = stringResource(R.string.cd_compare_toggle)
-                    Box(modifier = Modifier.fillMaxWidth()) {
+                // Subtle utility row: quiet "What we did" pill (left) + Compare slider toggle (right)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(DaylightPalette.RichGlassScrim)
+                            .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
+                            .clickable(role = Role.Button) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                rulesSheetOpen = true
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.review_what_we_did),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = DaylightPalette.SoftWhite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        ChevronGlyph(pointingUp = true, modifier = Modifier.size(13.dp))
+                    }
+
+                    if (originalBitmap != null && originalBitmap?.isRecycled == false && !isShowingOriginal) {
+                        val compareToggleCd = stringResource(R.string.cd_compare_toggle)
                         Box(
                             modifier = Modifier
-                                .align(Alignment.CenterEnd)
                                 .size(48.dp)
                                 .clip(CircleShape)
                                 .background(DaylightPalette.RichGlassScrim)
@@ -767,15 +810,20 @@ fun ReviewScreen(
                                 modifier = Modifier.size(18.dp),
                             )
                         }
+                    } else {
+                        Spacer(modifier = Modifier.size(48.dp))
                     }
                 }
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                // Centered 3-way non-destructive selector: Original | True Color | ✦ AI
+                val isAiActive = !isShowingOriginal && report?.usedAiDarkroom == true
+                val isTrueColorActive = !isShowingOriginal && !isAiActive
+                val hasOriginalSidecar = originalBitmap != null && originalBitmap?.isRecycled == false
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    val isAiActive = report?.usedAiDarkroom == true
-                    // Two-way non-destructive segmented switch: True Color | ✦ AI
                     Row(
                         modifier = Modifier
                             .heightIn(min = 48.dp)
@@ -783,20 +831,67 @@ fun ReviewScreen(
                             .background(DaylightPalette.DarkroomSurface.copy(alpha = 0.92f))
                             .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
                             .selectableGroup()
-                            .padding(horizontal = 2.dp),
+                            .padding(horizontal = 3.dp),
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if (hasOriginalSidecar) {
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .selectable(
+                                        selected = isShowingOriginal,
+                                        enabled = !isBlockingBusy,
+                                        role = Role.RadioButton,
+                                        onClick = {
+                                            if (!isShowingOriginal) {
+                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                compareWipeActive = false
+                                                isPeekingOriginal = false
+                                                onShowOriginal()
+                                            }
+                                        },
+                                    )
+                                    .padding(vertical = 4.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .heightIn(min = 40.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(
+                                            if (isShowingOriginal) DaylightPalette.DarkroomElevated else Color.Transparent,
+                                        )
+                                        .border(
+                                            width = if (isShowingOriginal) 1.dp else 0.dp,
+                                            color = if (isShowingOriginal) DaylightPalette.SoftWhite else Color.Transparent,
+                                            shape = RoundedCornerShape(999.dp),
+                                        )
+                                        .padding(horizontal = 12.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.review_mode_original),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (isShowingOriginal) DaylightPalette.PureWhite else DaylightPalette.LookUnselectedWhite,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+
                         Box(
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(999.dp))
                                 .selectable(
-                                    selected = !isAiActive,
+                                    selected = isTrueColorActive,
                                     enabled = !isBlockingBusy,
                                     role = Role.RadioButton,
                                     onClick = {
-                                        if (isAiActive || isAiRunning) {
+                                        if (!isTrueColorActive || isAiRunning) {
                                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                             onSwitchProcessingMode(ProcessingMode.RULES_57, false)
                                         }
@@ -810,15 +905,20 @@ fun ReviewScreen(
                                     .heightIn(min = 40.dp)
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(
-                                        if (!isAiActive) DaylightPalette.DarkroomElevated else Color.Transparent,
+                                        if (isTrueColorActive) DaylightPalette.DarkroomElevated else Color.Transparent,
                                     )
-                                    .padding(horizontal = 11.dp),
+                                    .border(
+                                        width = if (isTrueColorActive) 1.dp else 0.dp,
+                                        color = if (isTrueColorActive) DaylightPalette.PureWhite else Color.Transparent,
+                                        shape = RoundedCornerShape(999.dp),
+                                    )
+                                    .padding(horizontal = 12.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     text = stringResource(R.string.review_mode_true_color),
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = if (!isAiActive) DaylightPalette.PureWhite else DaylightPalette.LookUnselectedWhite,
+                                    color = if (isTrueColorActive) DaylightPalette.PureWhite else DaylightPalette.LookUnselectedWhite,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -830,7 +930,7 @@ fun ReviewScreen(
                                 .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(999.dp))
                                 .selectable(
-                                    selected = isAiActive || isAiRunning,
+                                    selected = isAiActive,
                                     enabled = !isBlockingBusy && !isAiRunning,
                                     role = Role.RadioButton,
                                     onClick = {
@@ -870,7 +970,7 @@ fun ReviewScreen(
                                         color = if (isAiActive || isAiRunning) DaylightPalette.WarmGold.copy(alpha = aiPillPulse) else Color.Transparent,
                                         shape = RoundedCornerShape(999.dp),
                                     )
-                                    .padding(horizontal = 11.dp),
+                                    .padding(horizontal = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
@@ -879,13 +979,7 @@ fun ReviewScreen(
                                     modifier = Modifier.size(13.dp),
                                 )
                                 Text(
-                                    text = stringResource(
-                                        if (isAiRunning) {
-                                            R.string.review_asking_gemini
-                                        } else {
-                                            R.string.mode_ai
-                                        },
-                                    ),
+                                    text = stringResource(R.string.mode_ai),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = if (isAiActive || isAiRunning) DaylightPalette.WarmGold else DaylightPalette.LookUnselectedWhite,
                                     maxLines = 1,
@@ -895,29 +989,22 @@ fun ReviewScreen(
                         }
                     }
 
-                    Row(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(DaylightPalette.DarkroomSurface.copy(alpha = 0.92f))
-                            .border(1.dp, DaylightPalette.HairlineWhite, RoundedCornerShape(999.dp))
-                            .clickable(role = Role.Button) {
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                rulesSheetOpen = true
-                            }
-                            .padding(horizontal = 11.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.review_what_we_did),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = DaylightPalette.SoftWhite,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        ChevronGlyph(pointingUp = true, modifier = Modifier.size(14.dp))
+                    // Calm live confirmation so grandma knows her selected photo is saved in Google Photos
+                    val savedCaptionRes = when {
+                        isAiRunning && isShowingOriginal -> R.string.review_updating_saved_original
+                        isAiRunning -> R.string.review_updating_saved_true_color
+                        isShowingOriginal -> R.string.review_saved_original
+                        isAiActive -> R.string.review_saved_ai
+                        else -> R.string.review_saved_true_color
                     }
+                    Text(
+                        text = stringResource(savedCaptionRes),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isAiActive) DaylightPalette.WarmGold.copy(alpha = 0.90f) else DaylightPalette.SoftWhite.copy(alpha = 0.78f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
                 }
 
                 Row(

@@ -71,6 +71,7 @@ class CameraViewModel(
     )
 
     private val vaultMutationEpoch = AtomicLong(0L)
+    private val modeWriteEpoch = AtomicLong(0L)
     private var pendingDeleteCommitJob: Job? = null
 
     private val _uiState = MutableStateFlow(
@@ -391,6 +392,7 @@ class CameraViewModel(
                 lastReport = null,
                 lastAiRecipe = cachedAi,
                 lastAutoControls = GooglePhotosControls.ZERO,
+                isShowingOriginal = false,
             )
         }
         viewModelScope.launch {
@@ -442,9 +444,86 @@ class CameraViewModel(
     }
 
     /**
+     * Switches the active Review selection to the untouched Original photo and copies its
+     * private sidecar bytes into `DCIM/Camera` so Google Photos matches what the user sees.
+     */
+    fun onShowOriginal() {
+        val snapshot = _uiState.value
+        val fallbackUri = snapshot.lastPhotoUri ?: return
+        val origPath = snapshot.lastOriginalSidecarPath ?: return
+        val activeShot = snapshot.activeShot ?: return
+        if (snapshot.isSavingAdjustment || snapshot.isImportingPhoto) return
+
+        val reqEpoch = modeWriteEpoch.incrementAndGet()
+        _uiState.update {
+            it.copy(
+                isShowingOriginal = true,
+                isReprocessing = false,
+                reprocessingMessageRes = null,
+                errorMessageRes = null,
+            )
+        }
+        viewModelScope.launch {
+            runCatching {
+                withContext(ioDispatcher) {
+                    if (modeWriteEpoch.get() != reqEpoch) return@withContext null
+                    captureProcessor.restoreOriginalToGallery(
+                        originalSidecarPath = origPath,
+                        fallbackProcessedUri = fallbackUri,
+                        existingDisplayName = activeShot.displayName,
+                        existingCapturedAtMillis = activeShot.capturedAtMillis,
+                        saveFolder = snapshot.saveFolder,
+                    )
+                }
+            }.onSuccess { restored ->
+                if (modeWriteEpoch.get() != reqEpoch) return@onSuccess
+                if (restored != null) {
+                    lastWrittenModeByShot.remove(activeShot.id)
+                    _uiState.update { current ->
+                        if (current.selectedShotId == activeShot.id && current.isShowingOriginal) {
+                            current.copy(
+                                lastPhotoUri = restored.contentUri,
+                                lastThumbnail = if (current.recentShots.firstOrNull()?.id == activeShot.id) restored.thumbnail else current.lastThumbnail,
+                            )
+                        } else {
+                            current
+                        }
+                    }
+                } else {
+                    _uiState.update { current ->
+                        if (current.selectedShotId == activeShot.id && current.isShowingOriginal) {
+                            CameraStateReducer.onError(
+                                current.copy(isShowingOriginal = false),
+                                R.string.error_save_original_failed,
+                            )
+                        } else {
+                            current
+                        }
+                    }
+                }
+            }.onFailure {
+                if (modeWriteEpoch.get() != reqEpoch) return@onFailure
+                _uiState.update { current ->
+                    if (current.selectedShotId == activeShot.id && current.isShowingOriginal) {
+                        CameraStateReducer.onError(
+                            current.copy(isShowingOriginal = false),
+                            R.string.error_save_original_failed,
+                        )
+                    } else {
+                        current
+                    }
+                }
+            }
+        }
+    }
+
+    /**
      * Re-renders the active photo non-destructively from its private original using either
      * offline True Color or optional AI Second Opinion (including zero-key Offline Preview!),
      * overwriting ClickPro's `DCIM/Camera` entry in-place.
+     *
+     * When `mode_cache` already holds a rendered JPEG for the target mode, swaps immediately
+     * with ZERO Gemini call, ZERO GPU/CPU re-render, and ZERO "Enhancing…" spinner!
      */
     fun onReprocessLastPhoto(
         targetMode: ProcessingMode,
@@ -458,11 +537,23 @@ class CameraViewModel(
         // Allow instant switch BACK to True Color while async AI Enhance is still running!
         if (snapshot.isReprocessing && targetMode == ProcessingMode.AI_DARKROOM) return
 
-        val willCallGemini = targetMode == ProcessingMode.AI_DARKROOM &&
-            !allowOfflinePreview &&
-            (forceRefreshAi || snapshot.lastAiRecipe == null || snapshot.lastAiRecipe.isPreviewFallback)
-
+        val reqEpoch = modeWriteEpoch.incrementAndGet()
         val activeShot = snapshot.activeShot
+        val knownAiRecipe = if (forceRefreshAi) {
+            null
+        } else {
+            snapshot.lastAiRecipe ?: activeShot?.id?.let { aiRecipeCache[it] }
+        }
+        val hasDiskModeCache = !allowOfflinePreview &&
+            !forceRefreshAi &&
+            captureProcessor.hasCachedModeRender(activeShot?.displayName, targetMode) &&
+            (targetMode == ProcessingMode.RULES_57 || (knownAiRecipe != null && !knownAiRecipe.isPreviewFallback))
+
+        val willCallGemini = !hasDiskModeCache &&
+            targetMode == ProcessingMode.AI_DARKROOM &&
+            !allowOfflinePreview &&
+            (forceRefreshAi || knownAiRecipe == null || knownAiRecipe.isPreviewFallback)
+
         val shotCacheKeyBase = activeShot?.id ?: fallbackUri.toString()
         val currentMode = if (snapshot.lastReport?.usedAiDarkroom == true) {
             ProcessingMode.AI_DARKROOM
@@ -470,18 +561,20 @@ class CameraViewModel(
             ProcessingMode.RULES_57
         }
         snapshot.lastReport?.let { curReport ->
-            modeResultCache.putIfAbsent(
-                "$shotCacheKeyBase:${currentMode.name}",
-                CachedModeResult(
-                    contentUri = fallbackUri,
-                    thumbnail = snapshot.lastThumbnail,
-                    report = curReport,
-                    autoControls = snapshot.lastAutoControls,
-                    originalSidecarPath = snapshot.lastOriginalSidecarPath,
-                    reportSidecarPath = snapshot.lastReportSidecarPath,
-                    aiRecipe = snapshot.lastAiRecipe,
-                ),
-            )
+            if (!snapshot.isShowingOriginal) {
+                modeResultCache.putIfAbsent(
+                    "$shotCacheKeyBase:${currentMode.name}",
+                    CachedModeResult(
+                        contentUri = fallbackUri,
+                        thumbnail = snapshot.lastThumbnail,
+                        report = curReport,
+                        autoControls = snapshot.lastAutoControls,
+                        originalSidecarPath = snapshot.lastOriginalSidecarPath,
+                        reportSidecarPath = snapshot.lastReportSidecarPath,
+                        aiRecipe = snapshot.lastAiRecipe,
+                    ),
+                )
+            }
         }
 
         // Fast instant swap: ONLY reuse modeResultCache when disk already holds targetMode's pixels
@@ -489,10 +582,11 @@ class CameraViewModel(
         val diskMode = lastWrittenModeByShot[shotCacheKeyBase] ?: currentMode
         if (!allowOfflinePreview && !forceRefreshAi) {
             val cached = modeResultCache["$shotCacheKeyBase:${targetMode.name}"]
-            if (cached != null && diskMode == targetMode) {
+            if (cached != null && diskMode == targetMode && !snapshot.isShowingOriginal) {
                 _uiState.update { current ->
                     current.copy(
                         processingMode = targetMode,
+                        isShowingOriginal = false,
                         isReprocessing = if (targetMode == ProcessingMode.RULES_57) false else current.isReprocessing,
                         reprocessingMessageRes = if (targetMode == ProcessingMode.RULES_57) null else current.reprocessingMessageRes,
                         lastPhotoUri = cached.contentUri,
@@ -515,6 +609,7 @@ class CameraViewModel(
                 _uiState.update { current ->
                     current.copy(
                         processingMode = ProcessingMode.RULES_57,
+                        isShowingOriginal = false,
                         isReprocessing = false,
                         reprocessingMessageRes = null,
                     )
@@ -524,11 +619,32 @@ class CameraViewModel(
             }
         }
 
-        _uiState.update {
-            it.copy(
+        // When switching to an already-rendered cached mode JPEG, update UI AND active report immediately!
+        val cachedMeta = if (hasDiskModeCache) modeResultCache["$shotCacheKeyBase:${targetMode.name}"] else null
+        val immediateReport = if (hasDiskModeCache) {
+            cachedMeta?.report ?: com.daylight.colorengine.RuleReport(
+                rules = emptyList(),
+                usedAiDarkroom = targetMode == ProcessingMode.AI_DARKROOM,
+                aiSummary = if (targetMode == ProcessingMode.AI_DARKROOM) knownAiRecipe?.summary else null,
+                aiModel = if (targetMode == ProcessingMode.AI_DARKROOM) knownAiRecipe?.model else null,
+            )
+        } else {
+            null
+        }
+        _uiState.update { current ->
+            current.copy(
                 processingMode = targetMode,
-                isReprocessing = true,
-                reprocessingMessageRes = if (willCallGemini) R.string.review_asking_gemini else R.string.review_reprocessing,
+                isShowingOriginal = false,
+                isReprocessing = !hasDiskModeCache,
+                reprocessingMessageRes = if (hasDiskModeCache) {
+                    null
+                } else if (willCallGemini) {
+                    R.string.review_asking_gemini
+                } else {
+                    R.string.review_reprocessing
+                },
+                lastReport = immediateReport ?: current.lastReport,
+                lastAiRecipe = cachedMeta?.aiRecipe ?: knownAiRecipe ?: current.lastAiRecipe,
                 errorMessageRes = null,
                 statusMessageRes = null,
                 statusMessageText = null,
@@ -537,11 +653,7 @@ class CameraViewModel(
         viewModelScope.launch {
             runCatching {
                 withContext(workerDispatcher) {
-                    val existingRecipe = if (forceRefreshAi) {
-                        null
-                    } else {
-                        snapshot.lastAiRecipe ?: activeShot?.id?.let { aiRecipeCache[it] }
-                    }
+                    val existingRecipe = knownAiRecipe
                     val engineCfg = snapshot.toEngineConfig().copy(
                         enable57Rules = true,
                         aiRecipe = if (targetMode == ProcessingMode.AI_DARKROOM) existingRecipe else null,
@@ -562,6 +674,15 @@ class CameraViewModel(
                     )
                 }
             }.onSuccess { saved ->
+                val cachedOrNewRecipe = saved.aiRecipe?.takeIf { !it.isPreviewFallback }
+                if (cachedOrNewRecipe != null) {
+                    val keyId = activeShot?.id ?: saved.displayName
+                    aiRecipeCache[keyId] = cachedOrNewRecipe
+                }
+                // Drop stale gallery update if user already switched to Original / another mode!
+                if (modeWriteEpoch.get() != reqEpoch) {
+                    return@onSuccess
+                }
                 val updatedRecord = buildUpdatedShotRecord(
                     previous = activeShot,
                     saved = saved,
@@ -572,7 +693,6 @@ class CameraViewModel(
                 val persistedList = withContext(ioDispatcher) {
                     recentShotsStore.upsert(updatedRecord)
                 }
-                val cachedOrNewRecipe = saved.aiRecipe?.takeIf { !it.isPreviewFallback }
                 if (cachedOrNewRecipe != null) {
                     aiRecipeCache[updatedRecord.id] = cachedOrNewRecipe
                 }
@@ -603,6 +723,7 @@ class CameraViewModel(
                         selectRecord = current.selectedShotId == activeShot?.id || current.selectedShotId == updatedRecord.id,
                     )
                     val stillWantsThisResult = (current.selectedShotId == activeShot?.id || current.selectedShotId == updatedRecord.id) &&
+                        !current.isShowingOriginal &&
                         current.processingMode == targetMode
                     if (!stillWantsThisResult) {
                         // Result is safely cached in modeResultCache; don't hijack what the user is viewing!
@@ -613,6 +734,7 @@ class CameraViewModel(
                     }
                     withShot.copy(
                         isReprocessing = false,
+                        isShowingOriginal = false,
                         reprocessingMessageRes = null,
                         lastPhotoUri = saved.contentUri,
                         lastThumbnail = if (isNewestShot) saved.thumbnail else current.lastThumbnail,
