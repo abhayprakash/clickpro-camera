@@ -161,6 +161,18 @@ object DaylightEngine {
         return SceneTelemetry57(sceneSummary = summary, signals57 = signals57)
     }
 
+    /**
+     * Computes exact `DaylightShaderSpec.FRAGMENT_SHADER_2D` uniforms, `48×48` R8 skin field,
+     * `RuleReport`, and `GooglePhotosControls` for offscreen GPU rendering of a full-resolution
+     * True Color capture without running the CPU pixel loop.
+     *
+     * Returns `needsCpuFallback = true` whenever geometry/B&W/AI operations require the CPU path.
+     */
+    fun prepareTrueColorGpuPlan(
+        image: RgbImage,
+        config: DaylightConfig = DaylightConfig(),
+    ): GpuTrueColorPlan = DaylightPipeline.prepareTrueColorGpuPlan(image, config)
+
     internal fun buildUniforms(
         wb: WbGains,
         toneParams: ToneCurveParams,
@@ -209,12 +221,180 @@ object DaylightEngine {
     )
 }
 
+/**
+ * Precomputed shader plan for zero-CPU-pixel-loop 12.5 MP True Color rendering on the GPU
+ * via `DaylightShaderSpec.VERTEX_SHADER` + `DaylightShaderSpec.FRAGMENT_SHADER_2D`.
+ */
+data class GpuTrueColorPlan(
+    val needsCpuFallback: Boolean,
+    val fallbackReason: String = "",
+    val uniforms: ShaderUniforms? = null,
+    val skinField: ByteArray? = null,
+    val skinFieldWidth: Int = 0,
+    val skinFieldHeight: Int = 0,
+    val report: RuleReport? = null,
+    val autoControls: GooglePhotosControls = GooglePhotosControls.ZERO,
+)
+
 internal object DaylightPipeline {
 
     private val skinStage: SkinProtectionStage = SkinProtection
     private val clarityStage: LocalClarityStage = LocalClarity
     private val separationStage: SubjectSeparationStage = SubjectSeparation
     private val horizonStage: HorizonLevelStage = HorizonLeveler
+
+    fun prepareTrueColorGpuPlan(image: RgbImage, config: DaylightConfig): GpuTrueColorPlan {
+        if (config.aiRecipe != null) {
+            return GpuTrueColorPlan(needsCpuFallback = true, fallbackReason = "ai_recipe")
+        }
+        val enable57 = config.enable57Rules
+        val rule57 = config.rule57Enabled
+        val isOn57 = { id: String -> !enable57 || rule57[id] != false }
+        val lookParams = LookParams.forLook(config.look)
+
+        val sharedProxy384 = downscaleProxyParallel(image, 384)
+        val stats = SceneAnalyzer.analyze(sharedProxy384)
+
+        var detectedHorizonDeg = 0f
+        var shouldAutoLevelHorizon = false
+        var horizonEst: HorizonLeveler.HorizonEstimate? = null
+        val allowHorizon = config.autoLevelHorizon && isOn57("C1") && horizonStage.isEnabled && horizonStage === HorizonLeveler
+        if (allowHorizon || enable57) {
+            val est = HorizonLeveler.detectHorizon(image)
+            horizonEst = est
+            detectedHorizonDeg = est.detectedAngleDeg
+            shouldAutoLevelHorizon = allowHorizon && est.shouldAutoLevel
+        }
+        if (shouldAutoLevelHorizon) {
+            return GpuTrueColorPlan(needsCpuFallback = true, fallbackReason = "horizon_autolevel")
+        }
+
+        val signals57 = if (enable57) RulesCatalog57.extract57RuleSignals(sharedProxy384, stats, horizonEst) else null
+        if (enable57 && isOn57("C2")) {
+            val detectedKeystone = HumanDarkroom.detectVerticalKeystone(sharedProxy384)
+            if (detectedKeystone.verticalKeystone != 0) {
+                return GpuTrueColorPlan(needsCpuFallback = true, fallbackReason = "keystone_perspective")
+            }
+        }
+
+        var suggestedCropMeta: CropRect? = null
+        if (enable57 && signals57 != null) {
+            val autoCrop = RulesCatalog57.computeAutoCompositionCrop(
+                stats = stats,
+                horizonEst = horizonEst,
+                width = image.width,
+                height = image.height,
+                signals = signals57,
+                rule57 = rule57,
+                priorRetainedAreaFrac = 1f,
+            )
+            if (autoCrop.enabled) {
+                if (config.applyAutoCompositionCrop) {
+                    return GpuTrueColorPlan(needsCpuFallback = true, fallbackReason = "auto_crop")
+                }
+                suggestedCropMeta = autoCrop.copy(source = "suggested")
+            }
+        }
+
+        if (detectMonochrome(image)) {
+            return GpuTrueColorPlan(needsCpuFallback = true, fallbackReason = "monochrome")
+        }
+
+        val lumaSpan = stats.p99L - stats.p1L
+        val isFogLike = stats.nightWeight < 0.35f && stats.p50L > 0.36f && lumaSpan < 0.44f && stats.meanC < 0.045f
+        val wbActive = isOn57("W1") || isOn57("W2")
+        val wb = if (wbActive) {
+            AtmosphericWhiteBalance.computeGains(stats, lookParams)
+        } else {
+            WbGains(1f, 1f, 1f, 1f, 1f, 0f)
+        }
+
+        val toneParams = ToneCurve.computeParams(
+            stats = stats,
+            lookParams = lookParams,
+            userBrilliance = config.brilliance,
+            fogWeight = if (isFogLike) 1f else 0f,
+        )
+        val vigStrength = if (separationStage.isEnabled && isOn57("D2") && !isFogLike) {
+            SubjectSeparation.vignetteStrengthForScene(stats.subjectConfidence, stats.nightWeight)
+        } else {
+            0f
+        }
+        val useClarity = clarityStage.isEnabled && isOn57("T5") && lookParams.clarityStrength > 1e-4f && image.width >= 4 && image.height >= 4
+        val skinActive = skinStage.isEnabled
+
+        val uniforms = DaylightEngine.buildUniforms(
+            wb = wb,
+            toneParams = toneParams,
+            lookParams = lookParams,
+            stats = stats,
+            vigStrength = vigStrength,
+            clarityActive = useClarity,
+            skinActive = skinActive,
+        )
+
+        val skinCoverage = stats.skinField.coverageFraction
+        val hasRealPortrait = if (enable57) (signals57?.hasPortrait == true) else (skinCoverage >= 0.025f)
+        val rules = buildAppliedRules(
+            wb = wb,
+            toneParams = toneParams,
+            lookParams = lookParams,
+            skinCoverage = skinCoverage,
+            clarityActive = useClarity,
+            subjectConfidence = if (separationStage.isEnabled) stats.subjectConfidence else 0f,
+            nightWeight = stats.nightWeight,
+            enable57 = enable57,
+            hasRealPortrait = hasRealPortrait,
+            appliedHorizonDeg = 0f,
+            cropMeta = null,
+            totalKeystoneV = 0,
+            appliedDarkroom = null,
+            applied57Ops = Applied57Ops(),
+            appliedDof = null,
+        )
+
+        val sceneSummary = linkedMapOf(
+            "p1_L" to stats.p1L,
+            "p50_L" to stats.p50L,
+            "p95_L" to stats.p95L,
+            "p99_L" to stats.p99L,
+            "mean_C" to stats.meanC,
+            "night_weight" to stats.nightWeight,
+            "cct_kelvin" to stats.cctKelvin,
+            "duv" to stats.duv,
+            "skin_coverage" to skinCoverage,
+            "subject_confidence" to stats.subjectConfidence,
+            "detected_horizon_deg" to detectedHorizonDeg,
+            "applied_horizon_deg" to 0f,
+        )
+
+        val autoControls = GooglePhotosAdjuster.computeAutoControls(
+            stats = stats,
+            wb = wb,
+            toneParams = toneParams,
+            lookParams = lookParams,
+            vigStrength = vigStrength,
+            clarityActive = useClarity,
+            skinCoverage = skinCoverage,
+            appliedHorizonDeg = 0f,
+        )
+
+        return GpuTrueColorPlan(
+            needsCpuFallback = false,
+            uniforms = uniforms,
+            skinField = stats.skinField.toByteArray(),
+            skinFieldWidth = stats.skinField.gridW,
+            skinFieldHeight = stats.skinField.gridH,
+            report = RuleReport(
+                rules = rules,
+                horizonAngleDeg = 0f,
+                sceneSummary = sceneSummary,
+                usedAiDarkroom = false,
+                suggestedCrop = suggestedCropMeta,
+            ),
+            autoControls = autoControls,
+        )
+    }
 
     fun execute(image: RgbImage, config: DaylightConfig, inPlace: Boolean = false): DaylightResult {
         val aiRecipe = config.aiRecipe

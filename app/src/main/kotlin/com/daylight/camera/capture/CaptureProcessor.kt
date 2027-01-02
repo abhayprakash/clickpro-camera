@@ -10,6 +10,7 @@ import com.daylight.camera.ai.AiPhotoDirector
 import com.daylight.camera.ai.GeminiPhotoDirectorClient
 import com.daylight.camera.camera.CapturedFrame
 import com.daylight.camera.data.SaveFolder
+import com.daylight.camera.gl.OffscreenDaylightGpuRenderer
 import com.daylight.camera.photos.ExternalPhotoIntentParser
 import com.daylight.colorengine.AiDirectorProtocol
 import com.daylight.colorengine.AiPhotoRecipe
@@ -135,6 +136,7 @@ class DaylightCaptureProcessor(
     private val appContext: Context,
     private val mediaStoreSaver: MediaStoreSaver,
     private val aiPhotoDirector: AiPhotoDirector = GeminiPhotoDirectorClient(),
+    private val gpuRenderer: OffscreenDaylightGpuRenderer = OffscreenDaylightGpuRenderer(),
 ) : CaptureProcessor {
 
     // Bounded 1-shot in-memory cache of the most recent captured original JPEG bytes so
@@ -590,6 +592,30 @@ class DaylightCaptureProcessor(
         }
     }
 
+    private fun tryRenderTrueColorGpu(
+        decodedBitmap: Bitmap,
+        rgbInput: com.daylight.colorengine.RgbImage,
+        config: DaylightConfig,
+    ): RenderedBitmap? {
+        if (config.aiRecipe != null) return null
+        val plan = DaylightEngine.prepareTrueColorGpuPlan(rgbInput, config)
+        if (plan.needsCpuFallback) return null
+        val uniforms = plan.uniforms ?: return null
+        val report = plan.report ?: return null
+        val gpuBitmap = gpuRenderer.render(
+            sourceBitmap = decodedBitmap,
+            uniforms = uniforms,
+            skinField = plan.skinField,
+            skinFieldWidth = plan.skinFieldWidth,
+            skinFieldHeight = plan.skinFieldHeight,
+        ) ?: return null
+        return RenderedBitmap(
+            bitmap = gpuBitmap,
+            report = report,
+            autoControls = plan.autoControls,
+        )
+    }
+
     private fun renderCapturedFrame(
         frame: CapturedFrame,
         config: DaylightConfig,
@@ -600,18 +626,24 @@ class DaylightCaptureProcessor(
             fallbackRotationDegrees = frame.rotationDegrees,
             maxPixels = maxPixels,
         )
-        val rgbInput = try {
-            RgbImageBridge.toRgbImage(decodedBitmap)
+        return try {
+            val rgbInput = RgbImageBridge.toRgbImage(decodedBitmap)
+            val gpuRendered = tryRenderTrueColorGpu(decodedBitmap, rgbInput, config)
+            if (gpuRendered != null) {
+                gpuRendered
+            } else {
+                val result = DaylightEngine.processInPlace(rgbInput, config)
+                RenderedBitmap(
+                    bitmap = RgbImageBridge.toBitmap(result.image),
+                    report = result.report,
+                    autoControls = result.autoControls,
+                )
+            }
         } finally {
-            decodedBitmap.recycle()
+            if (!decodedBitmap.isRecycled) {
+                decodedBitmap.recycle()
+            }
         }
-        val result = DaylightEngine.processInPlace(rgbInput, config)
-        val processedBitmap = RgbImageBridge.toBitmap(result.image)
-        return RenderedBitmap(
-            bitmap = processedBitmap,
-            report = result.report,
-            autoControls = result.autoControls,
-        )
     }
 
     private fun renderAdjustedFrame(
@@ -626,26 +658,38 @@ class DaylightCaptureProcessor(
             jpegBytes = sourceBytes,
             maxPixels = maxPixels,
         )
-        val rgbInput = try {
-            RgbImageBridge.toRgbImage(decoded)
+        return try {
+            val rgbInput = RgbImageBridge.toRgbImage(decoded)
+            if (hasOriginalSidecar && delta.isZero() && config.aiRecipe == null) {
+                val gpuRendered = tryRenderTrueColorGpu(decoded, rgbInput, config)
+                if (gpuRendered != null) {
+                    val mergedControls = if (previousControls.isZero()) {
+                        gpuRendered.autoControls
+                    } else {
+                        CumulativeAdjustMath.combine(previousControls, delta)
+                    }
+                    return gpuRendered.copy(autoControls = mergedControls)
+                }
+            }
+            val (outputRgb, report, controls) = if (hasOriginalSidecar) {
+                val baseRes = DaylightEngine.processWithAdjustmentsInPlace(rgbInput, config, delta)
+                // If user already had cumulative adjustments saved, apply delta cleanly on top when needed.
+                val mergedControls = if (previousControls.isZero()) baseRes.autoControls else CumulativeAdjustMath.combine(previousControls, delta)
+                Triple(baseRes.image, baseRes.report, mergedControls)
+            } else {
+                val adjusted = if (delta.isZero()) rgbInput else DaylightEngine.applyControlDelta(rgbInput, delta, inPlace = true)
+                Triple(adjusted, RuleReport(emptyList()), CumulativeAdjustMath.combine(previousControls, delta))
+            }
+            RenderedBitmap(
+                bitmap = RgbImageBridge.toBitmap(outputRgb),
+                report = report,
+                autoControls = controls,
+            )
         } finally {
-            decoded.recycle()
+            if (!decoded.isRecycled) {
+                decoded.recycle()
+            }
         }
-        val (outputRgb, report, controls) = if (hasOriginalSidecar) {
-            val baseRes = DaylightEngine.processWithAdjustmentsInPlace(rgbInput, config, delta)
-            // If user already had cumulative adjustments saved, apply delta cleanly on top when needed.
-            val mergedControls = if (previousControls.isZero()) baseRes.autoControls else CumulativeAdjustMath.combine(previousControls, delta)
-            Triple(baseRes.image, baseRes.report, mergedControls)
-        } else {
-            val adjusted = if (delta.isZero()) rgbInput else DaylightEngine.applyControlDelta(rgbInput, delta, inPlace = true)
-            Triple(adjusted, RuleReport(emptyList()), CumulativeAdjustMath.combine(previousControls, delta))
-        }
-        val processedBitmap = RgbImageBridge.toBitmap(outputRgb)
-        return RenderedBitmap(
-            bitmap = processedBitmap,
-            report = report,
-            autoControls = controls,
-        )
     }
 
     companion object {

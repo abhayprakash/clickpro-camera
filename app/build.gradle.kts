@@ -41,8 +41,8 @@ android {
         applicationId = "com.abhayprakash.clickpro"
         minSdk = 26
         targetSdk = 36
-        versionCode = 33
-        versionName = "2.15.1"
+        versionCode = 34
+        versionName = "2.16.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
