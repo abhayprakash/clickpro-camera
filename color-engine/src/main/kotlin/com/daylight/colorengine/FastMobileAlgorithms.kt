@@ -232,6 +232,223 @@ object FastMobileAlgorithms {
         }
 
         /**
+         * Prepares a quarter-resolution guided filter directly from packed 16-bit OKLab L (`lBase16`),
+         * avoiding any extra 50 MB full-res FloatArray copy on 12.5 MP captures.
+         */
+        fun prepareFromL16(
+            width: Int,
+            height: Int,
+            lBase16: ShortArray,
+            eps: Float = DEFAULT_EPS,
+            downStepOverride: Int = 0,
+        ): GuidedContext? {
+            if (width < 4 || height < 4) return null
+            val minDim = min(width, height)
+            val rFull = max(4, (0.025f * minDim).toInt())
+            val downStep = if (downStepOverride > 0) downStepOverride else if (minDim > 1024) 4 else 2
+            val dw = max(2, (width + downStep - 1) / downStep)
+            val dh = max(2, (height + downStep - 1) / downStep)
+            val dn = dw * dh
+
+            val down = FloatArray(dn)
+            val downSq = FloatArray(dn)
+            val l16Scale = LocalClarity.L16_TO_FLOAT
+
+            ParallelRows.forRowStripes(dw, dh) { _, yStart, yEnd ->
+                if (downStep == 2) {
+                    for (dy in yStart until yEnd) {
+                        val y0 = min(height - 1, dy * 2)
+                        val y1 = min(height - 1, y0 + 1)
+                        val r0 = y0 * width
+                        val r1 = y1 * width
+                        val dstRow = dy * dw
+                        for (dx in 0 until dw) {
+                            val x0 = min(width - 1, dx * 2)
+                            val x1 = min(width - 1, x0 + 1)
+                            val v = 0.25f * l16Scale * (
+                                (lBase16[r0 + x0].toInt() and 0xFFFF) +
+                                    (lBase16[r0 + x1].toInt() and 0xFFFF) +
+                                    (lBase16[r1 + x0].toInt() and 0xFFFF) +
+                                    (lBase16[r1 + x1].toInt() and 0xFFFF)
+                                )
+                            down[dstRow + dx] = v
+                            downSq[dstRow + dx] = v * v
+                        }
+                    }
+                } else {
+                    val half = downStep / 2
+                    for (dy in yStart until yEnd) {
+                        val y0 = min(height - 1, dy * downStep)
+                        val y2 = min(height - 1, y0 + half)
+                        val r0 = y0 * width
+                        val r2Row = y2 * width
+                        val dstRow = dy * dw
+                        for (dx in 0 until dw) {
+                            val x0 = min(width - 1, dx * downStep)
+                            val x2 = min(width - 1, x0 + half)
+                            val v = 0.25f * l16Scale * (
+                                (lBase16[r0 + x0].toInt() and 0xFFFF) +
+                                    (lBase16[r0 + x2].toInt() and 0xFFFF) +
+                                    (lBase16[r2Row + x0].toInt() and 0xFFFF) +
+                                    (lBase16[r2Row + x2].toInt() and 0xFFFF)
+                                )
+                            down[dstRow + dx] = v
+                            downSq[dstRow + dx] = v * v
+                        }
+                    }
+                }
+            }
+
+            val rDown = max(2, (rFull + downStep - 1) / downStep)
+            val meanI = FloatArray(dn)
+            val meanII = FloatArray(dn)
+            val scratch = FloatArray(dn)
+
+            boxMeanFast(down, meanI, dw, dh, rDown, scratch)
+            boxMeanFast(downSq, meanII, dw, dh, rDown, scratch)
+
+            val aBuf = down
+            val bBuf = downSq
+            var i = 0
+            while (i < dn) {
+                val m = meanI[i]
+                val varI = (meanII[i] - m * m).coerceAtLeast(0f)
+                val a = varI / (varI + eps)
+                aBuf[i] = a
+                bBuf[i] = m - a * m
+                i++
+            }
+
+            val meanA = meanI
+            val meanB = meanII
+            boxMeanFast(aBuf, meanA, dw, dh, rDown, scratch)
+            boxMeanFast(bBuf, meanB, dw, dh, rDown, scratch)
+
+            return GuidedContext(
+                width = width,
+                height = height,
+                dw = dw,
+                dh = dh,
+                meanA = meanA,
+                meanB = meanB,
+                eps = eps,
+            )
+        }
+
+        /**
+         * Zero-ring-buffer thread-private streaming cursor for fused Pass 2 clarity evaluation
+         * using bilinearly upsampled `(meanA, meanB)` + lightweight 3-tap micro-detail.
+         */
+        class GuidedStripeCursor(
+            private val ctx: GuidedContext,
+            private val lBase16: ShortArray,
+        ) {
+            private val width = ctx.width
+            private val height = ctx.height
+            private val dw = ctx.dw
+            private val dh = ctx.dh
+            private val meanA = ctx.meanA
+            private val meanB = ctx.meanB
+            private val eps = ctx.eps
+            private val scaleYToDown = dh.toFloat() / height.toFloat()
+            private val maxDhF = (dh - 1).toFloat()
+            private val lastDh = dh - 1
+            private val fineStep = max(2, (0.006f * min(width, height)).toInt() / 2)
+            private val lastX = width - 1
+            private val l16Scale = LocalClarity.L16_TO_FLOAT
+
+            private val colX0 = IntArray(width)
+            private val colX1 = IntArray(width)
+            private val colWx = FloatArray(width)
+
+            init {
+                val scaleXToDown = dw.toFloat() / width.toFloat()
+                val maxDwF = (dw - 1).toFloat()
+                val lastDw = dw - 1
+                for (x in 0 until width) {
+                    val fx = ((x + 0.5f) * scaleXToDown - 0.5f).coerceIn(0f, maxDwF)
+                    val x0 = fx.toInt().coerceIn(0, lastDw)
+                    colX0[x] = x0
+                    colX1[x] = if (x0 + 1 < dw) x0 + 1 else x0
+                    colWx[x] = fx - x0
+                }
+            }
+
+            private var curR0 = 0
+            private var curR1 = 0
+            private var curWy = 0f
+            private var curOmWy = 1f
+            private var curRowOff = 0
+            private var curRowUpOff = 0
+            private var curRowDnOff = 0
+
+            fun prepareRow(y: Int) {
+                val fy = ((y + 0.5f) * scaleYToDown - 0.5f).coerceIn(0f, maxDhF)
+                val y0 = fy.toInt().coerceIn(0, lastDh)
+                val y1 = if (y0 + 1 < dh) y0 + 1 else y0
+                curWy = fy - y0
+                curOmWy = 1f - curWy
+                curR0 = y0 * dw
+                curR1 = y1 * dw
+                curRowOff = y * width
+                curRowUpOff = max(0, y - fineStep) * width
+                curRowDnOff = min(height - 1, y + fineStep) * width
+            }
+
+            fun clarifyPixel(
+                x: Int,
+                lIn: Float,
+                lTm: Float,
+                skinWeight: Float,
+                strength: Float,
+            ): Float {
+                val x0 = colX0[x]
+                val x1 = colX1[x]
+                val wx = colWx[x]
+                val omWx = 1f - wx
+                val wy = curWy
+                val omWy = curOmWy
+                val w00 = omWx * omWy
+                val w10 = wx * omWy
+                val w01 = omWx * wy
+                val w11 = wx * wy
+
+                val i00 = curR0 + x0
+                val i10 = curR0 + x1
+                val i01 = curR1 + x0
+                val i11 = curR1 + x1
+
+                val a = w00 * meanA[i00] + w10 * meanA[i10] + w01 * meanA[i01] + w11 * meanA[i11]
+                val b = w00 * meanB[i00] + w10 * meanB[i10] + w01 * meanB[i01] + w11 * meanB[i11]
+                val blurCoarse = a * lIn + b
+                val rawDCoarse = lIn - blurCoarse
+                val dCoarse = rawDCoarse * LocalClarity.fastRangeWeight(rawDCoarse)
+
+                val xL = if (x > fineStep) x - fineStep else 0
+                val xR = if (x + fineStep < lastX) x + fineStep else lastX
+                val fL = (lBase16[curRowOff + xL].toInt() and 0xFFFF) * l16Scale
+                val fR = (lBase16[curRowOff + xR].toInt() and 0xFFFF) * l16Scale
+                val fU = (lBase16[curRowUpOff + x].toInt() and 0xFFFF) * l16Scale
+                val fD = (lBase16[curRowDnOff + x].toInt() and 0xFFFF) * l16Scale
+                val wfL = LocalClarity.fastRangeWeight(fL - lIn)
+                val wfR = LocalClarity.fastRangeWeight(fR - lIn)
+                val wfU = LocalClarity.fastRangeWeight(fU - lIn)
+                val wfD = LocalClarity.fastRangeWeight(fD - lIn)
+                val wfSum = 1f + wfL + wfR + wfU + wfD
+                val blurFine = (lIn + wfL * fL + wfR * fR + wfU * fU + wfD * fD) / wfSum
+                val dFine = lIn - blurFine
+                val deltaMulti = 0.72f * dCoarse + 0.28f * dFine
+
+                val wEdge = LocalClarity.fastRangeWeight(deltaMulti)
+                val wRange = ColorSpace.smoothstep(0.15f, 0.30f, lTm) *
+                    (1f - ColorSpace.smoothstep(0.74f, 0.88f, lTm))
+                val wSkinAtten = 1f - 0.62f * skinWeight.coerceIn(0f, 1f)
+                val delta = strength * wSkinAtten * wRange * deltaMulti * wEdge
+                return (lTm + delta).coerceIn(0.032f, 0.988f)
+            }
+        }
+
+        /**
          * Applies Fast Guided Filter local clarity at full resolution using bilinearly upsampled
          * `(meanA, meanB)` and branchless algebraic edge-stopping (`eps / (eps + d^2)`).
          *

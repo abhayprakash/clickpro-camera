@@ -71,154 +71,10 @@ object LocalClarity : LocalClarityStage {
      * Shares read-only `lBase16` and `blurredDown` across threads with zero locking.
      */
     internal class StripeClarityCursor(
-        private val width: Int,
-        private val height: Int,
-        private val lBase16: ShortArray,
-        private val dw: Int,
-        private val dh: Int,
-        private val blurredDown: FloatArray,
-        private val fineOffsets: IntArray,
-        private val fineSpatialW: FloatArray,
+        private val guidedCursor: FastMobileAlgorithms.FastGuidedClarity.GuidedStripeCursor,
     ) {
-        private val maxOffset: Int = fineOffsets.last()
-        private val ringSize: Int = 2 * maxOffset + 1
-        private val horizRing: Array<FloatArray> = Array(ringSize) { FloatArray(width) }
-        private val computedRowY: IntArray = IntArray(ringSize) { -1 }
-        // Reusable decoded row buffer: decodes each pixel from lBase16 once instead of 5 times!
-        private val srcRowF: FloatArray = FloatArray(width)
-
-        private val step2: Int = fineOffsets[4]
-        private val step1: Int = fineOffsets[3]
-        private val w0: Float = fineSpatialW[0]
-        private val w1: Float = fineSpatialW[1]
-        private val w2: Float = fineSpatialW[2]
-        private val w3: Float = fineSpatialW[3]
-        private val w4: Float = fineSpatialW[4]
-        private val scaleYToDown: Float = dh.toFloat() / height.toFloat()
-        private val maxDhF: Float = (dh - 1).toFloat()
-
-        // Precomputed column tables for 4-tap coarse upsample (constant for every row!)
-        private val colX0: IntArray = IntArray(width)
-        private val colX1: IntArray = IntArray(width)
-        private val colWx: FloatArray = FloatArray(width)
-
-        init {
-            val scaleXToDown = dw.toFloat() / width.toFloat()
-            val maxDwF = (dw - 1).toFloat()
-            val lastDw = dw - 1
-            for (x in 0 until width) {
-                val fx = ((x + 0.5f) * scaleXToDown - 0.5f).coerceIn(0f, maxDwF)
-                val x0 = fx.toInt().coerceIn(0, lastDw)
-                colX0[x] = x0
-                colX1[x] = if (x0 + 1 < dw) x0 + 1 else x0
-                colWx[x] = fx - x0
-            }
-        }
-
-        // Hoisted per-row constants eliminating ~75M modulo divisions & float bounds ops on 12.5 MP
-        private var curRowOff0: Int = 0
-        private var curRowOff1: Int = 0
-        private var curWy: Float = 0f
-        private var curOneMinusWy: Float = 1f
-        private var curRowM2: FloatArray = horizRing[0]
-        private var curRowM1: FloatArray = horizRing[0]
-        private var curRow0: FloatArray = horizRing[0]
-        private var curRowP1: FloatArray = horizRing[0]
-        private var curRowP2: FloatArray = horizRing[0]
-
         fun prepareRow(y: Int) {
-            val minNeeded = max(0, y - maxOffset)
-            val maxNeeded = min(height - 1, y + maxOffset)
-            for (ry in minNeeded..maxNeeded) {
-                val slot = ry % ringSize
-                if (computedRowY[slot] != ry) {
-                    computeHorizontalFineRow(ry, horizRing[slot])
-                    computedRowY[slot] = ry
-                }
-            }
-            val lastY = height - 1
-            val fy = ((y + 0.5f) * scaleYToDown - 0.5f).coerceIn(0f, maxDhF)
-            val y0 = fy.toInt().coerceIn(0, dh - 1)
-            val y1 = min(dh - 1, y0 + 1)
-            curWy = fy - y0
-            curOneMinusWy = 1f - curWy
-            curRowOff0 = y0 * dw
-            curRowOff1 = y1 * dw
-            curRowM2 = horizRing[max(0, y - step2) % ringSize]
-            curRowM1 = horizRing[max(0, y - step1) % ringSize]
-            curRow0 = horizRing[y % ringSize]
-            curRowP1 = horizRing[min(lastY, y + step1) % ringSize]
-            curRowP2 = horizRing[min(lastY, y + step2) % ringSize]
-        }
-
-        private fun computeHorizontalFineRow(ry: Int, dstRow: FloatArray) {
-            val rowOff = ry * width
-            val lastX = width - 1
-            val l16 = lBase16
-            val lutToFloat = L16_TO_FLOAT
-            val rowF = srcRowF
-            var i = 0
-            while (i < width) {
-                rowF[i] = (l16[rowOff + i].toInt() and 0xFFFF) * lutToFloat
-                i++
-            }
-
-            val s1 = step1
-            val s2 = step2
-            val interiorEnd = width - s2
-            val lut = RANGE_EXP_LUT
-            val rMax = RANGE_LUT_MAX
-            val rScale = RANGE_LUT_SCALE
-            val rSize = RANGE_LUT_SIZE
-
-            // Left border
-            var x = 0
-            while (x < s2 && x < width) {
-                val center = rowF[x]
-                val v0 = rowF[max(0, x - s2)]
-                val v1 = rowF[max(0, x - s1)]
-                val v3 = rowF[min(lastX, x + s1)]
-                val v4 = rowF[min(lastX, x + s2)]
-                val kw0 = w0 * fastRangeWeightInline(v0 - center, lut, rMax, rScale, rSize)
-                val kw1 = w1 * fastRangeWeightInline(v1 - center, lut, rMax, rScale, rSize)
-                val kw2 = w2
-                val kw3 = w3 * fastRangeWeightInline(v3 - center, lut, rMax, rScale, rSize)
-                val kw4 = w4 * fastRangeWeightInline(v4 - center, lut, rMax, rScale, rSize)
-                dstRow[x] = (kw0 * v0 + kw1 * v1 + kw2 * center + kw3 * v3 + kw4 * v4) / (kw0 + kw1 + kw2 + kw3 + kw4)
-                x++
-            }
-
-            // Fast interior loop: zero bounds checks, zero short->float decode, direct LUT reference
-            while (x < interiorEnd) {
-                val center = rowF[x]
-                val v0 = rowF[x - s2]
-                val v1 = rowF[x - s1]
-                val v3 = rowF[x + s1]
-                val v4 = rowF[x + s2]
-                val kw0 = w0 * fastRangeWeightInline(v0 - center, lut, rMax, rScale, rSize)
-                val kw1 = w1 * fastRangeWeightInline(v1 - center, lut, rMax, rScale, rSize)
-                val kw2 = w2
-                val kw3 = w3 * fastRangeWeightInline(v3 - center, lut, rMax, rScale, rSize)
-                val kw4 = w4 * fastRangeWeightInline(v4 - center, lut, rMax, rScale, rSize)
-                dstRow[x] = (kw0 * v0 + kw1 * v1 + kw2 * center + kw3 * v3 + kw4 * v4) / (kw0 + kw1 + kw2 + kw3 + kw4)
-                x++
-            }
-
-            // Right border
-            while (x < width) {
-                val center = rowF[x]
-                val v0 = rowF[max(0, x - s2)]
-                val v1 = rowF[max(0, x - s1)]
-                val v3 = rowF[min(lastX, x + s1)]
-                val v4 = rowF[min(lastX, x + s2)]
-                val kw0 = w0 * fastRangeWeightInline(v0 - center, lut, rMax, rScale, rSize)
-                val kw1 = w1 * fastRangeWeightInline(v1 - center, lut, rMax, rScale, rSize)
-                val kw2 = w2
-                val kw3 = w3 * fastRangeWeightInline(v3 - center, lut, rMax, rScale, rSize)
-                val kw4 = w4 * fastRangeWeightInline(v4 - center, lut, rMax, rScale, rSize)
-                dstRow[x] = (kw0 * v0 + kw1 * v1 + kw2 * center + kw3 * v3 + kw4 * v4) / (kw0 + kw1 + kw2 + kw3 + kw4)
-                x++
-            }
+            guidedCursor.prepareRow(y)
         }
 
         fun clarifyPixel(
@@ -228,89 +84,20 @@ object LocalClarity : LocalClarityStage {
             lTm: Float,
             skinWeight: Float,
             strength: Float,
-        ): Float {
-            // 1. Inline 4-tap Joint Bilateral Upsample using precomputed column & hoisted row tables
-            val x0 = colX0[x]
-            val x1 = colX1[x]
-            val wx = colWx[x]
-            val omWx = 1f - wx
-            val wy = curWy
-            val omWy = curOneMinusWy
-            val lut = RANGE_EXP_LUT
-            val rMax = RANGE_LUT_MAX
-            val rScale = RANGE_LUT_SCALE
-            val rSize = RANGE_LUT_SIZE
-
-            val r0 = curRowOff0
-            val r1 = curRowOff1
-            val v00 = blurredDown[r0 + x0]
-            val v10 = blurredDown[r0 + x1]
-            val v01 = blurredDown[r1 + x0]
-            val v11 = blurredDown[r1 + x1]
-
-            val w00 = omWx * omWy * fastRangeWeightInline(v00 - lIn, lut, rMax, rScale, rSize)
-            val w10 = wx * omWy * fastRangeWeightInline(v10 - lIn, lut, rMax, rScale, rSize)
-            val w01 = omWx * wy * fastRangeWeightInline(v01 - lIn, lut, rMax, rScale, rSize)
-            val w11 = wx * wy * fastRangeWeightInline(v11 - lIn, lut, rMax, rScale, rSize)
-            val wSumCoarse = w00 + w10 + w01 + w11
-            val blurCoarse = if (wSumCoarse > 1e-6f) {
-                (w00 * v00 + w10 * v10 + w01 * v01 + w11 * v11) / wSumCoarse
-            } else {
-                lIn
-            }
-
-            // 2. Unrolled 5-tap vertical fine bilateral with hoisted row arrays (zero modulo!)
-            val centerH = curRow0[x]
-            val vv0 = curRowM2[x]
-            val vv1 = curRowM1[x]
-            val vv3 = curRowP1[x]
-            val vv4 = curRowP2[x]
-            val kw0 = w0 * fastRangeWeightInline(vv0 - centerH, lut, rMax, rScale, rSize)
-            val kw1 = w1 * fastRangeWeightInline(vv1 - centerH, lut, rMax, rScale, rSize)
-            val kw2 = w2
-            val kw3 = w3 * fastRangeWeightInline(vv3 - centerH, lut, rMax, rScale, rSize)
-            val kw4 = w4 * fastRangeWeightInline(vv4 - centerH, lut, rMax, rScale, rSize)
-            val sumWF = kw0 + kw1 + kw2 + kw3 + kw4
-            val blurFine = (kw0 * vv0 + kw1 * vv1 + kw2 * centerH + kw3 * vv3 + kw4 * vv4) / sumWF
-
-            // 3. Multi-scale edge-stopped clarity blend
-            val dCoarse = lIn - blurCoarse
-            val dFine = lIn - blurFine
-            val deltaMulti = 0.72f * dCoarse + 0.28f * dFine
-            val wEdge = fastRangeWeightInline(deltaMulti, lut, rMax, rScale, rSize)
-            val wRange = ColorSpace.smoothstep(0.15f, 0.30f, lTm) *
-                (1f - ColorSpace.smoothstep(0.74f, 0.88f, lTm))
-            val wSkinAtten = 1f - 0.62f * skinWeight.coerceIn(0f, 1f)
-
-            val delta = strength * wSkinAtten * wRange * deltaMulti * wEdge
-            return (lTm + delta).coerceIn(0.032f, 0.988f)
-        }
+        ): Float = guidedCursor.clarifyPixel(x, lIn, lTm, skinWeight, strength)
     }
 
     /**
-     * Read-only prepared coarse bilateral context; spawn one [StripeClarityCursor] per worker thread.
+     * Read-only prepared guided clarity context; spawn one [StripeClarityCursor] per worker thread.
      */
     internal class StreamingClarityContext(
-        private val width: Int,
-        private val height: Int,
         internal val lBase16: ShortArray,
-        private val dw: Int,
-        private val dh: Int,
-        private val blurredDown: FloatArray,
-        private val fineOffsets: IntArray,
-        private val fineSpatialW: FloatArray,
+        private val guidedCtx: FastMobileAlgorithms.FastGuidedClarity.GuidedContext,
     ) {
         private val defaultCursor by lazy { newStripeCursor() }
 
         fun newStripeCursor(): StripeClarityCursor = StripeClarityCursor(
-            width = width,
-            height = height,
-            lBase16 = lBase16,
-            dw = dw,
-            dh = dh,
-            blurredDown = blurredDown,
-            fineOffsets = fineOffsets,
-            fineSpatialW = fineSpatialW,
+            guidedCursor = FastMobileAlgorithms.FastGuidedClarity.GuidedStripeCursor(guidedCtx, lBase16),
         )
 
         fun prepareRow(y: Int) = defaultCursor.prepareRow(y)
@@ -330,76 +117,9 @@ object LocalClarity : LocalClarityStage {
         height: Int,
         lBase16: ShortArray,
     ): StreamingClarityContext? {
-        if (width < 4 || height < 4) return null
-        val minDim = min(width, height)
-        val r1Full = max(4, (0.025f * minDim).toInt())
-        val r2 = max(2, (0.006f * minDim).toInt())
-
-        // For multi-megapixel phone photos (minDim > 1024), coarse radius r1 is >= 25 px, so
-        // quarter-res coarse bilateral (step=4) is mathematically identical for smooth macro-contrast
-        // while running 4x faster and using 4x less RAM! Smaller images keep exact 2x downscale.
-        val downStep = if (minDim > 1024) 4 else 2
-        val dw = max(2, (width + downStep - 1) / downStep)
-        val dh = max(2, (height + downStep - 1) / downStep)
-        val down = FloatArray(dw * dh)
-        ParallelRows.forRowStripes(dw, dh) { _, yStart, yEnd ->
-            if (downStep == 2) {
-                for (dy in yStart until yEnd) {
-                    val y0 = min(height - 1, dy * 2)
-                    val y1 = min(height - 1, y0 + 1)
-                    val r0 = y0 * width
-                    val r1 = y1 * width
-                    val dstRow = dy * dw
-                    for (dx in 0 until dw) {
-                        val x0 = min(width - 1, dx * 2)
-                        val x1 = min(width - 1, x0 + 1)
-                        down[dstRow + dx] = 0.25f * (
-                            decodeL16(lBase16[r0 + x0]) +
-                                decodeL16(lBase16[r0 + x1]) +
-                                decodeL16(lBase16[r1 + x0]) +
-                                decodeL16(lBase16[r1 + x1])
-                            )
-                    }
-                }
-            } else {
-                for (dy in yStart until yEnd) {
-                    val y0 = min(height - 1, dy * 4)
-                    val y2 = min(height - 1, y0 + 2)
-                    val r0 = y0 * width
-                    val r2Row = y2 * width
-                    val dstRow = dy * dw
-                    for (dx in 0 until dw) {
-                        val x0 = min(width - 1, dx * 4)
-                        val x2 = min(width - 1, x0 + 2)
-                        down[dstRow + dx] = 0.25f * (
-                            decodeL16(lBase16[r0 + x0]) +
-                                decodeL16(lBase16[r0 + x2]) +
-                                decodeL16(lBase16[r2Row + x0]) +
-                                decodeL16(lBase16[r2Row + x2])
-                            )
-                    }
-                }
-            }
-        }
-
-        val radiusDown = max(2, (r1Full + downStep - 1) / downStep)
-        val blurredDown = separableBilateral9Tap(dw, dh, down, radiusDown)
-
-        val step1 = max(1, r2 / 2)
-        val step2 = max(2, r2)
-        val fineOffsets = intArrayOf(-step2, -step1, 0, step1, step2)
-        val fineSpatialW = floatArrayOf(0.15f, 0.25f, 0.30f, 0.25f, 0.15f)
-
-        return StreamingClarityContext(
-            width = width,
-            height = height,
-            lBase16 = lBase16,
-            dw = dw,
-            dh = dh,
-            blurredDown = blurredDown,
-            fineOffsets = fineOffsets,
-            fineSpatialW = fineSpatialW,
-        )
+        val guidedCtx = FastMobileAlgorithms.FastGuidedClarity.prepareFromL16(width, height, lBase16)
+            ?: return null
+        return StreamingClarityContext(lBase16 = lBase16, guidedCtx = guidedCtx)
     }
 
     override fun applyClarity(

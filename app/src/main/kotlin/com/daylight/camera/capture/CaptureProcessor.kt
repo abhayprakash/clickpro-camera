@@ -365,14 +365,18 @@ class DaylightCaptureProcessor(
                 }
             } else if (allowOfflinePreview) {
                 val proxyBmp = BitmapOrientationDecoder.decodeUprightArgb8888(sourceBytes, maxPixels = 260_000L)
-                val telemetry = try {
-                    DaylightEngine.analyzeForAi57(RgbImageBridge.toRgbImage(proxyBmp))
+                val proxyRgb = try {
+                    RgbImageBridge.toRgbImage(proxyBmp)
                 } finally {
                     if (!proxyBmp.isRecycled) proxyBmp.recycle()
                 }
-                resolvedRecipe = AiDirectorProtocol.buildOfflineDarkroomPreviewRecipe(
-                    sceneSummary = telemetry.sceneSummary,
-                    signals57 = telemetry.signals57,
+                val stats = com.daylight.colorengine.SceneAnalyzer.analyze(proxyRgb)
+                val signals = com.daylight.colorengine.RulesCatalog57.extract57RuleSignals(proxyRgb, stats, null)
+                resolvedRecipe = com.daylight.colorengine.OnDeviceDecisionModel.predictRecipe(
+                    stats = stats,
+                    signals = signals,
+                    width = proxyRgb.width,
+                    height = proxyRgb.height,
                 )
             }
         }
