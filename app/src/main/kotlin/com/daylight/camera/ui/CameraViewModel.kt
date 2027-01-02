@@ -103,6 +103,10 @@ class CameraViewModel(
         val aiRecipe: com.daylight.colorengine.AiPhotoRecipe?,
     )
     private val modeResultCache = java.util.concurrent.ConcurrentHashMap<String, CachedModeResult>()
+    // Tracks which mode's pixels currently live on disk at the shot's single DCIM/Camera contentUri.
+    // Because overwriteProcessedPhoto() replaces the file in place, modeResultCache must only
+    // short-circuit when the disk file already matches targetMode (otherwise both toggles show the same image!).
+    private val lastWrittenModeByShot = java.util.concurrent.ConcurrentHashMap<String, ProcessingMode>()
 
     private val captureQueue = CaptureQueue<QueuedCapture>(
         scope = viewModelScope,
@@ -128,6 +132,7 @@ class CameraViewModel(
                 hasManualAdjustments = false,
                 isImported = false,
             )
+            lastWrittenModeByShot[record.id] = ProcessingMode.RULES_57
             vaultMutationEpoch.incrementAndGet()
             val persistedList = withContext(ioDispatcher) {
                 recentShotsStore.upsert(record)
@@ -479,10 +484,12 @@ class CameraViewModel(
             )
         }
 
-        // Fast instant swap: once both modes are processed, NEVER retrigger processing or Gemini!
+        // Fast instant swap: ONLY reuse modeResultCache when disk already holds targetMode's pixels
+        // (because overwriteProcessedPhoto replaces the single DCIM/Camera file in place!).
+        val diskMode = lastWrittenModeByShot[shotCacheKeyBase] ?: currentMode
         if (!allowOfflinePreview && !forceRefreshAi) {
             val cached = modeResultCache["$shotCacheKeyBase:${targetMode.name}"]
-            if (cached != null) {
+            if (cached != null && diskMode == targetMode) {
                 _uiState.update { current ->
                     current.copy(
                         processingMode = targetMode,
@@ -503,8 +510,8 @@ class CameraViewModel(
                 onDone()
                 return
             }
-            // If user tapped True Color while async AI is running and True Color is already displayed, just drop back cleanly.
-            if (snapshot.isReprocessing && targetMode == ProcessingMode.RULES_57) {
+            // If user tapped True Color while async AI is running and True Color is STILL on disk, drop back cleanly.
+            if (snapshot.isReprocessing && targetMode == ProcessingMode.RULES_57 && diskMode == ProcessingMode.RULES_57) {
                 _uiState.update { current ->
                     current.copy(
                         processingMode = ProcessingMode.RULES_57,
@@ -530,7 +537,11 @@ class CameraViewModel(
         viewModelScope.launch {
             runCatching {
                 withContext(workerDispatcher) {
-                    val existingRecipe = if (forceRefreshAi) null else snapshot.lastAiRecipe
+                    val existingRecipe = if (forceRefreshAi) {
+                        null
+                    } else {
+                        snapshot.lastAiRecipe ?: activeShot?.id?.let { aiRecipeCache[it] }
+                    }
                     val engineCfg = snapshot.toEngineConfig().copy(
                         enable57Rules = true,
                         aiRecipe = if (targetMode == ProcessingMode.AI_DARKROOM) existingRecipe else null,
@@ -570,6 +581,8 @@ class CameraViewModel(
                 } else {
                     ProcessingMode.RULES_57
                 }
+                // Disk file at updatedRecord.contentUri now holds resultMode's pixels.
+                lastWrittenModeByShot[updatedRecord.id] = resultMode
                 if (modeResultCache.size > 40) {
                     modeResultCache.clear()
                 }
